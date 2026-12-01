@@ -1,6 +1,6 @@
 import { cleanWhiteboardTitle, normalizeWhiteboardPersonLabels } from './title.ts';
 
-export type InkColor = 'red' | 'green' | 'blue' | 'cyan' | 'teal' | 'orange' | 'unknown';
+export type InkColor = 'red' | 'purple' | 'green' | 'blue' | 'cyan' | 'teal' | 'orange' | 'unknown';
 
 export interface PhotoSchedule {
   title: string;
@@ -17,6 +17,7 @@ export interface PhotoSchedule {
   source_text: string;
   person_labels: string[];
   warnings: string[];
+  requires_confirmation?: boolean;
 }
 
 export interface PhotoAnalysis {
@@ -49,7 +50,7 @@ export const photoAnalysisSchema = {
         properties: { month: { type: 'STRING' }, evidence: { type: 'STRING', description: '사진에서 읽은 연·월 또는 월·일 원문' } },
       },
     },
-    visible_schedule_count: { type: 'INTEGER', description: '사진의 개별 일정 수. 같은 날짜 칸의 서로 다른 줄도 각각 센다.' },
+    visible_schedule_count: { type: 'INTEGER', description: '날짜 칸마다 보이는 일정 수를 더한다. 칸 하단의 작은 메모와 다른 칸에 반복해 쓰인 같은 문구도 각각 센다.' },
     schedules: {
       type: 'ARRAY',
       items: {
@@ -62,9 +63,9 @@ export const photoAnalysisSchema = {
           start_time: { type: 'STRING', nullable: true, description: 'HH:mm, 적혀 있지 않으면 null.' },
           end_time: { type: 'STRING', nullable: true, description: 'HH:mm, 적혀 있지 않으면 null.' },
           absence_type: { type: 'STRING', enum: ['annual', 'early', 'outing'] },
-          ink_color: { type: 'STRING', enum: ['red', 'green', 'blue', 'cyan', 'teal', 'orange', 'unknown'], description: '일정 글씨 자체의 잉크색. 표선, 요일, 배경, 일정 내용으로 추측하지 않는다.' },
+          ink_color: { type: 'STRING', enum: ['red', 'purple', 'green', 'blue', 'cyan', 'teal', 'orange', 'unknown'], description: '일정 글씨 자체의 잉크색. 표선, 요일, 배경, 일정 내용으로 추측하지 않는다.' },
           color_confidence: { type: 'NUMBER', minimum: 0, maximum: 1 },
-          is_urgent: { type: 'BOOLEAN' },
+          is_urgent: { type: 'BOOLEAN', description: '사진 자동 등록은 사용자가 직접 긴급을 정하므로 항상 false. 빨강·보라·별표는 긴급 표시가 아니다.' },
           confidence: { type: 'NUMBER', minimum: 0, maximum: 1 },
           source_text: { type: 'STRING', description: '그 일정 줄에서 직접 읽은 원문. 서로 다른 일정 줄을 합치지 않는다.' },
           person_labels: { type: 'ARRAY', items: { type: 'STRING' }, description: '사진에서 일정 뒤에 표시된 실제 사람 이름·이니셜만. 지역·기관·회기 숫자는 넣지 않고 알 수 없으면 빈 배열. ID나 참석자를 추정하지 않는다.' },
@@ -81,6 +82,31 @@ const stringList = (value: unknown) => Array.isArray(value) ? value.filter((item
 const score = (value: unknown) => typeof value === 'number' && Number.isFinite(value) ? Math.min(1, Math.max(0, value)) : 0;
 const record = (value: unknown): Record<string, unknown> => value !== null && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, unknown> : {};
 const normalized = (value: string) => value.normalize('NFKC').replace(/\s+/gu, '').toLocaleLowerCase('ko-KR');
+const independentMonthWarning = '사진에서 월을 명확히 읽지 못했습니다. 선택한 기준 월과 각 일정의 날짜를 확인해 주세요.';
+const missingCountWarning = (visible: number, read: number) => `사진에는 약 ${visible}건이 보이지만 ${read}건을 읽었습니다. 빠진 일정은 직접 추가해 주세요.`;
+const visualLine = (value: string) => value.normalize('NFKC')
+  .replace(/^(?:\d{1,2}월\s*\d{1,2}일?|(?:\d{4}[-/.])?\d{1,2}[-/.]\d{1,2}|\d{1,2}[일.]?)(?:\s+|:\s+(?=\D))/u, '')
+  .replace(/^[*★☆•\s]+|[*★☆•\s]+$/gu, '')
+  .replace(/[‐‑‒–—−]/gu, '-');
+
+// Short staff memos such as "휴-이니셜" are still leave when fading
+// orange ink looks red. Interpret only a complete label, not a word
+// contained in an unrelated title such as "휴가 사용 안내 회의".
+const readExplicitAbsence = (value: string, personLabels: string[]) => {
+  const line = visualLine(value).replace(/^\d{1,2}일?\s*(?=(?:휴가|연차|휴|연)\s*[-:：])/u, '');
+  const code = /^(오전\s*반차|오후\s*반차|휴가|연차|반차|조퇴|외출|휴|연)(?=$|\s|[-:：])/u.exec(line)?.[1];
+  if (!code) return null;
+  const short = code === '휴' || code === '연';
+  const canonicalTitle = code === '휴' ? '휴가' : code === '연' ? '연차' : code.replace(/\s+/gu, '');
+  const tail = line.slice(code.length).trim();
+  if (!tail) return code === '연' ? null : { title: canonicalTitle, short, removedNames: [] as string[] };
+  const cleaned = cleanWhiteboardTitle(line.replace(/^(.+?)\s*[:：]\s*/u, '$1-'), { personLabels });
+  if (!cleaned.removedNames.length || normalized(cleaned.title) !== normalized(code === '휴' ? '휴가' : code)) return null;
+  return { title: canonicalTitle, short, removedNames: cleaned.removedNames };
+};
+
+const explicitAbsenceType = (title: string) => title === '조퇴' ? 'early' as const : title === '외출' ? 'outing' as const : 'annual' as const;
+const colorTypes = { red: 'meeting', purple: 'meeting', green: 'business_trip', blue: 'internal', cyan: 'internal', orange: 'leave' } as const;
 
 export const validDate = (value: unknown): string | null => {
   const date = textValue(value);
@@ -104,16 +130,17 @@ export const normalizePhotoAnalysis = (value: unknown): PhotoAnalysis => {
     const item = record(value);
     const rawTitle = textValue(item.title).replace(/^(?:회의|출장|내부일정|휴가|연차|조퇴|외출)\s*[)）]\s*/u, '').trim();
     const personLabels = normalizeWhiteboardPersonLabels(item.person_labels);
-    const cleanedTitle = cleanWhiteboardTitle(rawTitle, { personLabels });
-    const title = cleanedTitle.title;
     const sourceText = textValue(item.source_text);
+    const explicitAbsence = readExplicitAbsence(sourceText, personLabels);
+    const cleanedTitle = cleanWhiteboardTitle(rawTitle, { personLabels });
+    const title = explicitAbsence?.title ?? cleanedTitle.title;
     if (!title || !sourceText) return [];
-    const warnings = [...stringList(item.warnings), ...cleanedTitle.warnings];
-    const ink = textValue(item.ink_color);
-    const inkColor: InkColor = (['red', 'green', 'blue', 'cyan', 'teal', 'orange'] as string[]).includes(ink) ? ink as InkColor : 'unknown';
+    const warnings = [...stringList(item.warnings), ...(explicitAbsence ? [] : cleanedTitle.warnings)];
+    const ink = textValue(item.ink_color).toLowerCase();
+    const normalizedInk = ['violet', 'magenta', 'pink'].includes(ink) ? 'purple' : ink;
+    const inkColor: InkColor = (['red', 'purple', 'green', 'blue', 'cyan', 'teal', 'orange'] as string[]).includes(normalizedInk) ? normalizedInk as InkColor : 'unknown';
     const colorConfidence = score(item.color_confidence);
-    const colorTypes = { red: 'meeting', green: 'business_trip', blue: 'internal', cyan: 'internal', orange: 'leave' } as const;
-    const scheduleType = colorConfidence >= 0.75 && inkColor in colorTypes
+    const scheduleType = explicitAbsence ? 'leave' : colorConfidence >= 0.75 && inkColor in colorTypes
       ? colorTypes[inkColor as keyof typeof colorTypes]
       : 'unclassified';
     if (scheduleType === 'unclassified') warnings.push('필기 색상이 불명확합니다. 일정 유형을 확인해 주세요.');
@@ -128,19 +155,24 @@ export const normalizePhotoAnalysis = (value: unknown): PhotoAnalysis => {
       warnings.push('기간 일정의 종료일을 확인해 주세요.');
       endDate = null;
     }
-    const absenceType = item.absence_type === 'early' || item.absence_type === 'outing' ? item.absence_type : 'annual';
+    if (endDate && explicitAbsence?.short) {
+      warnings.push('날짜 칸의 짧은 휴가 메모는 하루 일정으로 읽었습니다. 별도 기간 표기가 있으면 확인해 주세요.');
+      endDate = null;
+    }
+    const absenceType = explicitAbsence ? explicitAbsenceType(explicitAbsence.title)
+      : item.absence_type === 'early' || item.absence_type === 'outing' ? item.absence_type : 'annual';
     return [{
       title, date, end_date: endDate, start_time: validTime(item.start_time), end_time: validTime(item.end_time),
       schedule_type: scheduleType, absence_type: absenceType, ink_color: inkColor,
       color_confidence: colorConfidence, confidence: score(item.confidence),
-      is_urgent: item.is_urgent === true, source_text: sourceText,
-      person_labels: [...new Set([...personLabels, ...cleanedTitle.removedNames])], warnings: [...new Set(warnings)],
+      is_urgent: false, source_text: sourceText,
+      person_labels: [...new Set(explicitAbsence?.removedNames ?? [...personLabels, ...cleanedTitle.removedNames])], warnings: [...new Set(warnings)],
     }];
   });
-  if (visibleMonths.length === 0) analysisWarnings.push('사진에서 월을 명확히 읽지 못했습니다. 선택한 기준 월과 각 일정의 날짜를 확인해 주세요.');
+  if (visibleMonths.length === 0) analysisWarnings.push(independentMonthWarning);
   const visibleCount = typeof input.visible_schedule_count === 'number' && Number.isInteger(input.visible_schedule_count) && input.visible_schedule_count >= 0
     ? input.visible_schedule_count : schedules.length;
-  if (visibleCount > schedules.length) analysisWarnings.push(`사진에는 약 ${visibleCount}건이 보이지만 ${schedules.length}건을 읽었습니다. 빠진 일정은 직접 추가해 주세요.`);
+  if (visibleCount > schedules.length) analysisWarnings.push(missingCountWarning(visibleCount, schedules.length));
   return { visible_months: visibleMonths, visible_schedule_count: visibleCount, schedules, analysis_warnings: [...new Set(analysisWarnings)] };
 };
 
@@ -150,13 +182,13 @@ export const buildPhotoPrompt = (currentDate: string, targetMonth: string) => `
 
 읽는 순서:
 1. 사진의 표 제목과 연·월, 날짜 칸을 먼저 읽으십시오. 사진에 적힌 월이 기준 월보다 우선합니다. visible_months에는 사진에서 읽은 월과 근거 원문만 기록하십시오. 월이 없을 때만 기준 월을 날짜 해석에 참고하고 경고하십시오.
-2. 각 날짜 칸을 위에서 아래로, 왼쪽에서 오른쪽으로 모두 훑으십시오. 한 칸의 서로 다른 4개 일정은 반드시 4개 항목입니다. 같은 글씨색·날짜라는 이유로 여러 일정을 합치지 마십시오. 줄바꿈된 한 일정만 한 항목으로 묶습니다. 보이는 개별 일정 수를 visible_schedule_count로 세십시오.
+2. 달력의 주별 행과 날짜 칸별로 위·가운데·아래를 모두 읽으십시오. 특히 칸의 왼쪽 아래, 아래쪽 표선 바로 위에 따로 쓰인 작은 주황·적갈색 글씨, 한두 글자 약어, 반사광 옆의 희미한 획을 놓치지 마십시오. 위쪽의 큰 일정이 이미 읽혔어도 같은 칸 아래쪽을 한 번 더 살펴보십시오. 한 칸의 서로 다른 4개 일정은 반드시 4개 항목입니다. 같은 글씨색·날짜라는 이유로 여러 일정을 합치지 마십시오. 줄바꿈된 한 일정만 한 항목으로 묶습니다. 보이는 개별 일정 수를 visible_schedule_count로 세십시오.
 3. 일정마다 source_text에 실제 글씨를 이름·지역·숫자까지 빠짐없이 먼저 전사한 뒤 title을 만드십시오. 한글 받침, 재활/재난처럼 비슷한 글자, 기관·지역·사람 이름, 원문 약어를 주변 획과 대조하십시오. source_text는 원문 증거이므로 이름도 생략하지 않습니다. 읽기 어려운 줄도 읽히는 부분과 경고를 남겨 누락을 줄이십시오.
-4. 각 일정 제목의 펜 잉크색을 별도로 관찰하여 ink_color와 color_confidence를 기록하십시오. 파랑·남색·하늘색·푸른 청록은 blue 또는 cyan입니다. 초록은 명확한 녹색 획일 때만 green입니다. 푸른색과 녹색이 애매한 청록은 teal로, 판별이 안 되면 unknown으로 기록하십시오. 배경·표선·요일 글씨·옆 일정의 색을 쓰지 말고 일정 글씨의 획을 보십시오. 회의라는 단어가 있어도 그 단어를 근거로 색을 바꾸지 마십시오.
-5. 각 항목 날짜는 해당 칸에 근거해야 합니다. 다른 월·미래 회차로 반복 확장하지 마십시오. 사진에 없는 일정은 절대로 생성하지 마십시오. 전월·다음 달 날짜가 사진에 명시되어 있을 때만 그 월을 기록하십시오.
+4. 각 일정 제목의 펜 잉크색을 별도로 관찰하여 ink_color와 color_confidence를 기록하십시오. 빨강·진한 분홍은 red, 보라·자주색은 purple로 구분하며 둘 다 회의 색입니다. 주황은 orange입니다. 파랑·남색·하늘색·푸른 청록은 blue 또는 cyan입니다. 초록은 명확한 녹색 획일 때만 green입니다. 푸른색과 녹색이 애매한 청록은 teal로, 판별이 안 되면 unknown으로 기록하십시오. 배경·표선·요일 글씨·옆 일정의 색을 쓰지 말고 일정 글씨의 획을 보십시오. 회의라는 단어가 있어도 그 단어를 근거로 색을 바꾸지 마십시오.
+5. 각 항목 날짜는 해당 칸에 근거해야 합니다. '휴-이니셜', '연-이니셜'처럼 짧은 휴가·연차 메모가 여러 날짜 칸에 각각 적혔다면 글씨가 같아도 칸마다 별도의 하루 일정으로 출력하십시오. 사이에 비어 있는 날짜를 채우거나 여러 날의 기간 일정으로 묶지 마십시오. 다른 월·미래 회차로 반복 확장하지 마십시오. 사진에 없는 일정은 절대로 생성하지 마십시오. 전월·다음 달 날짜가 사진에 명시되어 있을 때만 그 월을 기록하십시오.
 6. title에서 회의), 출장), 내부일정), 휴가) 접두어와 실제 사람 이름·이니셜만 제외하십시오. 예: '휴가-룡'과 '휴-룡'은 title='휴가', person_labels=['룡']; '방문-희,예'는 title='방문', person_labels=['희','예']입니다. 이 예시는 변환 규칙일 뿐 사진에 없는 일정을 만들라는 지시가 아닙니다. '방문재활(홍천) ③-희,예'는 '방문재활(홍천) ③', '학교적응(강릉) 4회기-희'는 '학교적응(강릉) 4회기', '축구 3-2-희'는 '축구 3-2'처럼 회기 숫자·③ 기호·지역·기관명은 반드시 그대로 남깁니다. '-' 뒤를 통째로 지우지 마십시오. '학교적응-강릉'의 강릉이나 '방문-양구'의 양구는 지역이므로 제외하지 않습니다. 사람이름인지 지역인지 모호하면 제목에 보존하고 warnings로 확인을 요청하십시오. person_labels에는 직접 보이는 이름만 분리하고 팀원 ID·참석자를 추정하거나 자동 배정하지 않습니다. 출퇴근·휴가 구분은 absence_type annual/early/outing으로 분리합니다.
 7. date/end_date는 YYYY-MM-DD, 시간은 HH:mm. 없는 날짜·시간은 null. 기간 종료일은 사진에 명시된 경우만 쓰십시오. 표 제목, 요일, 공휴일 이름만 있는 칸, 범례는 일정으로 만들지 마십시오.
-8. 긴급·필독·즉시 등 명확한 표시가 있어야 is_urgent=true. 읽기 모호한 글씨·날짜·색상은 confidence를 낮추고 warnings에 확인할 부분을 한국어로 적으십시오.
+8. 빨강·보라·별표·밑줄·'중요'는 긴급이나 자동 공지를 뜻하지 않습니다. 긴급은 검수 화면에서 사람이 정하므로 is_urgent는 항상 false입니다. '휴-이니셜', '연-이니셜'처럼 명시적인 휴가·연차 메모는 주황·빨강이 애매해도 별도의 휴가 원문으로 남기십시오. 읽기 모호한 글씨·날짜·색상은 confidence를 낮추고 warnings에 확인할 부분을 한국어로 적으십시오.
 9. 출력은 지정된 JSON 형식만 사용하십시오. 각 일정의 존재와 날짜를 사진에서 직접 검증하십시오.
 `;
 
@@ -176,21 +208,140 @@ export const relevantSpellingHints = (analysis: PhotoAnalysis, corrections: Stor
   return [...hints].flatMap(([misread, alternatives]) => alternatives.size === 1 ? [{ misread, spelling: [...alternatives][0] }] : []).slice(0, 20);
 };
 
-export const flagColorDisagreements = (initial: PhotoAnalysis, reviewed: PhotoAnalysis): PhotoAnalysis => ({
-  ...reviewed,
-  schedules: reviewed.schedules.map((item) => {
-    const before = initial.schedules.find((candidate) => candidate.date === item.date && (
-      normalized(candidate.source_text) === normalized(item.source_text)
-      || normalized(candidate.title) === normalized(item.title)
-    ));
-    const wasBlue = before?.ink_color === 'blue' || before?.ink_color === 'cyan';
-    const isBlue = item.ink_color === 'blue' || item.ink_color === 'cyan';
-    if (!before || !((wasBlue && item.ink_color === 'green') || (before.ink_color === 'green' && isBlue))) return item;
-    return {
-      ...item,
-      schedule_type: 'unclassified',
-      color_confidence: Math.min(item.color_confidence, 0.7),
-      warnings: [...new Set([...item.warnings, '파란색과 초록색의 판독 결과가 다릅니다. 내부일정·출장 중 알맞은 유형을 확인해 주세요.'])],
-    };
-  }),
-});
+export const buildPhotoReviewPrompt = (
+  currentDate: string, targetMonth: string, initial: PhotoAnalysis,
+  hints: Array<{ misread: string; spelling: string }>,
+) => {
+  const cellCounts: Record<string, number> = {};
+  for (const item of initial.schedules) {
+    if (item.date) cellCounts[item.date] = (cellCounts[item.date] ?? 0) + 1;
+  }
+  return `${buildPhotoPrompt(currentDate, targetMonth)}
+재검수에서는 초안에 의존하지 말고 날짜 칸을 다시 세십시오. 특히 각 칸 맨 아래, 표선 근처, 위·아래 일정 사이의 작은 휴가·연차 약어를 독립적으로 읽으십시오. 큰 일정만 있거나 1차에서 아무 일정도 없던 칸도 반드시 확인하십시오. 예시는 규칙일 뿐, 사진에 없는 날짜나 일정을 만들지 마십시오.
+1차에 없지만 사진에서 확인한 일정은 추가하고, 날짜·시간·이름을 고친 항목도 같은 원문 줄에 근거하여 다시 출력하십시오. 서로 다른 칸에 같은 문구가 보이면 날짜마다 별도의 항목입니다. 검수 결과의 일정 목록 전체를 반환하십시오.
+<1차 날짜별 건수>${JSON.stringify(cellCounts)}</1차 날짜별 건수>
+<맞춤법참고>${JSON.stringify(hints.slice(0, 20))}</맞춤법참고>
+개수는 읽기를 시작할 때 참고할 뿐입니다. 맞춤법 참고는 이미 사진에서 찾은 글자의 획과 맞을 때만 사용하십시오. 참고에 나온 단어로 일정을 추가하거나 색·날짜를 추측하지 마십시오.
+`;
+};
+
+const sourceKey = (item: PhotoSchedule) => normalized(visualLine(item.source_text));
+const personKey = (item: PhotoSchedule) => item.person_labels.map(normalized).sort().join(',');
+const compatiblePeople = (before: PhotoSchedule, after: PhotoSchedule) =>
+  !before.person_labels.length || !after.person_labels.length || personKey(before) === personKey(after);
+const compatibleTiming = (before: PhotoSchedule, after: PhotoSchedule) =>
+  (!before.start_time || !after.start_time || before.start_time === after.start_time)
+  && (!before.end_time || !after.end_time || before.end_time === after.end_time)
+  && (!before.end_date || !after.end_date || before.end_date === after.end_date);
+const compatibleContext = (before: PhotoSchedule, after: PhotoSchedule) =>
+  compatibleTiming(before, after) && compatiblePeople(before, after);
+
+const deduplicateExactRows = (rows: PhotoSchedule[]) => {
+  const seen = new Map<string, number>();
+  const result: PhotoSchedule[] = [];
+  for (const item of rows) {
+    // Keep an observed date/number prefix here; dropping it could erase
+    // differently written lines when the model assigns both to one cell.
+    const source = normalized(item.source_text);
+    const key = item.date && source ? JSON.stringify([item.date, source, item.end_date, item.start_time, item.end_time, personKey(item)]) : null;
+    const prior = key ? seen.get(key) : undefined;
+    if (prior === undefined) {
+      if (key) seen.set(key, result.length);
+      result.push(item);
+    } else if (item.confidence > result[prior].confidence) {
+      result[prior] = item;
+    }
+  }
+  return result;
+};
+
+const addRowWarning = (item: PhotoSchedule, warning: string): PhotoSchedule =>
+  ({ ...item, warnings: [...new Set([...item.warnings, warning])] });
+
+const chooseMatchingRow = (before: PhotoSchedule, after: PhotoSchedule): PhotoSchedule => {
+  const fromInitial = before.confidence > after.confidence + 0.15;
+  const picked = fromInitial ? before : after;
+  const other = fromInitial ? after : before;
+  // The dated row is stronger date evidence even if its text had lower confidence.
+  const date = picked.date ?? other.date;
+  const item: PhotoSchedule = { ...picked, date, is_urgent: false,
+    person_labels: picked.person_labels.length ? picked.person_labels : other.person_labels };
+  if (picked.date !== date) item.warnings = item.warnings.filter((warning) =>
+    warning !== '사진의 날짜를 확인해 주세요.' && !warning.startsWith('사진에서 확인한 월과 날짜('));
+  if (!compatibleTiming(before, after)) {
+    item.requires_confirmation = true;
+    item.warnings = [...new Set([
+      ...item.warnings, '두 판독에서 시간 또는 종료일이 다르게 읽혔습니다. 사진 원문을 확인해 주세요.',
+    ])];
+  }
+  const wasBlue = before.ink_color === 'blue' || before.ink_color === 'cyan';
+  const isBlue = after.ink_color === 'blue' || after.ink_color === 'cyan';
+  if (item.schedule_type !== 'leave' && ((wasBlue && after.ink_color === 'green') || (before.ink_color === 'green' && isBlue))) {
+    return addRowWarning({ ...item, requires_confirmation: true, schedule_type: 'unclassified', color_confidence: Math.min(item.color_confidence, 0.7) },
+      '파란색과 초록색의 판독 결과가 다릅니다. 내부일정·출장 중 알맞은 유형을 확인해 주세요.');
+  }
+  return item;
+};
+
+/** Merge evidence by cell, never by title across different dated cells. */
+export const reconcilePhotoAnalyses = (initial: PhotoAnalysis, reviewed: PhotoAnalysis): PhotoAnalysis => {
+  const first = deduplicateExactRows(initial.schedules);
+  const second = deduplicateExactRows(reviewed.schedules);
+  const firstSources = first.map(sourceKey);
+  const secondSources = second.map(sourceKey);
+  const countSources = (keys: string[]) => {
+    const counts = new Map<string, number>();
+    for (const key of keys) counts.set(key, (counts.get(key) ?? 0) + 1);
+    return counts;
+  };
+  const firstCounts = countSources(firstSources);
+  const secondCounts = countSources(secondSources);
+  const pairs = new Map<number, number>();
+  const usedSecond = new Set<number>();
+  const matchUnique = (matches: (a: PhotoSchedule, b: PhotoSchedule, i: number, j: number) => boolean) => {
+    const candidates = first.map((before, i) => pairs.has(i) ? []
+      : second.flatMap((after, j) => !usedSecond.has(j) && matches(before, after, i, j) ? [j] : []));
+    const reverseCount = new Map<number, number>();
+    for (const group of candidates) for (const j of group) reverseCount.set(j, (reverseCount.get(j) ?? 0) + 1);
+    for (const [i, group] of candidates.entries()) {
+      const j = group[0];
+      if (group.length !== 1 || reverseCount.get(j) !== 1) continue;
+      pairs.set(i, j);
+      usedSecond.add(j);
+    }
+  };
+  const sameSource = (i: number, j: number) => !!firstSources[i] && firstSources[i] === secondSources[j];
+  matchUnique((a, b, i, j) => !!a.date && a.date === b.date && sameSource(i, j) && compatibleContext(a, b));
+  // If only one same-cell visual line remains in each pass, a disagreement
+  // about times does not automatically create a second event.
+  matchUnique((a, b, i, j) => !!a.date && a.date === b.date && sameSource(i, j) && compatiblePeople(a, b));
+  matchUnique((a, b, i, j) => !!a.date && a.date === b.date && normalized(a.title) === normalized(b.title) && compatibleContext(a, b)
+    // A cleaned "휴가" title alone cannot tie two staff members together.
+    && ((a.schedule_type !== 'leave' && b.schedule_type !== 'leave')
+      || (personKey(a) === personKey(b) && (a.person_labels.length > 0 || sameSource(i, j)))));
+  matchUnique((a, b, i, j) => (!a.date || !b.date) && sameSource(i, j) && compatibleContext(a, b)
+    && firstCounts.get(firstSources[i]) === 1 && secondCounts.get(secondSources[j]) === 1);
+
+  const schedules = first.map((before, index) => {
+    const afterIndex = pairs.get(index);
+    return afterIndex === undefined
+      ? addRowWarning(before, '첫 판독에만 있었던 항목입니다. 사진에서 내용과 날짜를 확인해 주세요.')
+      : chooseMatchingRow(before, second[afterIndex]);
+  });
+  const additions = second.filter((_, index) => !usedSecond.has(index));
+  schedules.push(...additions.map((item) => addRowWarning(item, '재검수에서 추가로 읽은 항목입니다. 사진에서 내용과 날짜를 확인해 주세요.')));
+  // User sees this in date order; ambiguous-date rows remain separately editable.
+  schedules.sort((a, b) => (a.date ?? '9999-12-31').localeCompare(b.date ?? '9999-12-31'));
+  const visibleMonths = [...new Map([...initial.visible_months, ...reviewed.visible_months]
+    .map((item) => [item.month, item])).values()].sort((a, b) => a.month.localeCompare(b.month));
+  const visibleCount = Math.max(initial.visible_schedule_count, reviewed.visible_schedule_count, schedules.length);
+  const priorCounts = new Set([missingCountWarning(initial.visible_schedule_count, initial.schedules.length),
+    missingCountWarning(reviewed.visible_schedule_count, reviewed.schedules.length)]);
+  const analysisWarnings = [...initial.analysis_warnings, ...reviewed.analysis_warnings].filter((warning) =>
+    !priorCounts.has(warning) && (warning !== independentMonthWarning || visibleMonths.length === 0));
+  if (visibleCount > schedules.length) analysisWarnings.push(missingCountWarning(visibleCount, schedules.length));
+  return { visible_months: visibleMonths, visible_schedule_count: visibleCount, schedules,
+    analysis_warnings: [...new Set(analysisWarnings)] };
+};
+
+export const flagColorDisagreements = reconcilePhotoAnalyses;

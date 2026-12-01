@@ -12,7 +12,7 @@ const compiled = ts.transpileModule(readFileSync(filename, 'utf8'), {
 }).outputText;
 const helpers = {};
 vm.runInNewContext(compiled, { exports: helpers, Set, Promise, setTimeout, fetch });
-const { fetchWithPhotoRetry } = helpers;
+const { fetchWithPhotoRetry, getPhotoReviewDetail, PHOTO_MODEL_BUDGET_MS, photoPhaseDeadline } = helpers;
 const url = 'https://example.invalid/photo-analysis';
 
 test('a transient 503 retries once, cancels the discarded body, then returns the successful response', async () => {
@@ -117,4 +117,144 @@ test('network exceptions propagate without an unbounded transport retry', async 
     throw failure;
   }, async () => { assert.fail('Network exceptions must propagate'); }), (error) => error === failure);
   assert.equal(calls, 1);
+});
+
+test('initial and review stages both fit one budget, with no late review', () => {
+  const start = 100;
+  const deadline = start + PHOTO_MODEL_BUDGET_MS;
+  assert.equal(photoPhaseDeadline(deadline, 'initial', start), start + 55_000);
+  assert.equal(photoPhaseDeadline(deadline, 'review', start + 1_000), start + 28_000);
+  assert.equal(photoPhaseDeadline(deadline, 'review', deadline - 9_000), deadline);
+  assert.equal(photoPhaseDeadline(deadline, 'review', deadline - 8_999), null);
+  assert.equal(photoPhaseDeadline(deadline, 'initial', deadline), null);
+});
+
+test('review JPEG is optional and bounded independently and together with original', () => {
+  assert.equal(getPhotoReviewDetail(undefined, 8, 100), undefined);
+  assert.equal(getPhotoReviewDetail('YQ==', 8, 100), undefined);
+  assert.equal(getPhotoReviewDetail('/9j/!', 8, 100), undefined);
+  assert.equal(getPhotoReviewDetail('/9j/2Q==', 8, 15), undefined);
+  assert.equal(getPhotoReviewDetail('/9j/2Q==', 8, 16), '/9j/2Q==');
+  const largeJpeg = Buffer.alloc(1024 * 1024 + 1);
+  largeJpeg.set([0xff, 0xd8, 0xff]);
+  assert.equal(getPhotoReviewDetail(largeJpeg.subarray(0, -1).toString('base64'), 8, 16 * 1024 * 1024)?.length, 1_398_104);
+  assert.equal(getPhotoReviewDetail(largeJpeg.toString('base64'), 8, 16 * 1024 * 1024), undefined);
+});
+
+test('review never retries and a first-pass retry is conditional on remaining time', async () => {
+  for (const [policy, expectedCalls] of [
+    [{ maxRetries: 0 }, 1],
+    [{ maxRetries: 1 }, 2],
+    [{ maxRetries: 1, canStartRetry: () => false }, 1],
+  ]) {
+    let calls = 0;
+    let pauses = 0;
+    await fetchWithPhotoRetry(url, {}, async () => {
+      calls += 1;
+      return new Response(null, { status: 503 });
+    }, async () => { pauses += 1; }, policy);
+    assert.equal(calls, expectedCalls);
+    assert.equal(pauses, expectedCalls - 1);
+  }
+});
+
+const moduleFrom = (name, context = {}) => {
+  const mod = {};
+  const output = ts.transpileModule(readFileSync(path.join(path.dirname(filename), name), 'utf8'), {
+    compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 },
+  }).outputText;
+  vm.runInNewContext(output, { exports: mod, ...context });
+  return mod;
+};
+
+const photoFixture = (days) => new Response(JSON.stringify({ candidates: [{
+  finishReason: 'STOP',
+  content: { parts: [{
+    text: JSON.stringify({
+      visible_months: [{ month: '2026-12', evidence: '12월' }],
+      visible_schedule_count: days.length,
+      schedules: days.map((day) => ({
+        title: '휴가', date: `2026-12-${day}`, end_date: null, start_time: null, end_time: null, absence_type: 'annual',
+        ink_color: 'orange', color_confidence: 0.98, confidence: 0.94, is_urgent: false, source_text: '휴-슬',
+        person_labels: ['슬'], warnings: [],
+      })),
+      analysis_warnings: [],
+    }),
+  }] },
+}] }), { status: 200 });
+
+const invokeFixture = async (responses, reviewDetailBase64) => {
+  const events = [];
+  const modelBodies = [];
+  const titleModule = moduleFrom('title.ts');
+  const analysisModule = moduleFrom('analysis.ts', { require: () => titleModule });
+  const accessModule = moduleFrom('access.ts', { TextDecoder });
+  const env = new Map([['SUPABASE_URL', url], ['SUPABASE_ANON_KEY', 'public'], ['SUPABASE_SERVICE_ROLE_KEY', 'privileged'], ['GEMINI_API_KEY', 'synthetic']]);
+  let handler;
+  moduleFrom('index.ts', {
+    console: { warn() {}, error() {} },
+    Request, Response, DOMException, AbortController, AbortSignal, performance,
+    Deno: { env, serve: (callback) => { handler = callback; } },
+    require: (id) => {
+      if (id === './analysis.ts') return analysisModule;
+      if (id === './access.ts') return accessModule;
+      if (id === './request.ts') return {
+        ...helpers,
+        fetchWithPhotoRetry: (input, init, _fetcher, _pause, policy) => fetchWithPhotoRetry(input, init, async (_input, options) => {
+          modelBodies.push(JSON.parse(options.body));
+          events.push('model');
+          const response = responses.shift();
+          assert.ok(response, 'test must never make an extra image request');
+          return response;
+        }, async () => undefined, policy),
+      };
+      assert.ok(id.startsWith('npm:@supabase/supabase-js'));
+      return { createClient(_url, key) {
+        if (key !== 'privileged') return {
+          auth: { getUser: async () => ({ data: { user: { id: 'synthetic' } } }) },
+          rpc: async () => ({ data: true }),
+        };
+        const query = {
+          select: () => query,
+          order: () => query,
+          limit: () => query,
+          abortSignal(signal) {
+            events.push('hints-started');
+            return new Promise((_, reject) => signal.addEventListener('abort', () => {
+              events.push('hints-aborted');
+              reject(signal.reason);
+            }, { once: true }));
+          },
+        };
+        return { rpc: async () => ({ data: true }), from: () => query };
+      } };
+    },
+  });
+  const response = await handler(new Request(url, {
+    method: 'POST', headers: { authorization: 'Bearer fixture.synthetic.signature' },
+    body: JSON.stringify({ imageBase64: 'YQ==', mimeType: 'image/png', currentDate: '2026-12-01', targetMonth: '2026-12', reviewDetailBase64 }),
+  }));
+  return { status: response.status, body: await response.json(), modelBodies, events };
+};
+
+test('Edge handler reviews an optional zoom crop without blocking on correction lookup', async () => {
+  const { status, body, modelBodies, events } = await invokeFixture([photoFixture([15, 17]), photoFixture([16, 18])], '/9j/2Q==');
+  assert.equal(status, 200);
+  assert.equal(body.verified, true);
+  assert.deepEqual(body.schedules.map(({ date }) => date).sort(), ['2026-12-15', '2026-12-16', '2026-12-17', '2026-12-18']);
+  assert.deepEqual(events, ['hints-started', 'model', 'hints-aborted', 'model']);
+  assert.equal(modelBodies.length, 2);
+  const media = (body) => body.contents[0].parts.filter((part) => part.inlineData).map((part) => part.inlineData);
+  assert.deepEqual(media(modelBodies[0]), [{ mimeType: 'image/png', data: 'YQ==' }]);
+  assert.deepEqual(media(modelBodies[1]), [{ mimeType: 'image/png', data: 'YQ==' }, { mimeType: 'image/jpeg', data: '/9j/2Q==' }]);
+  assert.ok(modelBodies[1].contents[0].parts.some((part) => part.text?.includes('같은 화이트보드')));
+});
+
+test('Edge handler keeps first-pass schedules after failed review without resending photo', async () => {
+  const { status, body, modelBodies } = await invokeFixture([photoFixture([15, 16, 17, 18]), new Response(null, { status: 503 })]);
+  assert.equal(status, 200);
+  assert.equal(body.verified, false);
+  assert.equal(body.schedules.length, 4);
+  assert.equal(modelBodies.length, 2);
+  assert.ok(body.analysis_warnings.some((warning) => warning.includes('처음 읽은 일정')));
 });

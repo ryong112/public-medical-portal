@@ -16,6 +16,7 @@ const photoRow = (overrides = {}) => ({
   ...baseSchedule, source_text: '4일 의료지원 10:00', ink_color: 'blue', color_confidence: 0.95, confidence: 0.92, warnings: [], ...overrides,
 });
 const photo = Buffer.from('<svg xmlns="http://www.w3.org/2000/svg" width="960" height="640"><rect width="960" height="640" fill="white"/><text x="40" y="60" font-size="32">2026-11</text><text x="40" y="130" fill="blue" font-size="28">4 10:00 schedule</text></svg>');
+const largePhoto = Buffer.from('<svg xmlns="http://www.w3.org/2000/svg" width="3550" height="2400"><rect width="3550" height="2400" fill="white"/><path d="M0 1200H3550M0 1900H3550M0 2390H3550M800 1200V2390M1600 1200V2390M2400 1200V2390" stroke="black" stroke-width="8"/><text x="830" y="1878" fill="orangered" font-size="38">휴-가</text><text x="1630" y="1878" fill="orangered" font-size="38">휴-가</text></svg>');
 
 (async () => {
   const browser = await chromium.launch({ headless: true });
@@ -29,7 +30,8 @@ const photo = Buffer.from('<svg xmlns="http://www.w3.org/2000/svg" width="960" h
   const token = `${Buffer.from('{"alg":"HS256","typ":"JWT"}').toString('base64url')}.${Buffer.from(JSON.stringify({ sub: userId, exp: 2100000000, role: 'authenticated' })).toString('base64url')}.local-test-only`;
   const existing = [
     { ...baseSchedule, id: 1, date: '2026-12-04', title: '다음달 미리 등록한 일정' },
-    { ...baseSchedule, id: 2, title: '야간 기간 일정', date: '2026-11-05', end_date: '2026-11-07', start_time: '22:00:00', end_time: '09:00:00' },
+    { ...baseSchedule, id: 2, title: '야간 기간 일정', date: '2026-11-05', end_date: '2026-11-07', start_time: '22:00:00', end_time: '09:00:00', is_urgent: true },
+    { ...baseSchedule, id: 3, title: '휴가', date: '2026-11-22', schedule_type: 'leave', start_time: null, end_time: null },
   ];
   await context.route('**/*', async (route) => {
     const request = route.request();
@@ -45,6 +47,7 @@ const photo = Buffer.from('<svg xmlns="http://www.w3.org/2000/svg" width="960" h
     }
     if (url.pathname.startsWith('/rest/v1/rpc/')) {
       if (url.pathname.endsWith('/get_device_access_status')) return reply({ status: 'approved', user_id: userId, is_admin: false });
+      if (url.pathname.endsWith('/list_important_schedules')) return reply([]);
       if (['list_team_members', 'get_my_team_member', 'list_my_team_notifications'].some((rpc) => url.pathname.endsWith('/' + rpc))) return route.fulfill({ status: 404, contentType: 'application/json', body: JSON.stringify({ code: 'PGRST202', message: 'Team identity unavailable in legacy fixture' }) });
       writes.push({ pathname: url.pathname, body: request.postDataJSON() });
       return reply(0);
@@ -69,15 +72,17 @@ const photo = Buffer.from('<svg xmlns="http://www.w3.org/2000/svg" width="960" h
   try {
     await page.goto(baseUrl);
     await page.getByRole('button', { name: '일정 공유', exact: true }).click();
-    const openAndAnalyze = async () => {
+    const openAndAnalyze = async (inputPhoto = photo) => {
       await page.getByRole('button', { name: /화이트보드 가져오기|사진 분석/ }).click();
-      await page.locator('input[type="file"]').first().setInputFiles({ name: 'board.svg', mimeType: 'image/svg+xml', buffer: photo });
+      await page.locator('input[type="file"]').first().setInputFiles({ name: 'board.svg', mimeType: 'image/svg+xml', buffer: inputPhoto });
+      await page.getByText('빨강·보라 · 회의', { exact: true }).waitFor();
       await page.getByRole('button', { name: '일정 분석 시작' }).click();
       await page.getByRole('heading', { name: '추출된 일정 확인' }).waitFor();
     };
 
     // Zero results must still allow direct addition and focus the new title.
     await openAndAnalyze();
+    assert.ok(!requests.at(-1).reviewDetailBase64);
     assert.equal(await page.getByRole('button', { name: '일정 추가', exact: true }).count(), 1);
     await page.getByRole('button', { name: '일정 추가', exact: true }).click();
     assert.equal(await page.getByLabel('일정 제목', { exact: true }).count(), 1);
@@ -122,14 +127,60 @@ const photo = Buffer.from('<svg xmlns="http://www.w3.org/2000/svg" width="960" h
     assert.ok(writes[0].body.every((item) => item.date.startsWith('2026-11')));
 
     // Inherited range end dates must reach both validation and update payload.
-    analysis = { schedules: [photoRow({ title: '야간 기간 일정', date: '2026-11-05', start_time: '23:00', end_time: '09:00' })], visible_months: ['2026-11'], analysis_warnings: [] };
+    analysis = { schedules: [photoRow({ title: '야간 기간 일정', date: '2026-11-05', start_time: '23:00', end_time: '09:00', is_urgent: false })], visible_months: ['2026-11'], analysis_warnings: [] };
     await openAndAnalyze();
+    await page.getByRole('button', { name: '긴급 예', exact: true }).waitFor();
     await page.getByRole('button', { name: '선택 일정 1건 반영' }).click();
     await page.getByRole('dialog').waitFor({ state: 'hidden' });
     assert.equal(writes.at(-1).body.end_date, '2026-11-07');
     assert.equal(writes.at(-1).query, '?id=eq.2');
+    assert.ok(!Object.hasOwn(writes.at(-1).body, 'is_urgent'), 'ordinary import updates preserve existing urgency on the server');
+
+    // Legacy outputs still sometimes mark colored or starred rows as urgent.
+    analysis = {
+      schedules: [
+        ...['15', '16', '17', '18'].map((day) => photoRow({ title: '휴가', source_text: '휴-가', date: '2026-11-' + day, start_time: null, end_time: null, ink_color: 'orange', schedule_type: 'leave', is_urgent: true })),
+        photoRow({ title: '협의회', source_text: '*협의회', date: '2026-11-16', schedule_type: 'meeting', ink_color: 'red', is_urgent: true }),
+        photoRow({ title: '운영 회의', source_text: '★운영 회의', date: '2026-11-17', schedule_type: 'meeting', ink_color: 'purple', is_urgent: true, requires_confirmation: true, warnings: ['시간이 다르게 읽혔습니다.'] }),
+      ],
+      visible_months: ['2026-11'], analysis_warnings: [],
+    };
+    await openAndAnalyze(largePhoto);
+    const detail = Buffer.from(requests.at(-1).reviewDetailBase64, 'base64');
+    assert.equal(detail.subarray(0, 2).toString('hex'), 'ffd8');
+    assert.ok(detail.length <= 1024 * 1024);
+    const rows = page.locator('[data-whiteboard-draft]');
+    assert.equal(await rows.getByRole('button', { name: '긴급 아니오', exact: true }).count(), 3);
+    assert.equal(await rows.getByText('보라 필기', { exact: true }).count(), 1);
+    const period = rows.filter({ has: page.locator('[data-whiteboard-leave-period]') });
+    assert.equal(await period.count(), 1);
+    await period.getByText('11.15~11.18 · 기간 휴가', { exact: true }).waitFor();
+    assert.equal(await period.getByLabel('시작 날짜', { exact: true }).inputValue(), '2026-11-15');
+    assert.equal(await period.getByLabel('종료 날짜', { exact: true }).inputValue(), '2026-11-18');
+    await rows.last().getByRole('button', { name: '긴급 아니오', exact: true }).click();
+    await rows.last().getByLabel('시작 시간', { exact: true }).fill('10:30');
+    await page.getByRole('button', { name: '선택 일정 2건 반영' }).waitFor();
+    await rows.last().getByRole('button', { name: '일정 선택', exact: true }).click();
+    await page.getByRole('button', { name: '선택 일정 3건 반영' }).click();
+    await page.getByRole('dialog').waitFor({ state: 'hidden' });
+    assert.deepEqual(writes.at(-1).body.map((item) => item.is_urgent), [false, false, true]);
+    assert.deepEqual(writes.at(-1).body.filter((item) => item.schedule_type === 'leave').map(({ date, end_date }) => [date, end_date]), [['2026-11-15', '2026-11-18']]);
+    assert.equal(writes.at(-1).body.at(-1).start_time, '10:30');
+    assert.ok(writes.at(-1).body.every((item) => item.is_notice === false));
+
+    analysis = {
+      schedules: ['21', '22', '23'].map((day) => photoRow({ title: '휴가', source_text: '휴-나', date: '2026-11-' + day, start_time: null, end_time: null, ink_color: 'orange', schedule_type: 'leave' })),
+      visible_months: ['2026-11'], analysis_warnings: [],
+    };
+    const writesBeforeOverlap = writes.length;
+    await openAndAnalyze();
+    await page.getByText('11.21~11.23 · 기간 휴가', { exact: true }).waitFor();
+    await page.getByText('기존 휴가와 기간이 겹침', { exact: true }).waitFor();
+    assert.ok(await page.getByRole('button', { name: '선택 일정 0건 반영' }).isDisabled());
+    await page.getByRole('button', { name: '닫기', exact: true }).click();
+    assert.equal(writes.length, writesBeforeOverlap);
     assert.deepEqual(errors, []);
-    console.log(JSON.stringify({ passed: true, cases: ['zero-result add', 'last-delete add', 'four photo rows', 'future-month isolation', 'review filter preserves selections', 'mobile fixed actions', 'manual addition saved', 'existing overnight range preserved'], screenshot }, null, 2));
+    console.log(JSON.stringify({ passed: true, cases: ['zero-result add', 'last-delete add', 'four photo rows', 'future-month isolation', 'review filter preserves selections', 'mobile fixed actions', 'manual addition saved', 'existing overnight range and urgency preserved', 'JPEG zoom of large photo', 'adjacent short leave notes save as one date range', 'red and purple not urgent', 'manual urgency toggle', 'overlapping pre-existing leave is not selected by default'], screenshot }, null, 2));
   } catch (error) {
     console.error(await page.locator('body').innerText());
     console.error('Browser errors:', errors);

@@ -36,6 +36,28 @@ export const getPhotoExistingSchedules = <T extends { date: string; end_date?: s
   return existing.filter((schedule) => dates.has(schedule.date));
 };
 
+/** A grouped OCR range must not turn existing single days into a silent update. */
+export const checkWhiteboardLeavePeriod = <T extends WhiteboardComparableSchedule & { id: number }>(
+  draft: WhiteboardComparableSchedule,
+  existing: T[],
+): { kind: 'duplicate' | 'same-person-overlap' | 'review'; matched: T | null } | null => {
+  const lastDate = draft.end_date;
+  if (draft.schedule_type !== 'leave' || !lastDate || lastDate < draft.date) return null;
+  const overlaps = existing.filter((row) => row.schedule_type === 'leave'
+    && row.date <= lastDate && (row.end_date || row.date) >= draft.date);
+  if (!overlaps.length) return null;
+  if (!draft.attendee_member_ids?.length) return { kind: 'review', matched: null };
+  const ids = new Set(draft.attendee_member_ids);
+  const samePeople = overlaps.filter((row) => row.attendee_member_ids?.some((id) => ids.has(id)));
+  const exactlyCovered = samePeople.find((row) =>
+    row.date <= draft.date && (row.end_date || row.date) >= lastDate
+    && attendeeKey(row.attendee_member_ids) === attendeeKey(draft.attendee_member_ids)
+    && (row.absence_type ?? 'annual') === draft.absence_type
+    && !row.start_time && !row.end_time && !draft.start_time && !draft.end_time);
+  if (exactlyCovered) return { kind: 'duplicate', matched: exactlyCovered };
+  return samePeople.length ? { kind: 'same-person-overlap', matched: samePeople[0] } : { kind: 'review', matched: null };
+};
+
 export const compareWhiteboardSchedule = <T extends WhiteboardComparableSchedule & { id: number }>(
   draft: WhiteboardComparableSchedule,
   existing: T[],
@@ -49,7 +71,7 @@ export const compareWhiteboardSchedule = <T extends WhiteboardComparableSchedule
     draft.end_date && draft.end_date !== (schedule.end_date || schedule.date) ? '종료 날짜' : '',
     schedule.schedule_type !== draft.schedule_type ? '일정 유형' : '',
     draft.schedule_type === 'leave' && schedule.absence_type !== draft.absence_type ? '휴가 구분' : '',
-    Boolean(schedule.is_urgent) !== Boolean(draft.is_urgent) ? '긴급 표시' : '',
+    draft.is_urgent !== undefined && Boolean(schedule.is_urgent) !== draft.is_urgent ? '긴급 표시' : '',
     draft.attendee_member_ids !== undefined && attendeeKey(schedule.attendee_member_ids) !== attendeeKey(draft.attendee_member_ids) ? '참석 팀원' : '',
   ].filter((field): field is string => Boolean(field));
   const exactMatch = sameTitleAndDate.find((schedule) => differences(schedule).length === 0);

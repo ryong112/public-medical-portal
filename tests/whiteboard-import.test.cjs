@@ -12,7 +12,7 @@ const compiled = ts.transpileModule(readFileSync(filename, 'utf8'), {
 }).outputText;
 const helpers = {};
 vm.runInNewContext(compiled, { exports: helpers, Date, Set, JSON });
-const { compareWhiteboardSchedule, getPhotoExistingSchedules, getWhiteboardImportError, isWhiteboardDate, isWhiteboardTime } = helpers;
+const { checkWhiteboardLeavePeriod, compareWhiteboardSchedule, getPhotoExistingSchedules, getWhiteboardImportError, isWhiteboardDate, isWhiteboardTime } = helpers;
 const schedule = (overrides = {}) => ({
   title: '정책결정회의', date: '2026-11-04', end_date: null,
   start_time: '10:00', end_time: '11:00', schedule_type: 'meeting',
@@ -32,6 +32,13 @@ test('manual entries use the same duplicate protection as photo entries', () => 
 
 test('database second precision does not create a false change', () => {
   assert.equal(compareWhiteboardSchedule(schedule(), [schedule({ id: 1, start_time: '10:00:00', end_time: '11:00:00' })]).status, 'duplicate');
+});
+
+test('an OCR draft does not propose removing urgency unless the reviewer chooses it', () => {
+  const existing = schedule({ id: 1, is_urgent: true });
+  assert.equal(compareWhiteboardSchedule(schedule({ is_urgent: undefined }), [existing]).status, 'duplicate');
+  assert.deepEqual(Array.from(compareWhiteboardSchedule(schedule({ is_urgent: undefined, start_time: '09:00' }), [existing]).changedFields), ['시작 시간']);
+  assert.deepEqual(Array.from(compareWhiteboardSchedule(schedule({ is_urgent: false }), [existing]).changedFields), ['긴급 표시']);
 });
 
 test('missing photo end date does not shorten a known multi-day event', () => {
@@ -96,4 +103,22 @@ test('explicit attendee IDs make participant-only changes actionable without gue
 test('same-title photo rows distinguish explicit stable attendee sets but not their ordering', () => {
   assert.equal(getWhiteboardImportError([schedule({ attendee_member_ids: ['a'] }), schedule({ attendee_member_ids: ['b'] })]), null);
   assert.match(getWhiteboardImportError([schedule({ attendee_member_ids: ['a', 'b'] }), schedule({ attendee_member_ids: ['b', 'a', 'a'] })]), /중복/u);
+});
+
+test('grouped photo leave never silently replaces a previously registered overlapping leave', () => {
+  const leave = schedule({ title: '휴가', date: '2026-12-15', end_date: '2026-12-17', schedule_type: 'leave', start_time: null, end_time: null });
+  const prior = { ...leave, id: 3, date: '2026-12-16', end_date: null, attendee_member_ids: ['one'] };
+  assert.equal(checkWhiteboardLeavePeriod(leave, [prior]).kind, 'review');
+  assert.equal(checkWhiteboardLeavePeriod({ ...leave, attendee_member_ids: ['one'] }, [prior]).kind, 'same-person-overlap');
+  assert.equal(checkWhiteboardLeavePeriod({ ...leave, attendee_member_ids: ['two'] }, [prior]).kind, 'review');
+  assert.equal(checkWhiteboardLeavePeriod(leave, [{ ...prior, date: '2026-12-18' }]), null);
+  assert.equal(checkWhiteboardLeavePeriod(leave, [{ ...prior, schedule_type: 'meeting' }]), null);
+});
+
+test('an existing full-day range covering the same chosen team member is excluded from import', () => {
+  const draft = schedule({ title: '휴가', date: '2026-12-15', end_date: '2026-12-17', schedule_type: 'leave', start_time: null, end_time: null, attendee_member_ids: ['one'] });
+  const existing = { ...draft, id: 8, date: '2026-12-14', end_date: '2026-12-18' };
+  const result = checkWhiteboardLeavePeriod(draft, [existing]);
+  assert.equal(result.kind, 'duplicate');
+  assert.equal(result.matched.id, 8);
 });

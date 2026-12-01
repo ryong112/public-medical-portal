@@ -19,7 +19,7 @@ vm.runInNewContext(compiled, { exports: helpers, Date, Map, Set, JSON, require: 
   assert.equal(id, './title.ts');
   return titleHelpers;
 } });
-const { normalizePhotoAnalysis, relevantSpellingHints, flagColorDisagreements, validDate, buildPhotoPrompt } = helpers;
+const { normalizePhotoAnalysis, relevantSpellingHints, reconcilePhotoAnalyses, flagColorDisagreements, validDate, buildPhotoPrompt, buildPhotoReviewPrompt } = helpers;
 const row = (overrides = {}) => ({
   title: '정책결정회의', date: '2026-11-04', end_date: null,
   start_time: null, end_time: null, absence_type: 'annual',
@@ -40,9 +40,84 @@ test('visible ink controls category even when the title suggests a meeting or ol
       ai_schedule_type: 'internal', corrected_schedule_type: 'business_trip',
     }]).length, 0);
   }
-  for (const [ink_color, category] of [['red', 'meeting'], ['green', 'business_trip'], ['orange', 'leave']]) {
+  for (const [ink_color, category] of [['red', 'meeting'], ['purple', 'meeting'], ['green', 'business_trip'], ['orange', 'leave']]) {
     assert.equal(normalizePhotoAnalysis(photo([row({ ink_color })])).schedules[0].schedule_type, category);
   }
+});
+
+test('red and purple stars are not urgent, even when the model suggests urgency', () => {
+  for (const ink_color of ['red', 'purple', 'magenta']) {
+    const result = normalizePhotoAnalysis(photo([row({ ink_color, source_text: '★중요 간담회★', is_urgent: true })])).schedules[0];
+    assert.equal(result.schedule_type, 'meeting');
+    assert.equal(result.is_urgent, false);
+  }
+});
+
+test('dated short absence marks win over the ink colour, preserve the label and never fabricate a range', () => {
+  const result = normalizePhotoAnalysis(photo([
+    row({ title: '', source_text: '15 휴-슬', date: '2026-12-15', end_date: '2026-12-18', ink_color: 'red', is_urgent: true }),
+    row({ title: '연차-희', source_text: '18연 - 희', date: '2026-12-18', ink_color: 'unknown' }),
+    row({ title: '휴가 사용 안내 회의', source_text: '18 휴가 사용 안내 회의', date: '2026-12-18', ink_color: 'purple' }),
+  ], { visible_months: [{ month: '2026-12', evidence: '12월' }] })).schedules;
+  assert.deepEqual(Array.from(result, (item) => [item.title, item.date, item.schedule_type, item.end_date, item.is_urgent]), [
+    ['휴가', '2026-12-15', 'leave', null, false], ['연차', '2026-12-18', 'leave', null, false],
+    ['휴가 사용 안내 회의', '2026-12-18', 'meeting', null, false],
+  ]);
+  assert.deepEqual(Array.from(result[0].person_labels), ['슬']);
+  assert.deepEqual(Array.from(result[1].person_labels), ['희']);
+  assert.equal(result[0].source_text, '15 휴-슬');
+});
+
+test('unions four date cells with identical bottom-edge memos without retaining stale missing-count messages', () => {
+  const dec = { visible_months: [{ month: '2026-12', evidence: '12월' }], visible_schedule_count: 4 };
+  const leave = (day) => row({ title: '휴가', source_text: '휴-슬', date: `2026-12-${day}`, ink_color: 'red' });
+  const result = reconcilePhotoAnalyses(
+    normalizePhotoAnalysis(photo([leave(15), leave(17)], dec)),
+    normalizePhotoAnalysis(photo([leave(16), leave(17), leave(18), leave(18)], dec)),
+  );
+  assert.deepEqual(Array.from(result.schedules, (item) => item.date), ['2026-12-15', '2026-12-16', '2026-12-17', '2026-12-18']);
+  assert.ok(result.schedules.every((item) => item.schedule_type === 'leave' && item.end_date === null));
+  assert.equal(result.visible_schedule_count, 4);
+  assert.match(result.schedules[0].warnings.join(' '), /첫 판독에만/u);
+  assert.match(result.schedules[1].warnings.join(' '), /재검수에서 추가로/u);
+  assert.doesNotMatch(result.analysis_warnings.join(' '), /빠진 일정/u);
+});
+
+test('the same date and raw evidence with conflicting times produces one flagged row', () => {
+  const result = reconcilePhotoAnalyses(
+    normalizePhotoAnalysis(photo([row({ start_time: '11:00', end_date: '2026-11-06', confidence: 0.94 })])),
+    normalizePhotoAnalysis(photo([row({ start_time: '12:00', end_date: '2026-11-08', confidence: 0.55 })])),
+  );
+  assert.equal(result.schedules.length, 1);
+  assert.equal(result.schedules[0].start_time, '11:00');
+  assert.equal(result.schedules[0].end_date, '2026-11-06');
+  assert.equal(result.schedules[0].requires_confirmation, true);
+  assert.match(result.schedules[0].warnings.join(' '), /시간 또는 종료일이 다르게/u);
+});
+
+test('keeps separately timed or separately named same-date entries with similarly cleaned titles', () => {
+  const early = row({ start_time: '10:00', source_text: '10:00 정책결정회의' });
+  const late = row({ start_time: '16:00', source_text: '16:00 정책결정회의' });
+  const firstLeave = row({ title: '휴가', source_text: '휴-슬', ink_color: 'red' });
+  const secondLeave = row({ title: '휴가', source_text: '휴-희', ink_color: 'red' });
+  const result = reconcilePhotoAnalyses(
+    normalizePhotoAnalysis(photo([early, late, firstLeave])),
+    normalizePhotoAnalysis(photo([late, secondLeave, early])),
+  );
+  assert.equal(result.schedules.length, 4);
+  assert.equal(new Set(result.schedules.map((item) => item.source_text)).size, 4);
+});
+
+test('ambiguous dates can be restored only when the source line is unique across both readings', () => {
+  const lead = row({ source_text: '휴-슬', title: '휴가', ink_color: 'red' });
+  const corrected = row({ date: '2026-11-18', source_text: '휴-슬', title: '휴가', ink_color: 'red' });
+  const unknown = normalizePhotoAnalysis(photo([row({ ...lead, date: null })]));
+  const recovered = reconcilePhotoAnalyses(unknown, normalizePhotoAnalysis(photo([corrected])));
+  assert.equal(recovered.schedules.length, 1);
+  assert.equal(recovered.schedules[0].date, '2026-11-18');
+  assert.doesNotMatch(recovered.schedules[0].warnings.join(' '), /날짜를 확인/u);
+  const ambiguous = reconcilePhotoAnalyses(unknown, normalizePhotoAnalysis(photo([lead, corrected])));
+  assert.deepEqual(Array.from(ambiguous.schedules, (item) => item.date), ['2026-11-04', '2026-11-18', null]);
 });
 
 test('ambiguous blue-green ink does not become a business trip automatically', () => {
@@ -61,6 +136,7 @@ test('cross-pass blue-green disagreements require confirmation in either directi
     assert.equal(result.schedule_type, 'unclassified');
     assert.ok(result.color_confidence <= 0.7);
     assert.match(result.warnings.join(' '), /파란색과 초록색/u);
+    assert.equal(result.requires_confirmation, true);
   }
 });
 
@@ -127,6 +203,13 @@ test('the image month takes precedence and prompt prohibits inventing future rec
   assert.match(prompt, /사진에 적힌 월이 기준 월보다 우선/u);
   assert.match(prompt, /반복 확장하지 마십시오/u);
   assert.match(prompt, /4개 일정은 반드시 4개 항목/u);
+  assert.match(prompt, /아래쪽 표선 바로 위/u);
+  assert.match(prompt, /칸마다 별도의 하루 일정/u);
+  assert.match(prompt, /is_urgent는 항상 false/u);
+  const review = buildPhotoReviewPrompt('2026-11-03', '2026-11', normalizePhotoAnalysis(photo()), [{ misread: '방문재난', spelling: '방문재활' }]);
+  assert.match(review, /작은 휴가·연차 약어를 독립적으로/u);
+  assert.match(review, /<1차 날짜별 건수>\{"2026-11-04":1\}/u);
+  assert.match(review, /방문재활/u);
 });
 
 test('photo names are separated from titles while source, region and session numbers remain intact', () => {

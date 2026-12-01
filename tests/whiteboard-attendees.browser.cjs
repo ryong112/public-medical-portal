@@ -36,6 +36,7 @@ const photo = Buffer.from('<svg xmlns="http://www.w3.org/2000/svg" width="960" h
     if (url.pathname.endsWith('/get_my_team_member')) return state.capable ? reply(memberA) : reply({ code: 'PGRST202', message: 'legacy team schema' }, 404);
     if (url.pathname.endsWith('/list_my_team_notifications')) return reply([]);
     if (url.pathname.endsWith('/team_responsibility_available')) return reply(false);
+    if (url.pathname.endsWith('/list_important_schedules')) return reply([]);
     if (url.pathname.endsWith('/save_whiteboard_corrections')) return reply(0);
     if (url.pathname.includes('/functions/v1/analyze-whiteboard')) return reply(state.analysis);
     if (url.pathname.startsWith('/rest/v1/')) {

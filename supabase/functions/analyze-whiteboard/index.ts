@@ -1,6 +1,6 @@
 import { createClient } from 'npm:@supabase/supabase-js@2.104.0';
-import { buildPhotoPrompt, flagColorDisagreements, normalizePhotoAnalysis, photoAnalysisSchema, relevantSpellingHints, validDate, type StoredCorrection } from './analysis.ts';
-import { fetchWithPhotoRetry } from './request.ts';
+import { buildPhotoPrompt, buildPhotoReviewPrompt, normalizePhotoAnalysis, photoAnalysisSchema, reconcilePhotoAnalyses, relevantSpellingHints, validDate, type StoredCorrection } from './analysis.ts';
+import { fetchWithPhotoRetry, getPhotoReviewDetail, isPhotoBase64, PHOTO_MODEL_BUDGET_MS, photoPhaseDeadline } from './request.ts';
 import { authorizeWhiteboardRequest, extractUserBearer, MAX_IMAGE_BASE64_LENGTH, PhotoBodyError, readBoundedPhotoBody } from './access.ts';
 
 const corsHeaders = {
@@ -35,13 +35,27 @@ class AnalysisError extends Error {
   constructor(message: string, readonly status = 502) { super(message); }
 }
 
-const readPhoto = async (apiKey: string, model: string, imageBase64: string, mimeType: string, prompt: string, timeout: number) => {
+const readPhoto = async (
+  apiKey: string, model: string, imageBase64: string, mimeType: string, prompt: string,
+  deadline: number, requestSignal: AbortSignal, phase: 'initial' | 'review', reviewDetail?: string,
+) => {
+  const remainingMs = Math.ceil(deadline - performance.now());
+  if (remainingMs <= 0) throw new DOMException('Photo analysis stage timed out', 'TimeoutError');
+  const signal = AbortSignal.any([requestSignal, AbortSignal.timeout(remainingMs)]);
+  const parts = [
+    { inlineData: { mimeType, data: imageBase64 } },
+    ...(phase === 'review' && reviewDetail ? [
+      { text: '다음 사진은 같은 화이트보드 하반부를 확대한 보조 사진입니다. 새 달력이나 새 일정의 출처가 아닙니다. 날짜와 줄 위치는 첫 전체 사진을 기준으로 대응시키고, 확대에서 본 같은 글씨를 두 번 세지 마십시오.' },
+      { inlineData: { mimeType: 'image/jpeg', data: reviewDetail } },
+    ] : []),
+    { text: prompt },
+  ];
   const response = await fetchWithPhotoRetry(`https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`, {
     method: 'POST',
-    signal: AbortSignal.timeout(timeout),
+    signal,
     headers: { 'Content-Type': 'application/json', 'x-goog-api-key': apiKey },
     body: JSON.stringify({
-      contents: [{ role: 'user', parts: [{ inlineData: { mimeType, data: imageBase64 } }, { text: prompt }] }],
+      contents: [{ role: 'user', parts }],
       generationConfig: {
         temperature: 0,
         maxOutputTokens: 24576,
@@ -50,11 +64,15 @@ const readPhoto = async (apiKey: string, model: string, imageBase64: string, mim
         responseSchema: photoAnalysisSchema,
       },
     }),
+  }, undefined, undefined, {
+    maxRetries: phase === 'initial' ? 1 : 0,
+    canStartRetry: (delayMs) => deadline - performance.now() >= delayMs + 12_000,
   });
   if (!response.ok) {
+    if (response.body) void response.body.cancel().catch(() => undefined);
     console.error('Gemini analysis request failed:', response.status);
     if (response.status === 429) throw new AnalysisError('사진 분석 사용량이 많습니다. 잠시 후 다시 시도해 주십시오.', 429);
-    if ([500, 502, 503, 504].includes(response.status)) throw new AnalysisError('사진 분석 서비스가 일시적으로 혼잡합니다. 잠시 후 다시 시도해 주십시오.', 503);
+    if ([408, 500, 502, 503, 504].includes(response.status)) throw new AnalysisError('사진 분석 서비스가 일시적으로 혼잡합니다. 잠시 후 다시 시도해 주십시오.', 503);
     throw new AnalysisError('사진을 분석하지 못했습니다. 잠시 후 다시 시도해 주십시오.');
   }
   const result = await response.json();
@@ -67,7 +85,9 @@ const readPhoto = async (apiKey: string, model: string, imageBase64: string, mim
     .map((part: { text?: string }) => part.text ?? '').join('') ?? '';
   if (!rawText.trim()) throw new AnalysisError('사진에서 일정을 읽지 못했습니다. 사진을 확인해 주십시오.');
   try {
-    return normalizePhotoAnalysis(JSON.parse(rawText));
+    const analysis = JSON.parse(rawText);
+    if (!analysis || !Array.isArray(analysis.schedules)) throw new Error('Missing schedule list');
+    return normalizePhotoAnalysis(analysis);
   } catch {
     throw new AnalysisError('사진 분석 결과를 읽지 못했습니다. 다시 분석해 주십시오.');
   }
@@ -105,7 +125,7 @@ Deno.serve(async (request) => {
     const geminiApiKey = Deno.env.get('GEMINI_API_KEY');
     if (!geminiApiKey) return jsonResponse({ error: 'Gemini API 키가 설정되지 않았습니다.' }, 500);
 
-    const { imageBase64, mimeType, currentDate, targetMonth } = await readBoundedPhotoBody(request);
+    const { imageBase64, mimeType, currentDate, targetMonth, reviewDetailBase64 } = await readBoundedPhotoBody(request);
     if (typeof imageBase64 !== 'string' || !imageBase64 || typeof mimeType !== 'string') {
       return jsonResponse({ error: '분석할 이미지가 없습니다.' }, 400);
     }
@@ -115,9 +135,10 @@ Deno.serve(async (request) => {
     if (imageBase64.length > MAX_IMAGE_BASE64_LENGTH) {
       return jsonResponse({ error: '이미지가 너무 큽니다. 12MB 이하의 사진을 사용해 주십시오.' }, 413);
     }
-    if (imageBase64.length % 4 !== 0 || !/^[A-Za-z0-9+/]+={0,2}$/u.test(imageBase64)) {
+    if (!isPhotoBase64(imageBase64)) {
       return jsonResponse({ error: '이미지 형식을 읽지 못했습니다. 사진을 다시 선택해 주세요.' }, 400);
     }
+    const reviewDetail = getPhotoReviewDetail(reviewDetailBase64, imageBase64.length, MAX_IMAGE_BASE64_LENGTH);
 
     const serviceRoleKey = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY');
     if (!serviceRoleKey) {
@@ -129,38 +150,52 @@ Deno.serve(async (request) => {
     if (claimError) return jsonResponse({ error: '분석 사용량을 확인하지 못했습니다. 잠시 후 다시 시도해 주세요.' }, 503);
     if (!claimed) return jsonResponse({ error: '오늘의 화이트보드 분석 한도에 도달했습니다. 내일 다시 시도해 주십시오.' }, 429);
 
-    const { data: correctionRows, error: correctionLoadError } = await supabaseAdmin
-      .from('whiteboard_corrections')
-      .select('ai_title, corrected_title, ai_schedule_type, corrected_schedule_type')
-      .order('occurrence_count', { ascending: false })
-      .order('updated_at', { ascending: false })
-      .limit(60);
-
-    if (correctionLoadError) console.warn('Correction memory is unavailable:', correctionLoadError.message);
-
-    const storedCorrections = (correctionRows ?? []) as StoredCorrection[];
     const referenceDate = validDate(currentDate) ?? new Date().toISOString().slice(0, 10);
     const referenceMonth = typeof targetMonth === 'string' && /^\d{4}-(0[1-9]|1[0-2])$/u.test(targetMonth) ? targetMonth : referenceDate.slice(0, 7);
     const prompt = buildPhotoPrompt(referenceDate, referenceMonth);
     const model = Deno.env.get('GEMINI_MODEL') || 'gemini-2.5-flash';
-    const initialAnalysis = await readPhoto(geminiApiKey, model, imageBase64, mimeType, prompt, 65_000);
+    const startedAt = performance.now();
+    const modelDeadline = startedAt + PHOTO_MODEL_BUDGET_MS;
+    const initialDeadline = photoPhaseDeadline(modelDeadline, 'initial', startedAt) ?? modelDeadline;
+    const hintsController = new AbortController();
+    const hintsSignal = AbortSignal.any([request.signal, hintsController.signal, AbortSignal.timeout(2_000)]);
+    let storedCorrections: StoredCorrection[] = [];
+    // Spelling hints are optional and only useful for the second read. A slow
+    // DB request must never block the first image read or the response.
+    void (async () => {
+      try {
+        const { data, error } = await supabaseAdmin
+          .from('whiteboard_corrections')
+          .select('ai_title, corrected_title, ai_schedule_type, corrected_schedule_type')
+          .order('occurrence_count', { ascending: false })
+          .order('updated_at', { ascending: false })
+          .limit(60)
+          .abortSignal(hintsSignal);
+        if (hintsSignal.aborted) return;
+        if (error) console.warn('Correction memory is unavailable');
+        else storedCorrections = (data ?? []) as StoredCorrection[];
+      } catch {
+        if (!hintsSignal.aborted) console.warn('Correction memory is unavailable');
+      }
+    })();
+    const initialAnalysis = await readPhoto(geminiApiKey, model, imageBase64, mimeType, prompt, initialDeadline, request.signal, 'initial')
+      .finally(() => { hintsController.abort(); });
     let analysis = initialAnalysis;
     let verified = false;
     const spellingHints = relevantSpellingHints(initialAnalysis, storedCorrections);
+    const reviewDeadline = photoPhaseDeadline(modelDeadline, 'review', performance.now());
     try {
-      const reviewed = await readPhoto(geminiApiKey, Deno.env.get('GEMINI_REVIEW_MODEL') || model, imageBase64, mimeType, `${prompt}
-이번 단계는 사진 재검수입니다. 아래 초안은 오타·누락·병합·날짜·색상 오류가 있을 수 있습니다. 반드시 사진 원본과 대조하여 전체 목록을 다시 반환하십시오.
-- 날짜 칸마다 읽히는 일정 줄 수를 다시 세고 누락된 줄을 추가하십시오. 기존 일정 줄을 이유 없이 없애거나 서로 합치지 마십시오.
-- 특히 파란색/하늘색을 초록색으로 읽지 않았는지 글씨 획을 다시 확인하십시오. 색 판독이 애매하면 teal/unknown과 낮은 color_confidence를 사용하십시오.
-- 사진 근거가 없는 항목과 반복 생성한 다음 달 회차는 제거하십시오. source_text는 원본 전사로 유지합니다.
-- 맞춤법 참고 사전은 해당 글씨의 획이 뒷받침할 때만 활용하십시오. 사전 항목을 새 일정으로 만들거나 사전에서 날짜·유형을 추론하지 마십시오.
-<초안>${JSON.stringify(initialAnalysis)}</초안>
-<맞춤법참고>${JSON.stringify(spellingHints)}</맞춤법참고>`, 45_000);
-      analysis = flagColorDisagreements(initialAnalysis, reviewed);
+      if (reviewDeadline === null) throw new DOMException('Insufficient time for photo review', 'TimeoutError');
+      const reviewed = await readPhoto(
+        geminiApiKey, Deno.env.get('GEMINI_REVIEW_MODEL') || model, imageBase64, mimeType,
+        buildPhotoReviewPrompt(referenceDate, referenceMonth, initialAnalysis, spellingHints),
+        reviewDeadline, request.signal, 'review', reviewDetail,
+      );
+      analysis = reconcilePhotoAnalyses(initialAnalysis, reviewed);
       verified = true;
     } catch (reviewError) {
       console.warn('Photo verification did not complete:', reviewError instanceof Error ? reviewError.name : 'unknown');
-      analysis.analysis_warnings.push('사진 재검수를 완료하지 못했습니다. 읽은 원문과 일정 수·유형을 확인해 주세요.');
+      analysis.analysis_warnings.push('두 번째 검토를 완료하지 못해 처음 읽은 일정을 표시합니다. 날짜 칸 아래의 작은 휴가 메모를 사진과 대조해 주세요.');
     }
     if (analysis.schedules.length < initialAnalysis.schedules.length) analysis.analysis_warnings.push(`재검수에서 일정 수가 ${initialAnalysis.schedules.length}건에서 ${analysis.schedules.length}건으로 바뀌었습니다. 누락된 줄이 있는지 사진과 비교해 주세요.`);
     return jsonResponse({

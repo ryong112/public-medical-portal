@@ -14,6 +14,10 @@ const compiled = ts.transpileModule(source(`${base}/access.ts`), {
 }).outputText;
 const helpers = {};
 vm.runInNewContext(compiled, { exports: helpers, TextDecoder });
+const requestHelpers = {};
+vm.runInNewContext(ts.transpileModule(source(`${base}/request.ts`), {
+  compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 },
+}).outputText, { exports: requestHelpers });
 const { authorizeWhiteboardRequest, extractUserBearer, readBoundedPhotoBody, PhotoBodyError } = helpers;
 const url = 'https://fixture.invalid/analyze-whiteboard';
 
@@ -75,6 +79,7 @@ test('mocked Edge handler rejects unapproved devices before opening the body or 
     Deno: { env, serve: (handler) => { serve = handler; } },
     require: (id) => {
       if (id === './access.ts') return helpers;
+      if (id === './request.ts') return requestHelpers;
       if (!id.startsWith('npm:@supabase/supabase-js')) return {};
       return { createClient(_url, key, options) {
         if (key === 'private-fixture') {

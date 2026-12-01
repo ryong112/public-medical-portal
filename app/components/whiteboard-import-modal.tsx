@@ -6,12 +6,14 @@ import { useEffect, useRef, useState } from 'react';
 import NextImage from 'next/image';
 import { AlertTriangle, Camera, Check, ImagePlus, LoaderCircle, Plus, ScanText, Trash2, X } from 'lucide-react';
 import { supabase } from '@/lib/supabase';
-import { compareWhiteboardSchedule, getPhotoExistingSchedules, getWhiteboardImportError, isWhiteboardDate, isWhiteboardTime } from '@/lib/whiteboard-import';
+import { checkWhiteboardLeavePeriod, compareWhiteboardSchedule, getPhotoExistingSchedules, getWhiteboardImportError, isWhiteboardDate, isWhiteboardTime } from '@/lib/whiteboard-import';
+import { groupConsecutiveWhiteboardLeaves } from '@/lib/whiteboard-leave-period';
 import { scheduleCategoryStyles } from '@/lib/schedule-category';
 import type { AbsenceType, NewScheduleInput } from '@/app/components/schedule-form-modal';
 import type { TeamMember } from '@/app/components/team-member-picker';
 import { getLegacyAttendeeText, getScheduleAttendeeNames, normalizeAttendeeMemberIds } from '@/lib/schedule-team-attendees';
 import { cleanWhiteboardTitle } from '@/lib/whiteboard-title';
+import { getWhiteboardReviewCrop, getWhiteboardReviewDetailBudget } from '@/lib/whiteboard-photo-detail';
 
 type ScheduleType = 'meeting' | 'business_trip' | 'internal' | 'leave' | 'unclassified';
 
@@ -24,12 +26,15 @@ interface AnalyzedSchedule {
   start_time: string;
   end_time: string;
   schedule_type: ScheduleType;
-  is_urgent: boolean;
+  /** Undefined means the reviewer hasn't set urgency, so matched records keep their setting. */
+  is_urgent: boolean | undefined;
   is_todo: boolean;
   absence_type: AbsenceType;
   confidence: number;
   source_text: string;
   warnings: string[];
+  requires_confirmation?: boolean;
+  grouped_leave_days?: string[];
   original_title: string;
   original_schedule_type: ScheduleType;
   is_manual: boolean;
@@ -46,9 +51,17 @@ export interface ExistingWhiteboardSchedule extends NewScheduleInput {
   id: number;
 }
 
+interface WhiteboardDraftComparison {
+  status: 'new' | 'duplicate' | 'changed';
+  matched: ExistingWhiteboardSchedule | null;
+  changedFields: string[];
+  ambiguous: boolean;
+  periodConflict?: 'review' | 'same-person-overlap';
+}
+
 export interface WhiteboardScheduleUpdate {
   id: number;
-  values: Pick<NewScheduleInput, 'title' | 'date' | 'end_date' | 'start_time' | 'end_time' | 'schedule_type' | 'absence_type' | 'is_urgent' | 'attendee_member_ids' | 'attendee_names'>;
+  values: Pick<NewScheduleInput, 'title' | 'date' | 'end_date' | 'start_time' | 'end_time' | 'schedule_type' | 'absence_type' | 'attendee_member_ids' | 'attendee_names'> & Partial<Pick<NewScheduleInput, 'is_urgent'>>;
 }
 
 export interface WhiteboardCorrectionInput {
@@ -80,7 +93,8 @@ const scheduleTypes: Array<{ value: ScheduleType; label: string }> = [
 
 // These are photographed pen colors, separate from the calendar display palette.
 const inkColors: Record<string, { label: string; style: string }> = {
-  red: { label: '빨강 · 회의', style: 'bg-red-50 text-red-700 ring-red-200' },
+  red: { label: '빨강 필기', style: 'bg-red-50 text-red-700 ring-red-200' },
+  purple: { label: '보라 필기', style: 'bg-violet-50 text-violet-700 ring-violet-200' },
   green: { label: '초록 · 출장', style: 'bg-green-50 text-green-700 ring-green-200' },
   blue: { label: '파랑 · 내부일정', style: 'bg-blue-50 text-blue-700 ring-blue-200' },
   cyan: { label: '하늘·파랑 · 내부일정', style: 'bg-blue-50 text-blue-700 ring-blue-200' },
@@ -136,7 +150,7 @@ const compressImage = async (file: File) => {
   }
 };
 
-const fileToBase64 = (file: File) => new Promise<string>((resolve, reject) => {
+const fileToBase64 = (file: Blob) => new Promise<string>((resolve, reject) => {
   const reader = new FileReader();
   reader.onload = () => {
     const result = typeof reader.result === 'string' ? reader.result : '';
@@ -145,6 +159,32 @@ const fileToBase64 = (file: File) => new Promise<string>((resolve, reject) => {
   reader.onerror = () => reject(new Error('사진을 읽지 못했습니다.'));
   reader.readAsDataURL(file);
 });
+
+const readReviewDetail = async (photo: File) => {
+  const budget = getWhiteboardReviewDetailBudget(photo.size);
+  if (budget < 96 * 1024 || !['image/jpeg', 'image/png', 'image/webp'].includes(photo.type)) return undefined;
+  try {
+    const image = await loadImage(photo);
+    const crop = getWhiteboardReviewCrop(image.naturalWidth, image.naturalHeight);
+    if (!crop) return undefined;
+    const canvas = document.createElement('canvas');
+    canvas.width = crop.width;
+    canvas.height = crop.height;
+    const context = canvas.getContext('2d');
+    if (!context) return undefined;
+    context.imageSmoothingQuality = 'high';
+    context.fillStyle = '#fff';
+    context.fillRect(0, 0, crop.width, crop.height);
+    context.drawImage(image, 0, crop.top, image.naturalWidth, crop.sourceHeight, 0, 0, crop.width, crop.height);
+    for (const quality of [0.92, 0.8]) {
+      const detail = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, 'image/jpeg', quality));
+      if (detail?.type === 'image/jpeg' && detail.size > 0 && detail.size <= budget) return await fileToBase64(detail);
+    }
+  } catch {
+    // The original remains usable even if the browser cannot generate the optional detail.
+  }
+  return undefined;
+};
 
 export default function WhiteboardImportModal({ onClose, initialMonth, existingSchedules, onImport, teamMembers = [], teamMembersAvailable = false, teamMembersLoading = false, teamMembersError }: WhiteboardImportModalProps) {
   const cameraInputRef = useRef<HTMLInputElement>(null);
@@ -177,8 +217,13 @@ export default function WhiteboardImportModal({ onClose, initialMonth, existingS
   const photoExistingSchedules = getPhotoExistingSchedules(existingSchedules, drafts.map((draft) => draft.date));
   const knownNames = teamMembers.map((member) => member.display_name);
   const normalizeComparableTitle = (value: string) => value.normalize('NFKC').replace(/^(?:회의|출장|내부일정|휴가|연차|조퇴|외출)\s*[)）]\s*/u, '').replace(/\s+/gu, ' ').trim().toLocaleLowerCase('ko-KR');
-  const compareSchedule = (draft: AnalyzedSchedule, schedules = photoExistingSchedules, preserveAttendees = false) => {
+  const compareSchedule = (draft: AnalyzedSchedule, schedules = photoExistingSchedules, preserveAttendees = false): WhiteboardDraftComparison => {
     const comparable = { ...draft, attendee_member_ids: teamMembersAvailable && !preserveAttendees ? draft.attendee_member_ids : undefined };
+    if (draft.grouped_leave_days?.length && draft.schedule_type === 'leave') {
+      const overlap = checkWhiteboardLeavePeriod(comparable, existingSchedules);
+      if (overlap?.kind === 'duplicate') return { status: 'duplicate', matched: overlap.matched, changedFields: [], ambiguous: false };
+      return { status: 'new', matched: null, changedFields: [], ambiguous: false, periodConflict: overlap?.kind };
+    }
     const originalTitleNames = cleanWhiteboardTitle(draft.original_title, { personLabels: draft.person_labels, knownNames }).removedNames;
     const photographedPeople = draft.person_labels.length > 0 || originalTitleNames.length > 0 || cleanWhiteboardTitle(draft.source_text, { knownNames }).removedNames.length > 0;
     const direct = schedules.filter((schedule) => schedule.date === draft.date && (
@@ -196,7 +241,10 @@ export default function WhiteboardImportModal({ onClose, initialMonth, existingS
   };
   const busy = isPreparing || isAnalyzing || isSaving;
   const actionableCount = drafts.filter((draft) => draft.selected && compareSchedule(draft).status !== 'duplicate').length;
-  const needsReview = (draft: AnalyzedSchedule) => photoScheduleNeedsReview(draft, compareSchedule(draft).status);
+  const needsReview = (draft: AnalyzedSchedule) => {
+    const comparison = compareSchedule(draft);
+    return Boolean(comparison.periodConflict) || photoScheduleNeedsReview(draft, comparison.status);
+  };
   const reviewCount = drafts.filter(needsReview).length;
   const visibleDrafts = reviewFilter === 'needs-review' ? drafts.filter(needsReview) : drafts;
 
@@ -229,14 +277,14 @@ export default function WhiteboardImportModal({ onClose, initialMonth, existingS
   };
 
   const analyze = async () => {
-    if (!analysisFile) return;
+    if (!analysisFile || busy) return;
     setIsAnalyzing(true);
     setError('');
     try {
-      const imageBase64 = await fileToBase64(analysisFile);
+      const [imageBase64, reviewDetailBase64] = await Promise.all([fileToBase64(analysisFile), readReviewDetail(analysisFile)]);
       const currentDate = new Intl.DateTimeFormat('sv-SE', { timeZone: 'Asia/Seoul' }).format(new Date());
       const { data, error: functionError } = await supabase.functions.invoke('analyze-whiteboard', {
-        body: { imageBase64, mimeType: analysisFile.type, currentDate, targetMonth },
+        body: { imageBase64, mimeType: analysisFile.type, currentDate, targetMonth, ...(reviewDetailBase64 ? { reviewDetailBase64 } : {}) },
       });
       if (functionError) {
         let serverMessage = '';
@@ -257,25 +305,26 @@ export default function WhiteboardImportModal({ onClose, initialMonth, existingS
       const scopeMonths = visibleMonths.length > 0 ? visibleMonths : [targetMonth];
       setPhotoMonths(scopeMonths);
       setAnalysisWarnings(Array.isArray(data?.analysis_warnings) ? data.analysis_warnings.filter((warning: unknown) => typeof warning === 'string') : []);
-      setDrafts(schedules.map((schedule: Partial<AnalyzedSchedule>, index: number) => {
+      const recognizedDrafts = schedules.map((schedule: Partial<AnalyzedSchedule>, index: number): AnalyzedSchedule => {
         const date = typeof schedule.date === 'string' && isWhiteboardDate(schedule.date) ? schedule.date : '';
         const outsideMonth = Boolean(date && !scopeMonths.includes(date.slice(0, 7)));
         const titleResult = cleanWhiteboardTitle(schedule.title ?? '', { personLabels: schedule.person_labels, knownNames });
-        const draft: AnalyzedSchedule = {
+        return {
           id: `${Date.now()}-${index}`,
-          selected: Boolean(schedule.title && date && !outsideMonth),
+          selected: Boolean(titleResult.title && date && !outsideMonth && schedule.requires_confirmation !== true),
           title: titleResult.title,
           date,
           end_date: typeof schedule.end_date === 'string' && isWhiteboardDate(schedule.end_date) ? schedule.end_date : null,
           start_time: typeof schedule.start_time === 'string' && isWhiteboardTime(schedule.start_time.slice(0, 5)) ? schedule.start_time.slice(0, 5) : '',
           end_time: typeof schedule.end_time === 'string' && isWhiteboardTime(schedule.end_time.slice(0, 5)) ? schedule.end_time.slice(0, 5) : '',
           schedule_type: scheduleTypes.some((type) => type.value === schedule.schedule_type) ? schedule.schedule_type as ScheduleType : 'unclassified',
-          is_urgent: Boolean(schedule.is_urgent),
+          is_urgent: undefined,
           is_todo: false,
           absence_type: schedule.absence_type === 'early' || schedule.absence_type === 'outing' ? schedule.absence_type : 'annual',
           confidence: typeof schedule.confidence === 'number' ? schedule.confidence : 0,
           source_text: schedule.source_text ?? '',
           warnings: [...(Array.isArray(schedule.warnings) ? schedule.warnings : []), ...titleResult.warnings],
+          requires_confirmation: schedule.requires_confirmation === true,
           original_title: schedule.title ?? '',
           original_schedule_type: scheduleTypes.some((type) => type.value === schedule.schedule_type) ? schedule.schedule_type as ScheduleType : 'unclassified',
           is_manual: false,
@@ -287,6 +336,8 @@ export default function WhiteboardImportModal({ onClose, initialMonth, existingS
           attendee_baseline_ids: [],
           existing_attendee_names: [],
         };
+      });
+      setDrafts(groupConsecutiveWhiteboardLeaves<AnalyzedSchedule>(recognizedDrafts).map((draft) => {
         const comparison = compareSchedule(draft, getPhotoExistingSchedules(existingSchedules, [draft.date]), true);
         const attendeeIds = normalizeAttendeeMemberIds(comparison.matched?.attendee_member_ids);
         return {
@@ -295,7 +346,7 @@ export default function WhiteboardImportModal({ onClose, initialMonth, existingS
           attendee_baseline_ids: attendeeIds,
           existing_attendee_names: comparison.matched?.attendee_names ?? [],
           warnings: comparison.ambiguous ? [...draft.warnings, '이름을 제외한 제목이 기존 일정과 겹칩니다. 다른 사람의 일정을 덮어쓰지 않도록 새 일정으로 반영할지 확인한 뒤 선택해 주세요.'] : draft.warnings,
-          selected: draft.selected && !comparison.ambiguous && comparison.status !== 'duplicate',
+          selected: draft.selected && !comparison.ambiguous && !comparison.periodConflict && comparison.status !== 'duplicate',
         };
       }));
       setHasAnalyzed(true);
@@ -311,8 +362,9 @@ export default function WhiteboardImportModal({ onClose, initialMonth, existingS
       if (draft.id !== id) return draft;
       const updated = { ...draft, [key]: value };
       if (key === 'date') updated.outside_photo_month = !updated.is_manual && Boolean(updated.date && !photoMonths.includes(updated.date.slice(0, 7)));
-      if (compareSchedule(updated).status === 'duplicate') updated.selected = false;
-      else if (key === 'attendee_member_ids') updated.selected = true;
+      const comparison = compareSchedule(updated);
+      if (comparison.status === 'duplicate' || comparison.periodConflict === 'same-person-overlap') updated.selected = false;
+      else if (!updated.requires_confirmation && !comparison.periodConflict && (key === 'attendee_member_ids' || key === 'is_urgent')) updated.selected = true;
       return updated;
     }));
   };
@@ -330,7 +382,7 @@ export default function WhiteboardImportModal({ onClose, initialMonth, existingS
       start_time: '',
       end_time: '',
       schedule_type: 'unclassified',
-      is_urgent: false,
+      is_urgent: undefined,
       is_todo: false,
       absence_type: 'annual',
       confidence: 1,
@@ -354,6 +406,10 @@ export default function WhiteboardImportModal({ onClose, initialMonth, existingS
 
   const importSelected = async () => {
     const selected = drafts.filter((draft) => draft.selected);
+    if (selected.some((draft) => compareSchedule(draft).periodConflict === 'same-person-overlap')) {
+      setError('같은 팀원의 기존 휴가와 기간이 겹칩니다. 시작 날짜와 종료 날짜를 확인해 주세요.');
+      return;
+    }
     const actionable = selected.filter((draft) => compareSchedule(draft).status !== 'duplicate');
     if (actionable.length === 0) {
       setError('등록할 일정을 선택해 주십시오.');
@@ -362,6 +418,7 @@ export default function WhiteboardImportModal({ onClose, initialMonth, existingS
     const validationError = getWhiteboardImportError(actionable.map((draft) => ({
       ...draft,
       end_date: draft.end_date ?? compareSchedule(draft).matched?.end_date ?? null,
+      is_urgent: draft.is_urgent ?? compareSchedule(draft).matched?.is_urgent ?? false,
     })));
     if (validationError) {
       setError(validationError);
@@ -392,7 +449,7 @@ export default function WhiteboardImportModal({ onClose, initialMonth, existingS
         end_time: draft.end_time || null,
         schedule_type: draft.schedule_type,
         is_notice: false,
-        is_urgent: draft.is_urgent,
+        is_urgent: draft.is_urgent ?? false,
         is_completed: false,
         is_todo: draft.is_todo,
         absence_type: draft.absence_type,
@@ -418,7 +475,7 @@ export default function WhiteboardImportModal({ onClose, initialMonth, existingS
             end_time: values.end_time,
             schedule_type: values.schedule_type,
             absence_type: values.absence_type,
-            is_urgent: values.is_urgent,
+            ...(draft.is_urgent !== undefined ? { is_urgent: draft.is_urgent } : {}),
             ...(values.attendee_member_ids !== undefined ? { attendee_member_ids: values.attendee_member_ids, attendee_names: values.attendee_names } : {}),
           },
         }];
@@ -493,9 +550,10 @@ export default function WhiteboardImportModal({ onClose, initialMonth, existingS
                       <span className="mt-1.5 block text-[10px] font-medium text-slate-500">사진에 월이 적혀 있으면 사진을 우선합니다. 월이 없을 때만 이 값을 사용합니다.</span>
                     </label>
                     <div className="mt-3 flex flex-wrap gap-1.5" aria-label="화이트보드 필기 색상 기준">
-                      {['red', 'green', 'blue', 'orange'].map((key) => <span key={key} className={`rounded-lg px-2 py-1 text-[10px] font-bold ring-1 ring-inset ${inkColors[key].style}`}>{inkColors[key].label}</span>)}
+                      <span className="rounded-lg bg-violet-50 px-2 py-1 text-[10px] font-bold text-violet-700 ring-1 ring-inset ring-violet-200">빨강·보라 · 회의</span>
+                      {['green', 'blue', 'orange'].map((key) => <span key={key} className={`rounded-lg px-2 py-1 text-[10px] font-bold ring-1 ring-inset ${inkColors[key].style}`}>{inkColors[key].label}</span>)}
                     </div>
-                    <button disabled={isAnalyzing} onClick={analyze} className="mt-5 flex items-center justify-center gap-2 rounded-2xl bg-blue-600 py-3.5 text-sm font-black text-white shadow-lg hover:bg-blue-700 disabled:cursor-wait disabled:opacity-60">
+                    <button disabled={busy} onClick={analyze} className="mt-5 flex items-center justify-center gap-2 rounded-2xl bg-blue-600 py-3.5 text-sm font-black text-white shadow-lg hover:bg-blue-700 disabled:cursor-wait disabled:opacity-60">
                       {isAnalyzing ? <LoaderCircle size={18} className="animate-spin" /> : <ScanText size={18} />}{isAnalyzing ? '글씨·색상·누락 일정 확인 중...' : '일정 분석 시작'}
                     </button>
                   </div>
@@ -544,11 +602,14 @@ export default function WhiteboardImportModal({ onClose, initialMonth, existingS
                 {reviewFilter === 'needs-review' && visibleDrafts.length === 0 && drafts.length > 0 && <p role="status" className="rounded-xl bg-emerald-50 p-4 text-sm text-emerald-800">추가 확인이 필요한 항목은 없습니다. 전체 목록에서 내용을 한 번 더 확인해 주세요.</p>}
                 {drafts.length === 0 && <div className="rounded-2xl border border-dashed border-slate-300 px-4 py-8 text-center text-sm text-slate-600"><p className="font-black">확인할 일정이 없습니다.</p><p className="mt-2 text-xs">하단의 ‘일정 추가’로 사진에서 빠진 일정을 직접 입력할 수 있습니다.</p></div>}
                 <fieldset disabled={isSaving} className="min-w-0 space-y-3 disabled:opacity-60">
-                {visibleDrafts.map((draft) => (
+                {visibleDrafts.map((draft) => {
+                  const comparison = compareSchedule(draft);
+                  const urgent = draft.is_urgent ?? comparison.matched?.is_urgent ?? false;
+                  return (
                   <div key={draft.id} data-whiteboard-draft={draft.id} className={`rounded-2xl border p-4 transition-colors ${draft.selected ? 'border-blue-200 bg-blue-50/30' : 'border-slate-100 bg-slate-50 opacity-65'}`}>
                     <div className="flex items-start gap-3">
                       <button
-                        disabled={compareSchedule(draft).status === 'duplicate'}
+                        disabled={comparison.status === 'duplicate' || comparison.periodConflict === 'same-person-overlap'}
                         onClick={() => updateDraft(draft.id, 'selected', !draft.selected)}
                         aria-label={draft.selected ? '일정 선택 해제' : '일정 선택'}
                         className={`mt-1 flex h-6 w-6 shrink-0 items-center justify-center rounded-lg border-2 ${draft.selected ? 'border-blue-600 bg-blue-600 text-white' : 'border-slate-300 bg-white text-transparent'} disabled:cursor-not-allowed disabled:bg-slate-100`}
@@ -589,23 +650,28 @@ export default function WhiteboardImportModal({ onClose, initialMonth, existingS
                     </fieldset>
                     <div className="mt-3 flex flex-wrap items-center gap-2 pl-9 text-[10px] font-bold">
                       {(() => {
-                        const comparison = compareSchedule(draft);
                         if (comparison.status === 'duplicate') return <span className="rounded-lg bg-slate-200 px-2 py-1 text-slate-600">기존 일정과 동일 · 등록 제외</span>;
                         if (comparison.status === 'changed') return <span className="rounded-lg bg-amber-100 px-2 py-1 text-amber-700">기존 일정 변경 · {comparison.changedFields.join(', ')}</span>;
+                        if (comparison.periodConflict) return <span className="rounded-lg bg-amber-100 px-2 py-1 text-amber-800">기존 휴가와 기간이 겹침</span>;
                         return <span className="rounded-lg bg-blue-100 px-2 py-1 text-blue-700">새 일정</span>;
                       })()}
+                      {draft.grouped_leave_days?.length && draft.schedule_type === 'leave' && draft.end_date && <span data-whiteboard-leave-period className="rounded-lg bg-orange-100 px-2 py-1 text-orange-800">{draft.date.slice(5).replace('-', '.')}~{draft.end_date.slice(5).replace('-', '.')} · 기간 휴가</span>}
+                      {draft.grouped_leave_days?.length && draft.person_labels.length > 0 && <span className="rounded-lg bg-slate-100 px-2 py-1 text-slate-700">사진 표기: {draft.person_labels.join(', ')}</span>}
                       {draft.is_manual
                         ? <span className="rounded-lg bg-blue-50 px-2 py-1 text-blue-600">직접 추가</span>
                         : <span className={`rounded-lg px-2 py-1 ${draft.confidence >= 0.8 ? 'bg-emerald-50 text-emerald-600' : draft.confidence >= 0.55 ? 'bg-amber-50 text-amber-600' : 'bg-red-50 text-red-600'}`}>인식 신뢰도 {Math.round(draft.confidence * 100)}%</span>}
                       {!draft.is_manual && <span className={`rounded-lg px-2 py-1 ring-1 ring-inset ${(inkColors[draft.ink_color] || inkColors.unknown).style}`}>{(inkColors[draft.ink_color] || inkColors.unknown).label}{draft.color_confidence < 0.8 ? ' · 확인 필요' : ''}</span>}
-                      <button onClick={() => updateDraft(draft.id, 'is_urgent', !draft.is_urgent)} className={`rounded-lg px-2 py-1 ${draft.is_urgent ? 'bg-red-500 text-white' : 'bg-slate-100 text-slate-500'}`}>긴급 {draft.is_urgent ? '예' : '아니오'}</button>
+                      <button type="button" aria-pressed={urgent} onClick={() => updateDraft(draft.id, 'is_urgent', !urgent)} className={`rounded-lg px-2 py-1 ${urgent ? 'bg-red-500 text-white' : 'bg-slate-100 text-slate-500'}`}>긴급 {urgent ? '예' : '아니오'}</button>
                       <button onClick={() => updateDraft(draft.id, 'is_todo', !draft.is_todo)} className={`rounded-lg px-2 py-1 ${draft.is_todo ? 'bg-blue-600 text-white' : 'bg-slate-100 text-slate-500'}`}>TO DO {draft.is_todo ? '예' : '아니오'}</button>
                     </div>
                     {draft.outside_photo_month && <p className="mt-2 pl-9 text-[11px] font-bold text-amber-800"><AlertTriangle size={12} className="mr-1 inline" />사진 기준 월과 다릅니다. 사진의 날짜를 확인한 뒤 선택해 주세요.</p>}
+                    {comparison.periodConflict && <p className="mt-2 pl-9 text-[11px] font-bold text-amber-800">{comparison.periodConflict === 'same-person-overlap' ? '같은 팀원의 기존 휴가와 기간이 겹칩니다. 날짜를 조정해 주세요.' : '이 기간에 기존 휴가가 있습니다. 다른 사람의 휴가인지 확인한 뒤 선택해 주세요.'}</p>}
+                    {draft.requires_confirmation && !draft.selected && <p className="mt-2 pl-9 text-[11px] font-bold text-amber-800">두 판독 결과가 다릅니다. 사진을 확인한 뒤 왼쪽 선택 칸을 눌러야 반영됩니다.</p>}
                     {(draft.warnings.length > 0 || !draft.date) && <div className="mt-2 space-y-1 pl-9 text-[11px] font-medium text-amber-800">{(draft.warnings.length > 0 ? draft.warnings : ['날짜를 확인해 주십시오.']).map((warning, index) => <p key={index}><AlertTriangle size={11} className="mr-1 inline" />{warning}</p>)}</div>}
                     {!draft.is_manual && draft.source_text && <details className="mt-2 pl-9 text-[11px] text-slate-600"><summary className="cursor-pointer font-bold">사진에서 읽은 원문</summary><p className="mt-1 whitespace-pre-wrap rounded-lg bg-slate-50 p-2 leading-relaxed">{draft.source_text}</p></details>}
                   </div>
-                ))}
+                  );
+                })}
                 </fieldset>
               </div>
               </div>
