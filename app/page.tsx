@@ -1527,6 +1527,7 @@ export default function IntegratedPortal() {
                             const isSelectedDay = dateStr === selectedCalendarDate;
                             const holidayNames = koreanHolidays[dateStr] ?? [];
                             const isHoliday = holidayNames.length > 0;
+                            const weekday = new Date(currentMonth.getFullYear(), currentMonth.getMonth(), day).getDay();
                             return (
                               <div
                                 key={day}
@@ -1550,7 +1551,7 @@ export default function IntegratedPortal() {
                               >
                                 <div className="mb-1 flex shrink-0 items-start justify-between gap-0.5 sm:gap-1">
                                   <div className="flex min-w-0 items-center gap-1 sm:gap-1.5">
-                                    <span className={`flex h-5 min-w-5 shrink-0 items-center justify-center rounded-md px-0.5 text-[10px] font-black sm:h-6 sm:min-w-6 sm:rounded-lg sm:px-1 sm:text-xs md:h-7 md:min-w-7 md:text-sm ${isToday ? 'bg-blue-600 text-white shadow-md' : isHoliday || daySchedules.some((schedule) => schedule.is_notice) ? 'bg-red-50 text-red-600' : new Date(`${dateStr}T00:00:00`).getDay() === 0 ? 'text-red-500' : new Date(`${dateStr}T00:00:00`).getDay() === 6 ? 'text-blue-500' : 'text-slate-800'}`}>{day}</span>
+                                    <span data-calendar-day-number={dateStr} className={`flex h-5 min-w-5 shrink-0 items-center justify-center rounded-md px-0.5 text-[10px] font-black sm:h-6 sm:min-w-6 sm:rounded-lg sm:px-1 sm:text-xs md:h-7 md:min-w-7 md:text-sm ${isToday ? 'bg-blue-600 text-white shadow-md' : isHoliday ? 'bg-red-50 text-red-600' : weekday === 0 ? 'text-red-500' : weekday === 6 ? 'text-blue-500' : 'text-slate-800'}`}>{day}</span>
                                     {daySchedules.length > 0 && <span className={`shrink-0 whitespace-nowrap rounded-md px-1 py-0.5 text-[8px] font-black tabular-nums md:text-[9px] ${isToday ? 'bg-blue-100 text-blue-700' : 'bg-slate-100 text-slate-500'}`}>{daySchedules.length}건</span>}
                                     {isToday && <span className="hidden shrink-0 whitespace-nowrap rounded-md bg-blue-100 px-1 py-0.5 text-[8px] font-black text-blue-700 sm:inline md:text-[9px]">오늘</span>}
                                     {isHoliday && <span title={holidayNames.join(', ')} className="hidden truncate text-[8px] font-extrabold text-red-500 lg:block md:text-[9px]">{holidayNames.join(' · ')}</span>}
