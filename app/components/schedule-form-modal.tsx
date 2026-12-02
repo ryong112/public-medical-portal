@@ -8,6 +8,7 @@ import { scheduleCategoryStyles } from '@/lib/schedule-category';
 import { getLegacyAttendeeText, getScheduleAttendeeNames, normalizeAttendeeMemberIds } from '@/lib/schedule-team-attendees';
 import { changeScheduleOwner, getScheduleOwnerName, normalizeOwnerMemberId } from '@/lib/schedule-team-owner';
 import { previewScheduleAttendeeNotifications } from '@/lib/schedule-form-notifications';
+import { getLeaveScheduleTitle } from '@/lib/leave-schedule-title';
 
 export type ScheduleType = 'meeting' | 'business_trip' | 'internal' | 'leave' | 'unclassified';
 export type AbsenceType = 'annual' | 'early' | 'outing';
@@ -61,6 +62,8 @@ interface ScheduleFormModalProps {
 }
 
 interface ScheduleDraft extends NewScheduleInput {
+  manual_title?: string;
+  leave_people_changed?: boolean;
   legacy_attendee_names?: string[];
   dateMode: DateMode;
   timeMode: TimeMode;
@@ -176,6 +179,7 @@ export default function ScheduleFormModal({ date, initialSchedule, existingSched
   const [dateValue, setDateValue] = useState(initialSchedule?.date ?? date);
   const [endDateValue, setEndDateValue] = useState(initialSchedule?.end_date ?? initialSchedule?.date ?? date);
   const [title, setTitle] = useState(initialSchedule?.title ?? '');
+  const [leavePeopleChanged, setLeavePeopleChanged] = useState(false);
   const [timeMode, setTimeMode] = useState<TimeMode>(initialTimeMode);
   const [startTime, setStartTime] = useState(initialSchedule?.start_time ?? defaults.start);
   const [endTime, setEndTime] = useState(initialSchedule?.end_time ?? defaults.end);
@@ -202,6 +206,18 @@ export default function ScheduleFormModal({ date, initialSchedule, existingSched
   // Keep original linked-name snapshots out of the editable legacy input, even
   // after a selected ID is removed or the team list arrives asynchronously.
   const legacyAttendeeText = teamMembersAvailable ? getLegacyAttendeeText(attendees, attendeeBaselineIds, teamMembers) : attendees;
+  const leaveTitle = getLeaveScheduleTitle({
+    scheduleType,
+    absenceType,
+    manualTitle: title,
+    ownerMemberId,
+    ownerName,
+    attendeeMemberIds,
+    members: teamMembers,
+    // Merely loading the roster must not replace an edited custom leave title.
+    autoEnabled: !initialSchedule || copyMode || initialSchedule.schedule_type !== 'leave' || leavePeopleChanged,
+  });
+  const effectiveTitle = leaveTitle.title;
 
   useEffect(() => {
     const dialog = dialogRef.current;
@@ -234,9 +250,11 @@ export default function ScheduleFormModal({ date, initialSchedule, existingSched
   }, [draftStorageKey, initialSchedule]);
 
   useEffect(() => {
-    if (initialSchedule || !title.trim()) return;
+    if (initialSchedule || !effectiveTitle) return;
     const draft: ScheduleDraft = {
-      title,
+      title: effectiveTitle,
+      manual_title: title,
+      leave_people_changed: leavePeopleChanged,
       date: dateValue,
       end_date: dateMode === 'range' ? endDateValue : null,
       start_time: timeMode === 'both' || timeMode === 'start' ? startTime : null,
@@ -264,7 +282,7 @@ export default function ScheduleFormModal({ date, initialSchedule, existingSched
     } catch {
       // Draft storage must never prevent the user from saving the schedule.
     }
-  }, [absenceType, attendeeMemberIds, dateMode, dateValue, draftStorageKey, endDateValue, endTime, initialSchedule, isNotice, isTodo, isUrgent, legacyAttendeeText, linkedFileIds, location, monthlyWeek, ownerName, ownerMemberId, recurrenceMode, scheduleType, startTime, teamMembers, teamMembersAvailable, timeMode, title]);
+  }, [absenceType, attendeeMemberIds, dateMode, dateValue, draftStorageKey, effectiveTitle, endDateValue, endTime, initialSchedule, isNotice, isTodo, isUrgent, leavePeopleChanged, legacyAttendeeText, linkedFileIds, location, monthlyWeek, ownerName, ownerMemberId, recurrenceMode, scheduleType, startTime, teamMembers, teamMembersAvailable, timeMode, title]);
 
   const conflicts = (() => {
     const currentEndDate = dateMode === 'range' ? endDateValue : dateValue;
@@ -283,7 +301,8 @@ export default function ScheduleFormModal({ date, initialSchedule, existingSched
 
   const restoreDraft = () => {
     if (!savedDraft) return;
-    setTitle(savedDraft.title);
+    setTitle(savedDraft.manual_title ?? savedDraft.title);
+    setLeavePeopleChanged(savedDraft.leave_people_changed ?? false);
     setDateValue(savedDraft.date);
     setEndDateValue(savedDraft.end_date ?? savedDraft.date);
     setDateMode(savedDraft.dateMode ?? (savedDraft.end_date ? 'range' : 'single'));
@@ -311,8 +330,12 @@ export default function ScheduleFormModal({ date, initialSchedule, existingSched
   const handleSubmit = async (event: React.FormEvent) => {
     event.preventDefault();
     if (isSaving) return;
-    if (!title.trim()) {
-      setError('일정 제목을 입력해 주십시오.');
+    if (!effectiveTitle) {
+      setError(scheduleType === 'leave' ? '휴가자를 선택하거나 일정 제목을 입력해 주세요.' : '일정 제목을 입력해 주십시오.');
+      return;
+    }
+    if (effectiveTitle.length > 500) {
+      setError('일정 제목은 500자 이내로 입력해 주세요.');
       return;
     }
     if (dateMode === 'range' && endDateValue <= dateValue) {
@@ -328,7 +351,7 @@ export default function ScheduleFormModal({ date, initialSchedule, existingSched
     setError('');
     try {
       const schedule: NewScheduleInput = {
-        title: title.trim(),
+        title: effectiveTitle,
         date: dateValue,
         end_date: dateMode === 'range' ? endDateValue : null,
         start_time: timeMode === 'both' || timeMode === 'start' ? startTime : null,
@@ -379,7 +402,7 @@ export default function ScheduleFormModal({ date, initialSchedule, existingSched
   const editingMultipleOccurrences = !copyMode && Boolean(initialSchedule) && recurrenceEditScope !== 'this';
   const notifications = editingMultipleOccurrences ? null : previewScheduleAttendeeNotifications({
     current: {
-      title,
+      title: effectiveTitle,
       date: dateValue,
       end_date: dateMode === 'range' ? endDateValue : null,
       start_time: timeMode === 'both' || timeMode === 'start' ? startTime : null,
@@ -402,6 +425,13 @@ export default function ScheduleFormModal({ date, initialSchedule, existingSched
     const next = changeScheduleOwner(ownerMemberId, memberIds, ownerName, teamMembers);
     setOwnerMemberId(next.ownerMemberId);
     setOwnerName(next.ownerName);
+    setLeavePeopleChanged(true);
+    setError('');
+  };
+  const changeAttendeeMembers = (memberIds: string[]) => {
+    setAttendeeMemberIds(memberIds);
+    setLeavePeopleChanged(true);
+    setError('');
   };
 
   return (
@@ -453,9 +483,10 @@ export default function ScheduleFormModal({ date, initialSchedule, existingSched
           )}
 
           <label className="block" data-schedule-form-title>
-            <span className="mb-2 block text-sm font-bold text-slate-700">일정 제목 <span className="text-xs font-medium text-blue-600">필수</span></span>
-            <input ref={titleRef} required maxLength={500} name="title" value={title} onChange={(event) => { setTitle(event.target.value); setError(''); }} placeholder="예: 신규 사업 협의회" className={fieldClassName} />
+            <span className="mb-2 block text-sm font-bold text-slate-700">일정 제목 <span className="text-xs font-medium text-blue-600">{leaveTitle.automatic ? '자동' : '필수'}</span></span>
+            <input ref={titleRef} required maxLength={500} name="title" value={leaveTitle.automatic ? leaveTitle.displayTitle : title} readOnly={leaveTitle.automatic} data-leave-auto-title={leaveTitle.automatic ? 'true' : undefined} onChange={(event) => { setTitle(event.target.value); setError(''); }} placeholder={scheduleType === 'leave' ? '휴가자를 선택하면 이름이 자동 입력됩니다' : '예: 신규 사업 협의회'} className={fieldClassName + (leaveTitle.automatic ? ' border-orange-200 bg-orange-50/50 text-orange-900' : '')} />
           </label>
+          {leaveTitle.automatic && <span role="status" aria-live="polite" data-leave-title-preview className="sr-only">자동 제목: {leaveTitle.displayTitle}</span>}
 
           <div data-schedule-form-grid className="grid items-start gap-4 md:grid-cols-[minmax(0,1.1fr)_minmax(0,1fr)]">
           <section aria-labelledby={formId + '-timing'} className="min-w-0 space-y-4 rounded-2xl border border-slate-200 bg-white p-3 sm:p-4">
@@ -550,10 +581,10 @@ export default function ScheduleFormModal({ date, initialSchedule, existingSched
           <section aria-labelledby={formId + '-members'} className="min-w-0 space-y-4 rounded-2xl border border-slate-200 bg-slate-50/75 p-3 sm:p-4">
           <h3 id={formId + '-members'} className="flex items-center gap-2 text-sm font-bold text-slate-900"><Users size={16} className="text-blue-600" aria-hidden="true" />참석과 준비</h3>
           <div data-schedule-form-team className="space-y-3">
-            {(teamMembersAvailable || teamMembersLoading || teamMembersError) ? (
-              <TeamMemberPicker members={teamMembers} selectedIds={attendeeMemberIds} onChange={setAttendeeMemberIds} label="참석 팀원" loading={teamMembersLoading} error={teamMembersError} unavailable={!teamMembersAvailable && !teamMembersLoading && !teamMembersError} disabled={isSaving} />
-            ) : <p className="text-xs text-slate-600">{metadataAvailable ? '참석자는 추가 정보에서 입력할 수 있습니다.' : '기본 일정만 저장할 수 있습니다.'}</p>}
             {ownerAssignmentAvailable && <TeamMemberPicker members={teamMembers} selectedIds={ownerMemberId ? [ownerMemberId] : []} onChange={changeOwner} multiple={false} label="담당 팀원" loading={teamMembersLoading} error={teamMembersError} unavailable={!teamMembersAvailable && !teamMembersLoading && !teamMembersError} disabled={isSaving || !metadataAvailable} />}
+            {(teamMembersAvailable || teamMembersLoading || teamMembersError) ? (
+              <TeamMemberPicker members={teamMembers} selectedIds={attendeeMemberIds} onChange={changeAttendeeMembers} label="참석 팀원" loading={teamMembersLoading} error={teamMembersError} unavailable={!teamMembersAvailable && !teamMembersLoading && !teamMembersError} disabled={isSaving} />
+            ) : <p className="text-xs text-slate-600">{metadataAvailable ? '참석자는 추가 정보에서 입력할 수 있습니다.' : '기본 일정만 저장할 수 있습니다.'}</p>}
           </div>
 
           <details open={detailsOpen} onToggle={(event) => setDetailsOpen(event.currentTarget.open)} className="group rounded-xl border border-slate-200 bg-white">

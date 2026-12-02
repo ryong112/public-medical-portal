@@ -15,7 +15,7 @@ import MonthlyAbsenceBoard from '@/app/components/monthly-absence-board';
 import QuickScheduleInput from '@/app/components/quick-schedule-input';
 import YearlyDocumentCleanupModal, { type YearlyCleanupCategory, type YearlyCleanupFile, type YearlyDocumentCleanupTarget } from '@/app/components/yearly-document-cleanup-modal';
 import { attachRecurrenceMetadata, createRecurrenceGroupId, isRecurringSchedule, type RecurrenceOccurrenceFields, type RecurrenceScope } from '@/lib/schedule-recurrence';
-import { getScheduleCategory, scheduleCategoryOrder, scheduleCategoryStyles } from '@/lib/schedule-category';
+import { compareCalendarDaySchedules, getScheduleCategory, scheduleCategoryOrder, scheduleCategoryStyles } from '@/lib/schedule-category';
 import { findDuplicateSchedules, getSchedulePeople, scheduleMatchesPerson, type WorkflowSchedule } from '@/lib/schedule-workflow';
 import PortalMobileActions from '@/app/components/portal-mobile-actions';
 import PortalDesktopActions from '@/app/components/portal-desktop-actions';
@@ -430,16 +430,7 @@ export default function IntegratedPortal() {
   const schedulePeople = [...new Set([...getSchedulePeople(schedules), ...team.members.map((member) => member.display_name)])];
   const getCalendarSchedulesForDate = (dateStr: string) => visibleSchedules
     .filter((schedule) => schedule.date <= dateStr && getScheduleEndDate(schedule) >= dateStr)
-    .slice()
-    .sort((first, second) => {
-      const firstTime = first.start_time ?? first.end_time ?? '99:99';
-      const secondTime = second.start_time ?? second.end_time ?? '99:99';
-      const timeOrder = firstTime.localeCompare(secondTime);
-      if (timeOrder !== 0) return timeOrder;
-      const titleOrder = String(first.title ?? '').localeCompare(String(second.title ?? ''), 'ko-KR');
-      if (titleOrder !== 0) return titleOrder;
-      return String(first.id).localeCompare(String(second.id));
-    });
+    .sort(compareCalendarDaySchedules);
 
   const formatCalendarDateHeading = (dateStr: string) => {
     const [year, month, day] = dateStr.split('-').map(Number);

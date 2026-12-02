@@ -14,9 +14,18 @@ export const getScheduleCategory = (schedule: ScheduleCategorySource): ScheduleC
   if (/^내부일정\s*[):：-]/u.test(title)) return 'internal';
   if (/^출장\s*[):：-]/u.test(title)) return 'business_trip';
   if (/^회의\s*[):：-]/u.test(title)) return 'meeting';
-  if (/^(?:휴가|연차|반차|(?:오전|오후)\s*조퇴|조퇴|외출)\s*(?:[):：-]|$)/u.test(title)) return 'leave';
+  if (/^(?:휴가|연차|(?:오전|오후)\s*(?:반차|조퇴)|반차|조퇴|외출)\s*(?:[):：-]|$)/u.test(title)) return 'leave';
   return 'general';
 };
+
+type CalendarDaySchedule = ScheduleCategorySource & { id: number | string; start_time?: string | null; end_time?: string | null };
+
+/** Place leave after work for each displayed day, without changing the order within either group. */
+export const compareCalendarDaySchedules = (first: CalendarDaySchedule, second: CalendarDaySchedule): number =>
+  Number(getScheduleCategory(first) === 'leave') - Number(getScheduleCategory(second) === 'leave')
+  || (first.start_time ?? first.end_time ?? '99:99').localeCompare(second.start_time ?? second.end_time ?? '99:99')
+  || String(first.title ?? '').localeCompare(String(second.title ?? ''), 'ko-KR')
+  || String(first.id).localeCompare(String(second.id));
 
 // Literal Tailwind classes let every calendar, filter and input use one palette.
 // These UI colors are independent of photographed marker colors (red ink = meeting).
