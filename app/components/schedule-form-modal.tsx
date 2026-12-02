@@ -1,14 +1,16 @@
 'use client';
 
-import { useEffect, useId, useRef, useState } from 'react';
-import { AlertTriangle, Bell, CalendarDays, CalendarPlus, CalendarRange, Check, ChevronDown, Clock3, FileText, ListChecks, MapPin, Paperclip, RotateCcw, Search, Siren, Users, X } from 'lucide-react';
+import { useEffect, useId, useMemo, useRef, useState } from 'react';
+import { AlertTriangle, Bell, CalendarDays, CalendarPlus, CalendarRange, Check, ChevronDown, Clock3, FileText, ListChecks, MapPin, Paperclip, Plus, RotateCcw, Search, Siren, Users, X } from 'lucide-react';
 import DirectTimeInput from '@/app/components/direct-time-input';
+import LeaveBatchDrafts from '@/app/components/leave-batch-drafts';
 import TeamMemberPicker, { type TeamMember } from '@/app/components/team-member-picker';
 import { scheduleCategoryStyles } from '@/lib/schedule-category';
 import { getLegacyAttendeeText, getScheduleAttendeeNames, normalizeAttendeeMemberIds } from '@/lib/schedule-team-attendees';
 import { changeScheduleOwner, getScheduleOwnerName, normalizeOwnerMemberId } from '@/lib/schedule-team-owner';
 import { previewScheduleAttendeeNotifications } from '@/lib/schedule-form-notifications';
 import { getLeaveScheduleTitle } from '@/lib/leave-schedule-title';
+import { getLeaveBatchEntryError, MAX_LEAVE_BATCH_ENTRIES } from '@/lib/schedule-leave-batch';
 
 export type ScheduleType = 'meeting' | 'business_trip' | 'internal' | 'leave' | 'unclassified';
 export type AbsenceType = 'annual' | 'early' | 'outing';
@@ -70,6 +72,20 @@ interface ScheduleDraft extends NewScheduleInput {
   recurrenceMode: RecurrenceMode;
   monthlyWeek: MonthlyWeek;
 }
+
+interface LeaveBatchState {
+  activeIndex: number;
+  drafts: ScheduleDraft[];
+}
+
+interface StoredScheduleDraft extends ScheduleDraft { leaveBatch?: LeaveBatchState }
+
+const isStoredLeaveBatch = (batch: LeaveBatchState | undefined): batch is LeaveBatchState => Boolean(
+  batch && Array.isArray(batch.drafts) && batch.drafts.length >= 2 && batch.drafts.length <= MAX_LEAVE_BATCH_ENTRIES
+  && Number.isInteger(batch.activeIndex) && batch.activeIndex >= 0 && batch.activeIndex < batch.drafts.length
+  && batch.drafts.every((entry) => entry?.schedule_type === 'leave' && typeof entry.title === 'string' && typeof entry.date === 'string')
+  && batch.drafts.some((entry) => entry.title.trim()),
+);
 
 type TimeMode = 'both' | 'start' | 'end' | 'none';
 type RecurrenceMode = 'none' | 'weekly' | 'biweekly' | 'monthly';
@@ -201,7 +217,8 @@ export default function ScheduleFormModal({ date, initialSchedule, existingSched
   const [monthlyWeek, setMonthlyWeek] = useState<MonthlyWeek>('first');
   const [error, setError] = useState('');
   const [isSaving, setIsSaving] = useState(false);
-  const [savedDraft, setSavedDraft] = useState<ScheduleDraft | null>(null);
+  const [savedDraft, setSavedDraft] = useState<StoredScheduleDraft | null>(null);
+  const [leaveBatch, setLeaveBatch] = useState<LeaveBatchState | null>(null);
   const draftStorageKey = `schedule-draft:${date}`;
   // Keep original linked-name snapshots out of the editable legacy input, even
   // after a selected ID is removed or the team list arrives asynchronously.
@@ -239,8 +256,8 @@ export default function ScheduleFormModal({ date, initialSchedule, existingSched
     try {
       const stored = window.localStorage.getItem(draftStorageKey);
       if (!stored) return;
-      const parsed = JSON.parse(stored) as ScheduleDraft;
-      if (parsed?.title?.trim()) restoreTimer = window.setTimeout(() => setSavedDraft(parsed), 0);
+      const parsed = JSON.parse(stored) as StoredScheduleDraft | null;
+      if (parsed && (isStoredLeaveBatch(parsed.leaveBatch) || parsed.title?.trim())) restoreTimer = window.setTimeout(() => setSavedDraft(parsed), 0);
     } catch {
       removeStoredDraft(draftStorageKey);
     }
@@ -249,9 +266,7 @@ export default function ScheduleFormModal({ date, initialSchedule, existingSched
     };
   }, [draftStorageKey, initialSchedule]);
 
-  useEffect(() => {
-    if (initialSchedule || !effectiveTitle) return;
-    const draft: ScheduleDraft = {
+  const currentDraft = useMemo<ScheduleDraft>(() => ({
       title: effectiveTitle,
       manual_title: title,
       leave_people_changed: leavePeopleChanged,
@@ -267,7 +282,7 @@ export default function ScheduleFormModal({ date, initialSchedule, existingSched
       absence_type: absenceType,
       owner_name: getScheduleOwnerName(ownerName, ownerMemberId, teamMembers),
       owner_member_id: ownerMemberId,
-      attendee_names: getScheduleAttendeeNames(legacyAttendeeText, attendeeMemberIds, teamMembers),
+      attendee_names: teamMembersAvailable ? getScheduleAttendeeNames(legacyAttendeeText, attendeeMemberIds, teamMembers) : normalizeAttendees(legacyAttendeeText),
       attendee_member_ids: attendeeMemberIds,
       ...(teamMembersAvailable ? { legacy_attendee_names: normalizeAttendees(legacyAttendeeText) } : {}),
       location: location.trim() || null,
@@ -276,13 +291,21 @@ export default function ScheduleFormModal({ date, initialSchedule, existingSched
       timeMode,
       recurrenceMode,
       monthlyWeek,
+  }), [absenceType, attendeeMemberIds, dateMode, dateValue, effectiveTitle, endDateValue, endTime, isNotice, isTodo, isUrgent, leavePeopleChanged, legacyAttendeeText, linkedFileIds, location, monthlyWeek, ownerName, ownerMemberId, recurrenceMode, scheduleType, startTime, teamMembers, teamMembersAvailable, timeMode, title]);
+  const batchDrafts = useMemo(() => leaveBatch?.drafts.map((draft, index) => index === leaveBatch.activeIndex ? currentDraft : draft), [leaveBatch, currentDraft]);
+
+  useEffect(() => {
+    if (initialSchedule || (!currentDraft.title && !batchDrafts)) return;
+    const draft: StoredScheduleDraft = {
+      ...currentDraft,
+      ...(batchDrafts && leaveBatch ? { leaveBatch: { activeIndex: leaveBatch.activeIndex, drafts: batchDrafts } } : {}),
     };
     try {
       window.localStorage.setItem(draftStorageKey, JSON.stringify(draft));
     } catch {
       // Draft storage must never prevent the user from saving the schedule.
     }
-  }, [absenceType, attendeeMemberIds, dateMode, dateValue, draftStorageKey, effectiveTitle, endDateValue, endTime, initialSchedule, isNotice, isTodo, isUrgent, leavePeopleChanged, legacyAttendeeText, linkedFileIds, location, monthlyWeek, ownerName, ownerMemberId, recurrenceMode, scheduleType, startTime, teamMembers, teamMembersAvailable, timeMode, title]);
+  }, [batchDrafts, currentDraft, draftStorageKey, initialSchedule, leaveBatch]);
 
   const conflicts = (() => {
     const currentEndDate = dateMode === 'range' ? endDateValue : dateValue;
@@ -299,37 +322,107 @@ export default function ScheduleFormModal({ date, initialSchedule, existingSched
     });
   })();
 
+  const loadDraft = (draft: ScheduleDraft) => {
+    setTitle(draft.manual_title ?? draft.title);
+    setLeavePeopleChanged(draft.leave_people_changed ?? false);
+    setDateValue(draft.date);
+    setEndDateValue(draft.end_date ?? draft.date);
+    setDateMode(draft.dateMode ?? (draft.end_date ? 'range' : 'single'));
+    setStartTime(draft.start_time ?? defaults.start);
+    setEndTime(draft.end_time ?? defaults.end);
+    setTimeMode(draft.timeMode ?? (draft.start_time && draft.end_time ? 'both' : draft.start_time ? 'start' : draft.end_time ? 'end' : 'none'));
+    setIsNotice(draft.is_notice);
+    setIsTodo(draft.is_todo);
+    setIsUrgent(draft.is_urgent);
+    setScheduleType(draft.schedule_type);
+    setAbsenceType(normalizeAbsenceType(draft.absence_type));
+    setOwnerName(draft.owner_name ?? '');
+    setOwnerMemberId(normalizeOwnerMemberId(draft.owner_member_id));
+    setAttendees((draft.legacy_attendee_names ?? draft.attendee_names)?.join(', ') ?? '');
+    setAttendeeMemberIds(normalizeAttendeeMemberIds(draft.attendee_member_ids));
+    setAttendeeBaselineIds(draft.legacy_attendee_names ? [] : normalizeAttendeeMemberIds(draft.attendee_member_ids));
+    setLocation(draft.location ?? '');
+    setLinkedFileIds(normalizeFileIds(draft.linked_file_ids));
+    setDetailsOpen(Boolean(draft.owner_name && !draft.owner_member_id || draft.legacy_attendee_names?.length || draft.attendee_names?.length && !draft.attendee_member_ids?.length || draft.location || draft.linked_file_ids?.length));
+    setRecurrenceMode(draft.recurrenceMode ?? 'none');
+    setMonthlyWeek(draft.monthlyWeek ?? 'first');
+    setFileSearch('');
+    setError('');
+  };
+
   const restoreDraft = () => {
     if (!savedDraft) return;
-    setTitle(savedDraft.manual_title ?? savedDraft.title);
-    setLeavePeopleChanged(savedDraft.leave_people_changed ?? false);
-    setDateValue(savedDraft.date);
-    setEndDateValue(savedDraft.end_date ?? savedDraft.date);
-    setDateMode(savedDraft.dateMode ?? (savedDraft.end_date ? 'range' : 'single'));
-    setStartTime(savedDraft.start_time ?? defaults.start);
-    setEndTime(savedDraft.end_time ?? defaults.end);
-    setTimeMode(savedDraft.timeMode ?? (savedDraft.start_time && savedDraft.end_time ? 'both' : savedDraft.start_time ? 'start' : savedDraft.end_time ? 'end' : 'none'));
-    setIsNotice(savedDraft.is_notice);
-    setIsTodo(savedDraft.is_todo);
-    setIsUrgent(savedDraft.is_urgent);
-    setScheduleType(savedDraft.schedule_type);
-    setAbsenceType(normalizeAbsenceType(savedDraft.absence_type));
-    setOwnerName(savedDraft.owner_name ?? '');
-    setOwnerMemberId(normalizeOwnerMemberId(savedDraft.owner_member_id));
-    setAttendees((savedDraft.legacy_attendee_names ?? savedDraft.attendee_names)?.join(', ') ?? '');
-    setAttendeeMemberIds(normalizeAttendeeMemberIds(savedDraft.attendee_member_ids));
-    setAttendeeBaselineIds(savedDraft.legacy_attendee_names ? [] : normalizeAttendeeMemberIds(savedDraft.attendee_member_ids));
-    setLocation(savedDraft.location ?? '');
-    setLinkedFileIds(normalizeFileIds(savedDraft.linked_file_ids));
-    setDetailsOpen(Boolean(savedDraft.owner_name && !savedDraft.owner_member_id || savedDraft.legacy_attendee_names?.length || savedDraft.attendee_names?.length && !savedDraft.attendee_member_ids?.length || savedDraft.location || savedDraft.linked_file_ids?.length));
-    setRecurrenceMode(savedDraft.recurrenceMode ?? 'none');
-    setMonthlyWeek(savedDraft.monthlyWeek ?? 'first');
+    const batch = isStoredLeaveBatch(savedDraft.leaveBatch) ? savedDraft.leaveBatch : null;
+    setLeaveBatch(batch);
+    loadDraft(batch ? batch.drafts[batch.activeIndex] : savedDraft);
     setSavedDraft(null);
   };
+
+  const addLeaveDraft = () => {
+    if (initialSchedule || copyMode || isSaving || scheduleType !== 'leave' || (batchDrafts?.length ?? 1) >= MAX_LEAVE_BATCH_ENTRIES) return;
+    const entryError = getLeaveBatchEntryError(currentDraft);
+    if (entryError) { setError(entryError); return; }
+    const next: ScheduleDraft = {
+      title: '', manual_title: '', date: dateValue, end_date: null, start_time: null, end_time: null,
+      schedule_type: 'leave', absence_type: 'annual', is_notice: false, is_todo: false, is_urgent: false, is_completed: false,
+      dateMode: 'single', timeMode: 'none', recurrenceMode: 'none', monthlyWeek: 'first',
+    };
+    const drafts = [...(batchDrafts ?? [currentDraft]), next];
+    setLeaveBatch({ activeIndex: drafts.length - 1, drafts });
+    loadDraft(next);
+  };
+
+  const selectLeaveDraft = (index: number) => {
+    if (!leaveBatch || !batchDrafts?.[index] || index === leaveBatch.activeIndex || isSaving) return;
+    setLeaveBatch({ activeIndex: index, drafts: batchDrafts });
+    loadDraft(batchDrafts[index]);
+  };
+
+  const removeLeaveDraft = (index: number) => {
+    if (!leaveBatch || !batchDrafts?.[index] || isSaving) return;
+    const drafts = batchDrafts.filter((_, draftIndex) => draftIndex !== index);
+    const activeIndex = Math.min(leaveBatch.activeIndex - Number(index < leaveBatch.activeIndex), drafts.length - 1);
+    setLeaveBatch(drafts.length > 1 ? { activeIndex, drafts } : null);
+    if (index === leaveBatch.activeIndex) loadDraft(drafts[activeIndex]);
+    if (drafts.length === 1 && !drafts[0].title.trim()) removeStoredDraft(draftStorageKey);
+    setError('');
+  };
+
+  const leaveBatchPayload = (draft: ScheduleDraft): NewScheduleInput => ({
+    title: draft.title.trim(), date: draft.date, end_date: draft.end_date, start_time: draft.start_time, end_time: draft.end_time,
+    schedule_type: 'leave', absence_type: draft.absence_type,
+    is_notice: draft.is_notice, is_todo: draft.is_todo, is_urgent: draft.is_urgent, is_completed: false,
+    ...(teamMembersAvailable ? { attendee_member_ids: draft.attendee_member_ids ?? [] } : {}),
+    ...(metadataAvailable ? {
+      owner_name: draft.owner_name ?? null,
+      ...(ownerAssignmentAvailable ? { owner_member_id: draft.owner_member_id ?? null } : {}),
+      attendee_names: draft.attendee_names ?? [], location: draft.location ?? null, linked_file_ids: draft.linked_file_ids ?? [],
+    } : {}),
+  });
 
   const handleSubmit = async (event: React.FormEvent) => {
     event.preventDefault();
     if (isSaving) return;
+    if (batchDrafts) {
+      for (const [index, draft] of batchDrafts.entries()) {
+        const entryError = getLeaveBatchEntryError(draft);
+        if (entryError) {
+          selectLeaveDraft(index);
+          setError(`휴가 ${index + 1}번: ${entryError}`);
+          return;
+        }
+      }
+      setIsSaving(true);
+      setError('');
+      try {
+        await onSubmit(batchDrafts.map(leaveBatchPayload));
+        removeStoredDraft(draftStorageKey);
+      } catch (submitError) {
+        setError(submitError instanceof Error ? submitError.message : '휴가 일정을 등록하지 못했습니다.');
+        setIsSaving(false);
+      }
+      return;
+    }
     if (!effectiveTitle) {
       setError(scheduleType === 'leave' ? '휴가자를 선택하거나 일정 제목을 입력해 주세요.' : '일정 제목을 입력해 주십시오.');
       return;
@@ -457,7 +550,7 @@ export default function ScheduleFormModal({ date, initialSchedule, existingSched
       }}
       className="fixed inset-0 m-auto max-h-[calc(100dvh-1.5rem)] w-[calc(100%-1.5rem)] max-w-5xl overflow-hidden rounded-[22px] bg-white p-0 text-slate-900 shadow-2xl backdrop:bg-slate-950/55 backdrop:backdrop-blur-sm sm:rounded-3xl"
     >
-      <form onSubmit={handleSubmit} aria-busy={isSaving} className="flex max-h-[calc(100dvh-1.5rem)] flex-col">
+      <form onSubmit={handleSubmit} noValidate={Boolean(leaveBatch)} aria-busy={isSaving} className="flex max-h-[calc(100dvh-1.5rem)] flex-col">
         <header className="flex shrink-0 items-center justify-between gap-3 border-b border-slate-100 px-4 py-4 sm:px-6">
           <div className="flex min-w-0 items-center gap-3">
             <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-blue-50 text-blue-600"><CalendarPlus size={21} /></span>
@@ -475,20 +568,24 @@ export default function ScheduleFormModal({ date, initialSchedule, existingSched
               <RotateCcw size={17} className="shrink-0 text-blue-600" />
               <div className="min-w-0 flex-1">
                 <p className="text-xs font-semibold text-slate-700">작성 중이던 일정이 있습니다.</p>
-                <p className="mt-0.5 truncate text-xs text-slate-500">{savedDraft.title}</p>
+                <p className="mt-0.5 truncate text-xs text-slate-500">{isStoredLeaveBatch(savedDraft.leaveBatch) ? `휴가 ${savedDraft.leaveBatch.drafts.length}건` : savedDraft.title}</p>
               </div>
               <button type="button" onClick={restoreDraft} className="rounded-lg bg-blue-600 px-3 py-2 text-xs font-bold text-white">복원</button>
               <button type="button" onClick={() => { removeStoredDraft(draftStorageKey); setSavedDraft(null); }} className="rounded-lg bg-white px-3 py-2 text-xs font-bold text-slate-600">삭제</button>
             </div>
           )}
 
-          <label className="block" data-schedule-form-title>
-            <span className="mb-2 block text-sm font-bold text-slate-700">일정 제목 <span className="text-xs font-medium text-blue-600">{leaveTitle.automatic ? '자동' : '필수'}</span></span>
-            <input ref={titleRef} required maxLength={500} name="title" value={leaveTitle.automatic ? leaveTitle.displayTitle : title} readOnly={leaveTitle.automatic} data-leave-auto-title={leaveTitle.automatic ? 'true' : undefined} onChange={(event) => { setTitle(event.target.value); setError(''); }} placeholder={scheduleType === 'leave' ? '휴가자를 선택하면 이름이 자동 입력됩니다' : '예: 신규 사업 협의회'} className={fieldClassName + (leaveTitle.automatic ? ' border-orange-200 bg-orange-50/50 text-orange-900' : '')} />
-          </label>
+          <div className="flex min-w-0 items-end gap-2">
+            <label className="block min-w-0 flex-1" data-schedule-form-title>
+              <span className="mb-2 block text-sm font-bold text-slate-700">일정 제목 <span className="text-xs font-medium text-blue-600">{leaveTitle.automatic ? '자동' : '필수'}</span></span>
+              <input ref={titleRef} required maxLength={500} name="title" value={leaveTitle.automatic ? leaveTitle.displayTitle : title} readOnly={leaveTitle.automatic} data-leave-auto-title={leaveTitle.automatic ? 'true' : undefined} onChange={(event) => { setTitle(event.target.value); setError(''); }} placeholder={scheduleType === 'leave' ? '휴가자를 선택하면 이름이 자동 입력됩니다' : '예: 신규 사업 협의회'} className={fieldClassName + (leaveTitle.automatic ? ' border-orange-200 bg-orange-50/50 text-orange-900' : '')} />
+            </label>
+            {!initialSchedule && !copyMode && scheduleType === 'leave' && <button type="button" data-leave-batch-add onClick={addLeaveDraft} disabled={isSaving || (batchDrafts?.length ?? 1) >= MAX_LEAVE_BATCH_ENTRIES} className="inline-flex min-h-11 shrink-0 items-center justify-center gap-1.5 rounded-xl border border-orange-200 bg-orange-50 px-3 text-xs font-bold text-orange-800 transition-colors hover:bg-orange-100 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-orange-600 disabled:opacity-50"><Plus size={15} aria-hidden="true" />추가 입력</button>}
+          </div>
           {leaveTitle.automatic && <span role="status" aria-live="polite" data-leave-title-preview className="sr-only">자동 제목: {leaveTitle.displayTitle}</span>}
+          {batchDrafts && leaveBatch && <LeaveBatchDrafts items={batchDrafts.map((draft) => ({ title: draft.title, date: draft.date, endDate: draft.end_date, absenceType: draft.absence_type }))} activeIndex={leaveBatch.activeIndex} onSelect={selectLeaveDraft} onRemove={removeLeaveDraft} disabled={isSaving} />}
 
-          <div data-schedule-form-grid className="grid items-start gap-4 md:grid-cols-[minmax(0,1.1fr)_minmax(0,1fr)]">
+          <div key={leaveBatch?.activeIndex ?? 'single'} data-schedule-form-grid className="grid items-start gap-4 md:grid-cols-[minmax(0,1.1fr)_minmax(0,1fr)]">
           <section aria-labelledby={formId + '-timing'} className="min-w-0 space-y-4 rounded-2xl border border-slate-200 bg-white p-3 sm:p-4">
           <h3 id={formId + '-timing'} className="flex items-center gap-2 text-sm font-bold text-slate-900"><CalendarDays size={16} className="text-blue-600" aria-hidden="true" />일정 정보</h3>
           <fieldset className="min-w-0">
@@ -520,7 +617,7 @@ export default function ScheduleFormModal({ date, initialSchedule, existingSched
                 { value: 'leave' as const, label: '휴가' },
                 { value: 'unclassified' as const, label: '미분류' },
               ].map((type) => (
-                <button key={type.value} type="button" aria-label={type.value === 'leave' ? '휴가 (연차·조퇴·외출)' : undefined} aria-pressed={scheduleType === type.value} onClick={() => setScheduleType(type.value)} className={'inline-flex min-h-10 items-center justify-center gap-1.5 whitespace-nowrap rounded-xl border px-1 py-2 text-xs font-bold transition-colors ' + (scheduleType === type.value ? scheduleCategoryStyles[type.value === 'unclassified' ? 'general' : type.value].filterActive : scheduleCategoryStyles[type.value === 'unclassified' ? 'general' : type.value].filter)}><span aria-hidden="true" className={'hidden h-1.5 w-1.5 shrink-0 rounded-full lg:inline-block ' + (scheduleType === type.value ? 'bg-white' : scheduleCategoryStyles[type.value === 'unclassified' ? 'general' : type.value].dot)} />{type.label}</button>
+                <button key={type.value} type="button" aria-label={type.value === 'leave' ? '휴가 (연차·조퇴·외출)' : undefined} aria-pressed={scheduleType === type.value} disabled={Boolean(leaveBatch) && type.value !== 'leave'} onClick={() => setScheduleType(type.value)} className={'inline-flex min-h-10 items-center justify-center gap-1.5 whitespace-nowrap rounded-xl border px-1 py-2 text-xs font-bold transition-colors disabled:opacity-45 ' + (scheduleType === type.value ? scheduleCategoryStyles[type.value === 'unclassified' ? 'general' : type.value].filterActive : scheduleCategoryStyles[type.value === 'unclassified' ? 'general' : type.value].filter)}><span aria-hidden="true" className={'hidden h-1.5 w-1.5 shrink-0 rounded-full lg:inline-block ' + (scheduleType === type.value ? 'bg-white' : scheduleCategoryStyles[type.value === 'unclassified' ? 'general' : type.value].dot)} />{type.label}</button>
               ))}
             </div>
             {scheduleType === 'leave' && (
@@ -555,7 +652,7 @@ export default function ScheduleFormModal({ date, initialSchedule, existingSched
             ) : null}
           </fieldset>
 
-          {!initialSchedule && dateMode === 'single' && (
+          {!initialSchedule && !leaveBatch && dateMode === 'single' && (
             <details className="group rounded-2xl border border-slate-200">
               <summary className="flex cursor-pointer list-none items-center justify-between gap-3 px-4 py-3 text-sm font-bold text-slate-700 [&::-webkit-details-marker]:hidden">
                 <span>반복 일정 <span className="ml-1 text-xs font-normal text-slate-500">{recurrenceMode === 'none' ? '반복 안 함' : recurrenceCount ? String(recurrenceCount) + '건' : '해당 날짜 없음'}</span></span>
@@ -649,13 +746,13 @@ export default function ScheduleFormModal({ date, initialSchedule, existingSched
             <div data-schedule-notification-preview aria-live="polite" className="flex min-w-0 items-start gap-2 text-xs leading-5 text-slate-600">
               <Bell size={14} className="mt-0.5 shrink-0 text-blue-600" aria-hidden="true" />
               <div className="min-w-0">
-                <span className="font-bold text-slate-700">{editingMultipleOccurrences ? '참석 알림은 회차별로 달라집니다' : notifications === null ? teamMembersLoading ? '알림 대상 확인 중' : teamMembersError ? '알림 대상 확인 불가' : '개인 알림을 사용할 수 없습니다' : notifications.length > 0 ? `참석 알림 ${notifications.length}명` : '보낼 참석 알림 없음'}</span>
-                {notificationNames && notificationNames.length > 0 && <span className="ml-1.5 break-words" title={notificationNames.join(', ')}>{notificationNames.slice(0, 2).join(', ')}{notificationNames.length > 2 ? ` 외 ${notificationNames.length - 2}명` : ''}{recurrenceCount > 1 ? ' · 회차마다' : ''}</span>}
+                <span className="font-bold text-slate-700">{leaveBatch ? '참석 알림은 일정별로 적용됩니다' : editingMultipleOccurrences ? '참석 알림은 회차별로 달라집니다' : notifications === null ? teamMembersLoading ? '알림 대상 확인 중' : teamMembersError ? '알림 대상 확인 불가' : '개인 알림을 사용할 수 없습니다' : notifications.length > 0 ? `참석 알림 ${notifications.length}명` : '보낼 참석 알림 없음'}</span>
+                {!leaveBatch && notificationNames && notificationNames.length > 0 && <span className="ml-1.5 break-words" title={notificationNames.join(', ')}>{notificationNames.slice(0, 2).join(', ')}{notificationNames.length > 2 ? ` 외 ${notificationNames.length - 2}명` : ''}{recurrenceCount > 1 ? ' · 회차마다' : ''}</span>}
               </div>
             </div>
             <div className="flex shrink-0 gap-2.5">
               <button type="button" disabled={isSaving} onClick={onClose} className="min-h-11 flex-1 rounded-xl border border-slate-200 bg-white px-4 py-2.5 text-sm font-bold text-slate-600 hover:bg-slate-50 disabled:opacity-50 sm:flex-none">취소</button>
-              <button type="submit" disabled={isSaving} className="min-h-11 flex-[2] rounded-xl bg-blue-600 px-4 py-2.5 text-sm font-bold text-white shadow-sm hover:bg-blue-700 disabled:cursor-wait disabled:opacity-60 sm:flex-none sm:px-6">{isSaving ? '저장 중...' : copyMode ? '복사한 일정 추가' : initialSchedule ? '변경사항 저장' : recurrenceMode !== 'none' && dateMode === 'single' && recurrenceCount > 0 ? String(recurrenceCount) + '개 일정 추가' : '일정 추가'}</button>
+              <button type="submit" disabled={isSaving} className="min-h-11 flex-[2] rounded-xl bg-blue-600 px-4 py-2.5 text-sm font-bold text-white shadow-sm hover:bg-blue-700 disabled:cursor-wait disabled:opacity-60 sm:flex-none sm:px-6">{isSaving ? '저장 중...' : batchDrafts ? `휴가 ${batchDrafts.length}건 등록` : copyMode ? '복사한 일정 추가' : initialSchedule ? '변경사항 저장' : recurrenceMode !== 'none' && dateMode === 'single' && recurrenceCount > 0 ? String(recurrenceCount) + '개 일정 추가' : '일정 추가'}</button>
             </div>
           </div>
         </footer>
