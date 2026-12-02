@@ -167,27 +167,32 @@ const moduleFrom = (name, context = {}) => {
   return mod;
 };
 
-const photoFixture = (days) => new Response(JSON.stringify({ candidates: [{
+const modelFixture = (schedules) => new Response(JSON.stringify({ candidates: [{
   finishReason: 'STOP',
   content: { parts: [{
     text: JSON.stringify({
       visible_months: [{ month: '2026-12', evidence: '12월' }],
-      visible_schedule_count: days.length,
-      schedules: days.map((day) => ({
-        title: '휴가', date: `2026-12-${day}`, end_date: null, start_time: null, end_time: null, absence_type: 'annual',
-        ink_color: 'orange', color_confidence: 0.98, confidence: 0.94, is_urgent: false, source_text: '휴-슬',
-        person_labels: ['슬'], warnings: [],
-      })),
+      visible_schedule_count: schedules.length,
+      schedules,
       analysis_warnings: [],
     }),
   }] },
 }] }), { status: 200 });
 
-const invokeFixture = async (responses, reviewDetailBase64) => {
+const photoFixture = (days) => modelFixture(days.map((day) => ({
+  title: '휴가', date: `2026-12-${day}`, end_date: null, start_time: null, end_time: null, absence_type: 'annual',
+  ink_color: 'orange', color_confidence: 0.98, confidence: 0.94, is_urgent: false, source_text: '휴-슬',
+  person_labels: ['슬'], warnings: [],
+})));
+
+const invokeFixture = async (responses, reviewDetailBase64, corrections) => {
   const events = [];
   const modelBodies = [];
-  const titleModule = moduleFrom('title.ts');
-  const analysisModule = moduleFrom('analysis.ts', { require: () => titleModule });
+  const modules = Object.fromEntries(['title.ts', 'spelling.ts', 'wrapped-lines.ts'].map((name) => [`./${name}`, moduleFrom(name)]));
+  const analysisModule = moduleFrom('analysis.ts', { require: (id) => {
+    assert.ok(Object.hasOwn(modules, id));
+    return modules[id];
+  } });
   const accessModule = moduleFrom('access.ts', { TextDecoder });
   const env = new Map([['SUPABASE_URL', url], ['SUPABASE_ANON_KEY', 'public'], ['SUPABASE_SERVICE_ROLE_KEY', 'privileged'], ['GEMINI_API_KEY', 'synthetic']]);
   let handler;
@@ -220,6 +225,7 @@ const invokeFixture = async (responses, reviewDetailBase64) => {
           limit: () => query,
           abortSignal(signal) {
             events.push('hints-started');
+            if (corrections) return Promise.resolve({ data: corrections });
             return new Promise((_, reject) => signal.addEventListener('abort', () => {
               events.push('hints-aborted');
               reject(signal.reason);
@@ -257,4 +263,21 @@ test('Edge handler keeps first-pass schedules after failed review without resend
   assert.equal(body.schedules.length, 4);
   assert.equal(modelBodies.length, 2);
   assert.ok(body.analysis_warnings.some((warning) => warning.includes('처음 읽은 일정')));
+});
+
+test('Edge handler sends a contextual hint only to the existing second read and returns an unconfirmed suggestion', async () => {
+  const source = '방문재활-흥천 ③';
+  const spelling = '방문재활-홍천 ③';
+  const row = { title: source, source_text: source, date: '2026-12-18', ink_color: 'green', color_confidence: 0.96, confidence: 0.93, cell_line: 2 };
+  const { status, body, events, modelBodies } = await invokeFixture([
+    modelFixture([row]), modelFixture([{ ...row, spelling_review: 'unclear' }]),
+  ], undefined, [{ ai_title: '방문재활-녹천', corrected_title: '방문재활-홍천' }]);
+  assert.equal(status, 200);
+  assert.deepEqual(events, ['hints-started', 'model', 'model']);
+  assert.equal(modelBodies.length, 2);
+  assert.ok(!modelBodies[0].contents[0].parts.some((part) => part.text?.includes(spelling)));
+  assert.ok(modelBodies[1].contents[0].parts.some((part) => part.text?.includes(spelling)));
+  assert.equal(body.schedules.length, 1);
+  assert.equal(body.schedules[0].title, source);
+  assert.equal(body.schedules[0].spelling_suggestion, spelling);
 });

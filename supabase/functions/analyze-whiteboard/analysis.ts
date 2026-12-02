@@ -1,4 +1,6 @@
 import { cleanWhiteboardTitle, normalizeWhiteboardPersonLabels } from './title.ts';
+import { buildSpellingHints, getSpellingSuggestion, type SpellingHint } from './spelling.ts';
+import { reconcileWrappedPhotoLines, suggestMatchedWrappedPhotoLines, type WrappedLineChoice } from './wrapped-lines.ts';
 
 export type InkColor = 'red' | 'purple' | 'green' | 'blue' | 'cyan' | 'teal' | 'orange' | 'unknown';
 
@@ -18,6 +20,12 @@ export interface PhotoSchedule {
   person_labels: string[];
   warnings: string[];
   requires_confirmation?: boolean;
+  cell_line?: number;
+  line_layout?: 'single' | 'wrapped' | 'uncertain';
+  continues_previous?: boolean;
+  spelling_review?: 'confirmed' | 'unclear';
+  spelling_suggestion?: string;
+  wrap_choice?: WrappedLineChoice;
 }
 
 export interface PhotoAnalysis {
@@ -67,7 +75,11 @@ export const photoAnalysisSchema = {
           color_confidence: { type: 'NUMBER', minimum: 0, maximum: 1 },
           is_urgent: { type: 'BOOLEAN', description: '사진 자동 등록은 사용자가 직접 긴급을 정하므로 항상 false. 빨강·보라·별표는 긴급 표시가 아니다.' },
           confidence: { type: 'NUMBER', minimum: 0, maximum: 1 },
-          source_text: { type: 'STRING', description: '그 일정 줄에서 직접 읽은 원문. 서로 다른 일정 줄을 합치지 않는다.' },
+          source_text: { type: 'STRING', description: '그 일정 하나의 실제 필기 원문. 한 일정이 여러 줄이면 실제 줄바꿈을 보존한다. 별개 일정은 각각 전사한다.' },
+          cell_line: { type: 'INTEGER', minimum: 1, maximum: 30, description: '같은 날짜 칸 안에서 위부터 센 실제 필기 줄 번호. 일정 제목의 첫 줄 번호이며 일정 순번이 아니다. 확실할 때만 기입.' },
+          line_layout: { type: 'STRING', enum: ['single', 'wrapped', 'uncertain'], description: '한 줄, 사진에서 이어 쓰기가 명확한 여러 줄, 또는 줄 사이 관계가 불확실함.' },
+          continues_previous: { type: 'BOOLEAN', description: '별개 임시 항목으로 남겼으나 사진의 배치에서 바로 앞 필기 줄을 이어 쓴 단서가 있는 경우에만 true.' },
+          spelling_review: { type: 'STRING', enum: ['confirmed', 'unclear'], description: '재검수에서 철자 참고가 관련 있을 때만 기입. 현재 사진 획에서 맞는 철자를 직접 확인하면 confirmed, 구별할 수 없으면 unclear.' },
           person_labels: { type: 'ARRAY', items: { type: 'STRING' }, description: '사진에서 일정 뒤에 표시된 실제 사람 이름·이니셜만. 지역·기관·회기 숫자는 넣지 않고 알 수 없으면 빈 배열. ID나 참석자를 추정하지 않는다.' },
           warnings: { type: 'ARRAY', items: { type: 'STRING' } },
         },
@@ -161,12 +173,19 @@ export const normalizePhotoAnalysis = (value: unknown): PhotoAnalysis => {
     }
     const absenceType = explicitAbsence ? explicitAbsenceType(explicitAbsence.title)
       : item.absence_type === 'early' || item.absence_type === 'outing' ? item.absence_type : 'annual';
+    const cellLine = typeof item.cell_line === 'number' && Number.isInteger(item.cell_line) && item.cell_line >= 1 && item.cell_line <= 30 ? item.cell_line : undefined;
+    const lineLayout = item.line_layout === 'single' || item.line_layout === 'wrapped' || item.line_layout === 'uncertain' ? item.line_layout : undefined;
+    const spellingReview = item.spelling_review === 'confirmed' || item.spelling_review === 'unclear' ? item.spelling_review : undefined;
     return [{
       title, date, end_date: endDate, start_time: validTime(item.start_time), end_time: validTime(item.end_time),
       schedule_type: scheduleType, absence_type: absenceType, ink_color: inkColor,
       color_confidence: colorConfidence, confidence: score(item.confidence),
       is_urgent: false, source_text: sourceText,
       person_labels: [...new Set(explicitAbsence?.removedNames ?? [...personLabels, ...cleanedTitle.removedNames])], warnings: [...new Set(warnings)],
+      ...(cellLine !== undefined ? { cell_line: cellLine } : {}),
+      ...(lineLayout ? { line_layout: lineLayout } : {}),
+      ...(item.continues_previous === true && lineLayout === 'uncertain' ? { continues_previous: true } : {}),
+      ...(spellingReview ? { spelling_review: spellingReview } : {}),
     }];
   });
   if (visibleMonths.length === 0) analysisWarnings.push(independentMonthWarning);
@@ -182,8 +201,9 @@ export const buildPhotoPrompt = (currentDate: string, targetMonth: string) => `
 
 읽는 순서:
 1. 사진의 표 제목과 연·월, 날짜 칸을 먼저 읽으십시오. 사진에 적힌 월이 기준 월보다 우선합니다. visible_months에는 사진에서 읽은 월과 근거 원문만 기록하십시오. 월이 없을 때만 기준 월을 날짜 해석에 참고하고 경고하십시오.
-2. 달력의 주별 행과 날짜 칸별로 위·가운데·아래를 모두 읽으십시오. 특히 칸의 왼쪽 아래, 아래쪽 표선 바로 위에 따로 쓰인 작은 주황·적갈색 글씨, 한두 글자 약어, 반사광 옆의 희미한 획을 놓치지 마십시오. 위쪽의 큰 일정이 이미 읽혔어도 같은 칸 아래쪽을 한 번 더 살펴보십시오. 한 칸의 서로 다른 4개 일정은 반드시 4개 항목입니다. 같은 글씨색·날짜라는 이유로 여러 일정을 합치지 마십시오. 줄바꿈된 한 일정만 한 항목으로 묶습니다. 보이는 개별 일정 수를 visible_schedule_count로 세십시오.
-3. 일정마다 source_text에 실제 글씨를 이름·지역·숫자까지 빠짐없이 먼저 전사한 뒤 title을 만드십시오. 한글 받침, 재활/재난처럼 비슷한 글자, 기관·지역·사람 이름, 원문 약어를 주변 획과 대조하십시오. source_text는 원문 증거이므로 이름도 생략하지 않습니다. 읽기 어려운 줄도 읽히는 부분과 경고를 남겨 누락을 줄이십시오.
+2. 달력의 주별 행과 날짜 칸별로 위·가운데·아래를 모두 읽으십시오. 특히 칸의 왼쪽 아래, 아래쪽 표선 바로 위에 따로 쓰인 작은 주황·적갈색 글씨, 한두 글자 약어, 반사광 옆의 희미한 획을 놓치지 마십시오. 각 칸의 항목을 실제 위→아래 순서로 반환하십시오. 한 칸의 서로 다른 4개 일정은 반드시 4개 항목입니다. 보이는 개별 일정 수를 visible_schedule_count로 세십시오.
+3. 날짜 칸 안에서 실제 필기 줄을 먼저 보고 일정 경계를 정하십시오. 가까운 줄 간격, 들여쓰기·정렬의 연속, 첫 줄이 여백 끝에서 끝남, 이어지는 자연스러운 문구 등 여러 단서가 함께 맞을 때 한 일정입니다. 예: 위에 '방문재활', 바로 아래 이어 쓴 '프로그램 양구 3회기'라면 한 건, 원문에는 두 줄을 보존하고 title에는 줄바꿈 없이 씁니다. 새 시간·번호·글머리표, 크게 벌어진 간격, 다른 색, 별도 휴가 메모는 새 일정의 단서입니다. 날짜나 색만 같다고 합치지 말고, 모호하면 별도 항목으로 전사하되 이어 쓴 배치 단서가 있는 아랫줄만 line_layout=uncertain, continues_previous=true로 표시하십시오. 날짜 칸 안 실제 필기 줄 위치가 뚜렷할 때만 첫 줄의 cell_line을 기입하십시오(날짜 숫자 제외, 한 일정이 두 줄이면 다음 일정의 줄 번호는 2만큼 이동).
+   일정마다 source_text에 실제 글씨, 물리적인 줄바꿈, 이름·지역·숫자를 먼저 보존한 뒤 title을 만드십시오. 비슷한 한글 획을 대조하고, 모호한 글씨는 읽히는 부분과 경고를 남기십시오.
 4. 각 일정 제목의 펜 잉크색을 별도로 관찰하여 ink_color와 color_confidence를 기록하십시오. 빨강·진한 분홍은 red, 보라·자주색은 purple로 구분하며 둘 다 회의 색입니다. 주황은 orange입니다. 파랑·남색·하늘색·푸른 청록은 blue 또는 cyan입니다. 초록은 명확한 녹색 획일 때만 green입니다. 푸른색과 녹색이 애매한 청록은 teal로, 판별이 안 되면 unknown으로 기록하십시오. 배경·표선·요일 글씨·옆 일정의 색을 쓰지 말고 일정 글씨의 획을 보십시오. 회의라는 단어가 있어도 그 단어를 근거로 색을 바꾸지 마십시오.
 5. 각 항목 날짜는 해당 칸에 근거해야 합니다. '휴-이니셜', '연-이니셜'처럼 짧은 휴가·연차 메모가 여러 날짜 칸에 각각 적혔다면 글씨가 같아도 칸마다 별도의 하루 일정으로 출력하십시오. 사이에 비어 있는 날짜를 채우거나 여러 날의 기간 일정으로 묶지 마십시오. 다른 월·미래 회차로 반복 확장하지 마십시오. 사진에 없는 일정은 절대로 생성하지 마십시오. 전월·다음 달 날짜가 사진에 명시되어 있을 때만 그 월을 기록하십시오.
 6. title에서 회의), 출장), 내부일정), 휴가) 접두어와 실제 사람 이름·이니셜만 제외하십시오. 예: '휴가-룡'과 '휴-룡'은 title='휴가', person_labels=['룡']; '방문-희,예'는 title='방문', person_labels=['희','예']입니다. 이 예시는 변환 규칙일 뿐 사진에 없는 일정을 만들라는 지시가 아닙니다. '방문재활(홍천) ③-희,예'는 '방문재활(홍천) ③', '학교적응(강릉) 4회기-희'는 '학교적응(강릉) 4회기', '축구 3-2-희'는 '축구 3-2'처럼 회기 숫자·③ 기호·지역·기관명은 반드시 그대로 남깁니다. '-' 뒤를 통째로 지우지 마십시오. '학교적응-강릉'의 강릉이나 '방문-양구'의 양구는 지역이므로 제외하지 않습니다. 사람이름인지 지역인지 모호하면 제목에 보존하고 warnings로 확인을 요청하십시오. person_labels에는 직접 보이는 이름만 분리하고 팀원 ID·참석자를 추정하거나 자동 배정하지 않습니다. 출퇴근·휴가 구분은 absence_type annual/early/outing으로 분리합니다.
@@ -194,23 +214,11 @@ export const buildPhotoPrompt = (currentDate: string, targetMonth: string) => `
 
 // Only relevant spelling pairs are supplied *after* the visual inventory. No
 // historical dates, sample events, or category corrections can seed new rows.
-export const relevantSpellingHints = (analysis: PhotoAnalysis, corrections: StoredCorrection[]) => {
-  const photoText = normalized(analysis.schedules.map((item) => `${item.title} ${item.source_text}`).join('\n'));
-  const hints = new Map<string, Set<string>>();
-  for (const correction of corrections) {
-    const from = textValue(correction.ai_title);
-    const to = textValue(correction.corrected_title);
-    if (!from || !to || normalized(from) === normalized(to) || !photoText.includes(normalized(from))) continue;
-    const alternatives = hints.get(from) ?? new Set<string>();
-    alternatives.add(to);
-    hints.set(from, alternatives);
-  }
-  return [...hints].flatMap(([misread, alternatives]) => alternatives.size === 1 ? [{ misread, spelling: [...alternatives][0] }] : []).slice(0, 20);
-};
+export const relevantSpellingHints = (analysis: PhotoAnalysis, corrections: StoredCorrection[]) => buildSpellingHints(analysis, corrections);
 
 export const buildPhotoReviewPrompt = (
   currentDate: string, targetMonth: string, initial: PhotoAnalysis,
-  hints: Array<{ misread: string; spelling: string }>,
+  hints: SpellingHint[],
 ) => {
   const cellCounts: Record<string, number> = {};
   for (const item of initial.schedules) {
@@ -218,10 +226,10 @@ export const buildPhotoReviewPrompt = (
   }
   return `${buildPhotoPrompt(currentDate, targetMonth)}
 재검수에서는 초안에 의존하지 말고 날짜 칸을 다시 세십시오. 특히 각 칸 맨 아래, 표선 근처, 위·아래 일정 사이의 작은 휴가·연차 약어를 독립적으로 읽으십시오. 큰 일정만 있거나 1차에서 아무 일정도 없던 칸도 반드시 확인하십시오. 예시는 규칙일 뿐, 사진에 없는 날짜나 일정을 만들지 마십시오.
-1차에 없지만 사진에서 확인한 일정은 추가하고, 날짜·시간·이름을 고친 항목도 같은 원문 줄에 근거하여 다시 출력하십시오. 서로 다른 칸에 같은 문구가 보이면 날짜마다 별도의 항목입니다. 검수 결과의 일정 목록 전체를 반환하십시오.
+1차와 건수가 다르면 같은 일정의 줄바꿈을 둘로 세었는지 먼저 확인하십시오. 한 일정으로 판단되면 line_layout=wrapped와 줄바꿈이 있는 source_text 한 건을 반환하십시오. 1차에 없지만 사진에서 확인한 일정은 추가하고, 날짜·시간·이름을 고친 항목도 현재 사진의 해당 글씨에 근거하여 다시 출력하십시오. 서로 다른 칸에 같은 문구가 보이면 날짜마다 별도의 항목입니다. 검수 결과의 일정 목록 전체를 반환하십시오.
 <1차 날짜별 건수>${JSON.stringify(cellCounts)}</1차 날짜별 건수>
 <맞춤법참고>${JSON.stringify(hints.slice(0, 20))}</맞춤법참고>
-개수는 읽기를 시작할 때 참고할 뿐입니다. 맞춤법 참고는 이미 사진에서 찾은 글자의 획과 맞을 때만 사용하십시오. 참고에 나온 단어로 일정을 추가하거나 색·날짜를 추측하지 마십시오.
+개수는 읽기를 시작할 때 참고할 뿐입니다. 맞춤법 참고는 현재 사진의 제목과 문맥이 같은 글씨의 해당 획을 확대해 비교할 후보일 뿐입니다. 사진에서 후보 철자를 뚜렷하게 확인할 때만 제목/원문 속 해당 철자를 고치고 spelling_review=confirmed로 표시하십시오. 비슷한 실제 지명이나 문구일 수 있고 획이 불명확하면 원문을 유지하고 spelling_review=unclear로 표시하십시오. 참고만으로 새 일정·지역·시간·날짜·회기·사람·색을 만들거나 교체하지 마십시오.
 `;
 };
 
@@ -235,6 +243,25 @@ const compatibleTiming = (before: PhotoSchedule, after: PhotoSchedule) =>
   && (!before.end_date || !after.end_date || before.end_date === after.end_date);
 const compatibleContext = (before: PhotoSchedule, after: PhotoSchedule) =>
   compatibleTiming(before, after) && compatiblePeople(before, after);
+
+const replaceUnique = (text: string, from: string, to: string) => {
+  const at = text.indexOf(from);
+  return from && at >= 0 && at === text.lastIndexOf(from) ? `${text.slice(0, at)}${to}${text.slice(at + from.length)}` : null;
+};
+
+const hasSpellingProposal = (before: PhotoSchedule, after: PhotoSchedule, hints: SpellingHint[]) =>
+  before.title !== after.title && hints.some(({ misread, spelling }) =>
+    replaceUnique(normalized(before.title), normalized(misread), normalized(spelling)) === normalized(after.title));
+
+/** A dictionary hint isn't enough to identify the same occurrence. Require
+ * matching physical line and evidence, exact timing/people, and an observed
+ * raw text change limited to the proposed spelling. */
+const isSameSpellingLine = (before: PhotoSchedule, after: PhotoSchedule, hints: SpellingHint[]) =>
+  !!before.date && before.date === after.date && before.cell_line !== undefined && before.cell_line === after.cell_line
+  && before.schedule_type !== 'leave' && before.schedule_type === after.schedule_type && before.ink_color === after.ink_color
+  && before.start_time === after.start_time && before.end_time === after.end_time && before.end_date === after.end_date
+  && personKey(before) === personKey(after) && hasSpellingProposal(before, after, hints)
+  && replaceUnique(sourceKey(before), normalized(before.title), normalized(after.title)) === sourceKey(after);
 
 const deduplicateExactRows = (rows: PhotoSchedule[]) => {
   const seen = new Map<string, number>();
@@ -284,7 +311,7 @@ const chooseMatchingRow = (before: PhotoSchedule, after: PhotoSchedule): PhotoSc
 };
 
 /** Merge evidence by cell, never by title across different dated cells. */
-export const reconcilePhotoAnalyses = (initial: PhotoAnalysis, reviewed: PhotoAnalysis): PhotoAnalysis => {
+export const reconcilePhotoAnalyses = (initial: PhotoAnalysis, reviewed: PhotoAnalysis, hints: SpellingHint[] = []): PhotoAnalysis => {
   const first = deduplicateExactRows(initial.schedules);
   const second = deduplicateExactRows(reviewed.schedules);
   const firstSources = first.map(sourceKey);
@@ -298,9 +325,11 @@ export const reconcilePhotoAnalyses = (initial: PhotoAnalysis, reviewed: PhotoAn
   const secondCounts = countSources(secondSources);
   const pairs = new Map<number, number>();
   const usedSecond = new Set<number>();
+  const consumedFirst = new Set<number>();
+  const consumedSecond = new Set<number>();
   const matchUnique = (matches: (a: PhotoSchedule, b: PhotoSchedule, i: number, j: number) => boolean) => {
-    const candidates = first.map((before, i) => pairs.has(i) ? []
-      : second.flatMap((after, j) => !usedSecond.has(j) && matches(before, after, i, j) ? [j] : []));
+    const candidates = first.map((before, i) => pairs.has(i) || consumedFirst.has(i) ? []
+      : second.flatMap((after, j) => !usedSecond.has(j) && !consumedSecond.has(j) && matches(before, after, i, j) ? [j] : []));
     const reverseCount = new Map<number, number>();
     for (const group of candidates) for (const j of group) reverseCount.set(j, (reverseCount.get(j) ?? 0) + 1);
     for (const [i, group] of candidates.entries()) {
@@ -315,26 +344,46 @@ export const reconcilePhotoAnalyses = (initial: PhotoAnalysis, reviewed: PhotoAn
   // If only one same-cell visual line remains in each pass, a disagreement
   // about times does not automatically create a second event.
   matchUnique((a, b, i, j) => !!a.date && a.date === b.date && sameSource(i, j) && compatiblePeople(a, b));
+  // Check visual one-to-many identity before matching cleaned titles: a model
+  // may have shortened the full title to the first line while preserving its source.
+  const wraps = reconcileWrappedPhotoLines(first, second, new Set(pairs.keys()), usedSecond);
+  for (const i of wraps.consumedFirst) consumedFirst.add(i);
+  for (const j of wraps.consumedSecond) consumedSecond.add(j);
   matchUnique((a, b, i, j) => !!a.date && a.date === b.date && normalized(a.title) === normalized(b.title) && compatibleContext(a, b)
     // A cleaned "휴가" title alone cannot tie two staff members together.
     && ((a.schedule_type !== 'leave' && b.schedule_type !== 'leave')
       || (personKey(a) === personKey(b) && (a.person_labels.length > 0 || sameSource(i, j)))));
   matchUnique((a, b, i, j) => (!a.date || !b.date) && sameSource(i, j) && compatibleContext(a, b)
     && firstCounts.get(firstSources[i]) === 1 && secondCounts.get(secondSources[j]) === 1);
+  // Prefer direct matches first: if a second event with the proposed spelling
+  // was also observed, it must never be swallowed by the spelling hint.
+  matchUnique((a, b) => isSameSpellingLine(a, b, hints));
 
-  const schedules = first.map((before, index) => {
+  const matchedWrapChoices = suggestMatchedWrappedPhotoLines(first, second, pairs);
+  const schedules = first.flatMap((before, index) => {
+    if (wraps.consumedFirst.has(index)) return [];
     const afterIndex = pairs.get(index);
-    return afterIndex === undefined
-      ? addRowWarning(before, '첫 판독에만 있었던 항목입니다. 사진에서 내용과 날짜를 확인해 주세요.')
-      : chooseMatchingRow(before, second[afterIndex]);
+    if (afterIndex === undefined) return [addRowWarning(before, '첫 판독에만 있었던 항목입니다. 사진에서 내용과 날짜를 확인해 주세요.')];
+    const after = second[afterIndex];
+    let item = chooseMatchingRow(before, after);
+    if (hasSpellingProposal(before, after, hints)) {
+      const checked = after.spelling_review === 'confirmed' && after.confidence >= 0.8 && isSameSpellingLine(before, after, hints);
+      item = { ...item, title: checked ? after.title : before.title, source_text: checked ? after.source_text : before.source_text };
+    }
+    const wrapChoice = matchedWrapChoices.get(index);
+    if (wrapChoice) item = { ...item, requires_confirmation: true, wrap_choice: wrapChoice };
+    return [item];
   });
-  const additions = second.filter((_, index) => !usedSecond.has(index));
+
+  const additions = second.filter((_, index) => !usedSecond.has(index) && !wraps.consumedSecond.has(index));
   schedules.push(...additions.map((item) => addRowWarning(item, '재검수에서 추가로 읽은 항목입니다. 사진에서 내용과 날짜를 확인해 주세요.')));
+  schedules.push(...wraps.rows);
   // User sees this in date order; ambiguous-date rows remain separately editable.
-  schedules.sort((a, b) => (a.date ?? '9999-12-31').localeCompare(b.date ?? '9999-12-31'));
+  schedules.sort((a, b) => (a.date ?? '9999-12-31').localeCompare(b.date ?? '9999-12-31')
+    || (a.cell_line ?? 31) - (b.cell_line ?? 31));
   const visibleMonths = [...new Map([...initial.visible_months, ...reviewed.visible_months]
     .map((item) => [item.month, item])).values()].sort((a, b) => a.month.localeCompare(b.month));
-  const visibleCount = Math.max(initial.visible_schedule_count, reviewed.visible_schedule_count, schedules.length);
+  const visibleCount = Math.max(initial.visible_schedule_count - wraps.collapsedFirst, reviewed.visible_schedule_count - wraps.collapsedSecond, schedules.length);
   const priorCounts = new Set([missingCountWarning(initial.visible_schedule_count, initial.schedules.length),
     missingCountWarning(reviewed.visible_schedule_count, reviewed.schedules.length)]);
   const analysisWarnings = [...initial.analysis_warnings, ...reviewed.analysis_warnings].filter((warning) =>
@@ -343,5 +392,18 @@ export const reconcilePhotoAnalyses = (initial: PhotoAnalysis, reviewed: PhotoAn
   return { visible_months: visibleMonths, visible_schedule_count: visibleCount, schedules,
     analysis_warnings: [...new Set(analysisWarnings)] };
 };
+
+export const withSpellingReviewSuggestions = (analysis: PhotoAnalysis, hints: SpellingHint[]): PhotoAnalysis => ({
+  ...analysis,
+  schedules: analysis.schedules.map((item) => {
+    if (item.wrap_choice || item.schedule_type === 'leave') return item;
+    const suggestion = getSpellingSuggestion(item, hints);
+    // Another independently read schedule in the same cell may be a real,
+    // different place; never suggest turning this one into a duplicate.
+    if (!suggestion || analysis.schedules.some((other) => other !== item && other.date === item.date
+      && normalized(other.title) === normalized(suggestion))) return item;
+    return { ...item, spelling_suggestion: suggestion };
+  }),
+});
 
 export const flagColorDisagreements = reconcilePhotoAnalyses;

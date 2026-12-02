@@ -1,5 +1,5 @@
 import { createClient } from 'npm:@supabase/supabase-js@2.104.0';
-import { buildPhotoPrompt, buildPhotoReviewPrompt, normalizePhotoAnalysis, photoAnalysisSchema, reconcilePhotoAnalyses, relevantSpellingHints, validDate, type StoredCorrection } from './analysis.ts';
+import { buildPhotoPrompt, buildPhotoReviewPrompt, normalizePhotoAnalysis, photoAnalysisSchema, reconcilePhotoAnalyses, relevantSpellingHints, validDate, withSpellingReviewSuggestions, type StoredCorrection } from './analysis.ts';
 import { fetchWithPhotoRetry, getPhotoReviewDetail, isPhotoBase64, PHOTO_MODEL_BUDGET_MS, photoPhaseDeadline } from './request.ts';
 import { authorizeWhiteboardRequest, extractUserBearer, MAX_IMAGE_BASE64_LENGTH, PhotoBodyError, readBoundedPhotoBody } from './access.ts';
 
@@ -191,13 +191,15 @@ Deno.serve(async (request) => {
         buildPhotoReviewPrompt(referenceDate, referenceMonth, initialAnalysis, spellingHints),
         reviewDeadline, request.signal, 'review', reviewDetail,
       );
-      analysis = reconcilePhotoAnalyses(initialAnalysis, reviewed);
+      analysis = reconcilePhotoAnalyses(initialAnalysis, reviewed, spellingHints);
       verified = true;
     } catch (reviewError) {
       console.warn('Photo verification did not complete:', reviewError instanceof Error ? reviewError.name : 'unknown');
       analysis.analysis_warnings.push('두 번째 검토를 완료하지 못해 처음 읽은 일정을 표시합니다. 날짜 칸 아래의 작은 휴가 메모를 사진과 대조해 주세요.');
     }
-    if (analysis.schedules.length < initialAnalysis.schedules.length) analysis.analysis_warnings.push(`재검수에서 일정 수가 ${initialAnalysis.schedules.length}건에서 ${analysis.schedules.length}건으로 바뀌었습니다. 누락된 줄이 있는지 사진과 비교해 주세요.`);
+    // Reconciliation only reduces rows on positive line-continuation evidence.
+    // Its adjusted visible count handles real gaps without reporting joins as missing entries.
+    analysis = withSpellingReviewSuggestions(analysis, spellingHints);
     return jsonResponse({
       schedules: analysis.schedules,
       visible_months: [...new Set(analysis.visible_months.map((item) => item.month))],

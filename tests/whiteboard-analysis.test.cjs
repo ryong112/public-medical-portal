@@ -6,20 +6,23 @@ const test = require('node:test');
 const vm = require('node:vm');
 const ts = require('typescript');
 
-const filename = path.join(__dirname, '..', 'supabase', 'functions', 'analyze-whiteboard', 'analysis.ts');
-const compiled = ts.transpileModule(readFileSync(filename, 'utf8'), {
-  compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 },
-}).outputText;
-const helpers = {};
-const titleHelpers = {};
-vm.runInNewContext(ts.transpileModule(readFileSync(path.join(path.dirname(filename), 'title.ts'), 'utf8'), {
-  compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 },
-}).outputText, { exports: titleHelpers, Set });
-vm.runInNewContext(compiled, { exports: helpers, Date, Map, Set, JSON, require: (id) => {
-  assert.equal(id, './title.ts');
-  return titleHelpers;
-} });
-const { normalizePhotoAnalysis, relevantSpellingHints, reconcilePhotoAnalyses, flagColorDisagreements, validDate, buildPhotoPrompt, buildPhotoReviewPrompt } = helpers;
+const dir = path.join(__dirname, '..', 'supabase', 'functions', 'analyze-whiteboard');
+const load = (name, imports = {}) => {
+  const exports = {};
+  const code = ts.transpileModule(readFileSync(path.join(dir, name), 'utf8'), {
+    compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 },
+  }).outputText;
+  vm.runInNewContext(code, { exports, Date, Map, Set, JSON, require: (id) => {
+    assert.ok(Object.hasOwn(imports, id), `Unexpected import: ${id}`);
+    return imports[id];
+  } });
+  return exports;
+};
+const { normalizePhotoAnalysis, relevantSpellingHints, reconcilePhotoAnalyses, flagColorDisagreements, validDate, buildPhotoPrompt, buildPhotoReviewPrompt, withSpellingReviewSuggestions } = load('analysis.ts', {
+  './title.ts': load('title.ts'),
+  './spelling.ts': load('spelling.ts'),
+  './wrapped-lines.ts': load('wrapped-lines.ts'),
+});
 const row = (overrides = {}) => ({
   title: '정책결정회의', date: '2026-11-04', end_date: null,
   start_time: null, end_time: null, absence_type: 'annual',
@@ -222,4 +225,58 @@ test('photo names are separated from titles while source, region and session num
   const prompt = buildPhotoPrompt('2026-11-13', '2026-11');
   assert.match(prompt, /회기 숫자·③ 기호·지역·기관명은 반드시 그대로/u);
   assert.match(prompt, /팀원 ID·참석자를 추정하거나 자동 배정하지 않습니다/u);
+});
+
+test('a split vs wrapped reading reconciles to one item without a missing-count warning', () => {
+  const first = row({ title: '학교적응', source_text: '학교적응', cell_line: 1 });
+  const second = row({ title: '지원 프로그램 양구 3회기', source_text: '지원 프로그램 양구 3회기', cell_line: 2 });
+  const split = normalizePhotoAnalysis(photo([first, second]));
+  const combined = normalizePhotoAnalysis(photo([row({ title: '학교적응 지원 프로그램 양구 3회기',
+    source_text: `${first.source_text}\n${second.source_text}`, cell_line: 1, line_layout: 'wrapped' })]));
+  for (const [a, b] of [[split, combined], [combined, split]]) {
+    const result = reconcilePhotoAnalyses(a, b);
+    assert.equal(result.schedules.length, 1);
+    assert.equal(result.visible_schedule_count, 1);
+    assert.equal(result.schedules[0].title, '학교적응 지원 프로그램 양구 3회기');
+    assert.doesNotMatch(result.analysis_warnings.join(' '), /빠진 일정/u);
+  }
+});
+
+test('matching split readings with a visual continuation cue preserve a single two-row review choice', () => {
+  const first = row({ title: '현장 평가', source_text: '현장 평가', cell_line: 1 });
+  const second = row({ title: '사전 준비', source_text: '사전 준비', cell_line: 2 });
+  const a = normalizePhotoAnalysis(photo([first, second]));
+  const b = normalizePhotoAnalysis(photo([first, { ...second, continues_previous: true, line_layout: 'uncertain' }]));
+  const result = reconcilePhotoAnalyses(a, b);
+  assert.equal(result.schedules.length, 2);
+  assert.equal(result.schedules[0].wrap_choice.group_key, result.schedules[1].wrap_choice.group_key);
+  assert.equal(result.schedules[0].wrap_choice.part, 'first');
+  assert.equal(result.schedules[1].wrap_choice.part, 'second');
+  assert.ok(result.schedules.every((item) => item.requires_confirmation));
+  assert.ok(reconcilePhotoAnalyses(a, a).schedules.every((item) => !item.wrap_choice));
+});
+
+test('a learned spelling can replace only the anchored raw line independently confirmed on the photo', () => {
+  const old = '방문재활-흥천';
+  const known = '방문재활-홍천';
+  const hints = [{ misread: old, spelling: known, kind: 'contextual' }];
+  const first = row({ title: old, source_text: old, start_time: '11:00', cell_line: 1 });
+  const second = row({ title: known, source_text: known, start_time: '11:00', cell_line: 1 });
+  const a = normalizePhotoAnalysis(photo([first]));
+  const run = (changes) => reconcilePhotoAnalyses(a, normalizePhotoAnalysis(photo([{ ...second, ...changes }])), hints);
+  const verified = run({ spelling_review: 'confirmed' });
+  assert.equal(verified.schedules.length, 1);
+  assert.equal(verified.schedules[0].title, known);
+  assert.equal(verified.schedules[0].start_time, '11:00');
+  const unclear = run({ spelling_review: 'unclear' });
+  assert.equal(unclear.schedules.length, 1);
+  assert.equal(unclear.schedules[0].title, old);
+  assert.equal(run({ spelling_review: 'confirmed', cell_line: 2 }).schedules.length, 2);
+  assert.equal(run({ spelling_review: 'confirmed', start_time: '14:00' }).schedules.length, 2);
+
+  const fromMemory = relevantSpellingHints(a, [{ ai_title: '방문재활-녹천', corrected_title: known }]);
+  assert.equal(withSpellingReviewSuggestions(unclear, fromMemory).schedules[0].spelling_suggestion, known);
+  assert.equal(withSpellingReviewSuggestions(unclear, fromMemory).schedules[0].title, old);
+  const distinct = normalizePhotoAnalysis(photo([first, { ...second, start_time: '14:00', cell_line: 2 }]));
+  assert.ok(withSpellingReviewSuggestions(distinct, fromMemory).schedules.every((item) => !item.spelling_suggestion));
 });
