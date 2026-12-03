@@ -23,14 +23,15 @@ export interface WhiteboardLeavePeriodCandidate {
   is_manual?: boolean;
 }
 
-type LeaveKind = '휴가' | '연차';
+type LeaveKind = '휴가';
 type LeaveIdentity = { kind: LeaveKind; person: string };
 type Observation = LeaveIdentity & { year?: number; month?: number; day?: number };
 
 const millisecondsPerDay = 86_400_000;
 const canonicalKind = (value: string): LeaveKind | null => {
-  if (value === '휴' || value === '휴가') return '휴가';
-  if (value === '연' || value === '연차') return '연차';
+  // Both handwritten markers denote the same full annual leave. The member,
+  // observed date and half-day guards still decide whether rows can group.
+  if (value === '휴' || value === '휴가' || value === '연' || value === '연차') return '휴가';
   return null;
 };
 

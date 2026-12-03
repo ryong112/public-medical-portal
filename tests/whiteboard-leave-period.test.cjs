@@ -87,7 +87,6 @@ test('unknown names, incompatible kinds, dates and timed or unverified rows stay
   for (const overrides of [
     { source_text: '휴가' },
     { source_text: '휴-슬', person_labels: ['예'] },
-    { title: '연차', source_text: '연-예' },
     { title: '반차', source_text: '반차-예' },
     { absence_type: 'early' },
     { start_time: '14:00' },
@@ -137,7 +136,7 @@ test('month and year boundaries are consecutive only when every day was actually
 
 test('name evidence is read from the actual memo and not the model alone', () => {
   for (const [text, kind, person] of [
-    ['휴-슬', '휴가', '슬'], ['휴가 — 룡', '휴가', '룡'], ['★ 12월 17일 연－예 ★', '연차', '예'],
+    ['휴-슬', '휴가', '슬'], ['휴가 — 룡', '휴가', '룡'], ['★ 12월 17일 연－예 ★', '휴가', '예'],
     ['2026-12-18 휴-슬', '휴가', '슬'],
   ]) assert.deepEqual(plain(getWhiteboardLeavePeriodIdentity(text)), { kind, person });
   assert.equal(getWhiteboardLeavePeriodIdentity('휴가', ['슬']), null);
@@ -175,4 +174,38 @@ test('the same handwritten alias does not merge different or only partly known m
   const merged = groupConsecutiveWhiteboardLeaves([first, same]);
   assert.equal(merged.length, 1);
   assert.equal(merged[0].end_date, '2026-12-16');
+});
+
+test('휴 and 연 shorthand share the same annual grouping across mixed normalized titles', () => {
+  for (const firstMarker of ['휴', '휴가', '연', '연차']) {
+    for (const secondMarker of ['휴', '휴가', '연', '연차']) {
+      const rows = [
+        leave('2026-12-15', '슬', { title: '휴가', source_text: `${firstMarker}-슬`, attendee_member_ids: ['member-a'] }),
+        leave('2026-12-16', '슬', { title: '연차', source_text: `${secondMarker}-슬`, attendee_member_ids: ['member-a', 'member-a'] }),
+      ];
+      const result = groupConsecutiveWhiteboardLeaves(rows);
+      assert.equal(result.length, 1, `${firstMarker} → ${secondMarker}`);
+      assert.equal(result[0].end_date, '2026-12-16');
+      assert.equal(result[0].absence_type, 'annual');
+      assert.equal(result[0].schedule_type, 'leave');
+      assert.deepEqual(plain(result[0].grouped_leave_days), ['2026-12-15', '2026-12-16']);
+      assert.equal(rows[0].end_date, null, 'source rows are unchanged');
+    }
+  }
+});
+
+test('mixed annual shorthand preserves identity, date, half-day and ambiguity safeguards', () => {
+  const first = leave('2026-12-15', '슬', { source_text: '휴-슬', attendee_member_ids: ['member-a'] });
+  for (const second of [
+    leave('2026-12-16', '룡', { source_text: '연-룡', attendee_member_ids: ['member-a'] }),
+    leave('2026-12-16', '슬', { source_text: '연-슬', attendee_member_ids: ['member-b'] }),
+    leave('2026-12-16', '슬', { source_text: '연-슬' }),
+    leave('2026-12-17', '슬', { source_text: '연-슬', attendee_member_ids: ['member-a'] }),
+    leave('2026-12-16', '슬', { source_text: '연-슬', attendee_member_ids: ['member-a'], annual_leave_part: 'am' }),
+    leave('2026-12-16', '슬', { source_text: '연-슬', attendee_member_ids: ['member-a'], absence_type: 'early' }),
+  ]) assert.deepEqual(Array.from(groupConsecutiveWhiteboardLeaves([first, second])), [first, second]);
+  const repeated = [first, leave('2026-12-15', '슬', { source_text: '연-슬', attendee_member_ids: ['member-a'] }), leave('2026-12-16', '슬', { source_text: '연-슬', attendee_member_ids: ['member-a'] })];
+  assert.deepEqual(Array.from(groupConsecutiveWhiteboardLeaves(repeated)), repeated, 'two same-day observations are not silently collapsed');
+  const acrossYear = [leave('2026-12-31', '슬', { source_text: '휴-슬' }), leave('2027-01-01', '슬', { source_text: '연-슬' })];
+  assert.equal(groupConsecutiveWhiteboardLeaves(acrossYear)[0].end_date, '2027-01-01');
 });

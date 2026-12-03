@@ -53,7 +53,8 @@ test('named absence shorthand is a complete single observed line and bare parts 
 
 test('complete named absence labels preserve full, half, early and outing semantics without alias expansion', () => {
   for (const [source, part, title] of [
-    ['휴가-가', 'full', '휴가'], ['휴-가', 'full', '휴가'], ['연차:가', 'full', '연차'], ['18연 - 가', 'full', '연차'],
+    ['휴가-가', 'full', '휴가'], ['휴-가', 'full', '휴가'], ['연차:가', 'full', '연차'],
+    ['18연 - 가', 'full', '휴가'], ['１８일 연－가', 'full', '휴가'],
     ['오전반차-가', 'am', '오전반차'], ['오후 반차 : 나', 'pm', '오후반차'], ['조퇴-가', 'early', '조퇴'], ['외출-나', 'outing', '외출'],
   ]) {
     const found = readWhiteboardNamedAbsence(source);
@@ -166,7 +167,7 @@ test('dated short absence marks win over the ink colour, preserve the label and 
     row({ title: '휴가 사용 안내 회의', source_text: '18 휴가 사용 안내 회의', date: '2026-12-18', ink_color: 'purple' }),
   ], { visible_months: [{ month: '2026-12', evidence: '12월' }] })).schedules;
   assert.deepEqual(Array.from(result, (item) => [item.title, item.date, item.schedule_type, item.end_date, item.is_urgent]), [
-    ['휴가', '2026-12-15', 'leave', null, false], ['연차', '2026-12-18', 'leave', null, false],
+    ['휴가', '2026-12-15', 'leave', null, false], ['휴가', '2026-12-18', 'leave', null, false],
     ['휴가 사용 안내 회의', '2026-12-18', 'meeting', null, false],
   ]);
   assert.deepEqual(Array.from(result[0].person_labels), ['슬']);

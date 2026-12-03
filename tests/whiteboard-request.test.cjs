@@ -334,3 +334,19 @@ test('alias matching requires two agreeing reads and never chooses between peopl
   assert.equal(ambiguous.body.schedules[0].suggested_attendee_member_ids, undefined);
   assert.equal(ambiguous.body.schedules[0].requires_confirmation, true);
 });
+
+test('휴 and 연 are the same annual leave in both reads, without merging different people or altering observed ink', async () => {
+  const initial = [aliasRow('휴-람'), aliasRow('연-리')];
+  const reviewed = [
+    { ...aliasRow('연-람'), ink_color: 'orange' },
+    { ...aliasRow('휴-리'), ink_color: 'red' },
+  ];
+  const { status, body } = await invokeFixture([modelFixture(initial), modelFixture(reviewed)], undefined, [], aliasFixture);
+  assert.equal(status, 200);
+  assert.deepEqual(body.schedules.map((item) => [
+    item.source_text, item.title, item.schedule_type, item.absence_type, item.ink_color, item.annual_leave_part ?? null, item.suggested_attendee_member_ids,
+  ]), [
+    ['연-람', '휴가', 'leave', 'annual', 'orange', null, [syntheticRoster[0].id]],
+    ['휴-리', '휴가', 'leave', 'annual', 'red', null, [syntheticRoster[1].id]],
+  ]);
+});

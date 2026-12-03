@@ -133,12 +133,12 @@ export function readWhiteboardNamedAbsence(sourceText: string, knownAliases?: Re
   return {
     alias, part,
     title: part === 'am' ? '오전반차' : part === 'pm' ? '오후반차'
-      : label === '휴' ? '휴가' : label === '연' ? '연차' : label,
+      : label === '휴' || label === '연' ? '휴가' : label,
     short: ['휴', '연', '오전', '오후'].includes(label),
   };
 }
 
-// Short staff memos such as "휴-이니셜" are still leave when fading
+// Both "휴-이니셜" and "연-이니셜" are still leave when fading
 // orange ink looks red. Interpret only a complete label, not a word
 // contained in an unrelated title such as "휴가 사용 안내 회의".
 const readExplicitAbsence = (value: string, personLabels: string[]) => {
@@ -146,7 +146,7 @@ const readExplicitAbsence = (value: string, personLabels: string[]) => {
   const code = /^(오전\s*반차|오후\s*반차|휴가|연차|반차|조퇴|외출|휴|연)(?=$|\s|[-:：])/u.exec(line)?.[1];
   if (!code) return null;
   const short = code === '휴' || code === '연';
-  const canonicalTitle = code === '휴' ? '휴가' : code === '연' ? '연차' : code.replace(/\s+/gu, '');
+  const canonicalTitle = short ? '휴가' : code.replace(/\s+/gu, '');
   const tail = line.slice(code.length).trim();
   if (!tail) return code === '연' ? null : { title: canonicalTitle, short, removedNames: [] as string[] };
   const cleaned = cleanWhiteboardTitle(line.replace(/^(.+?)\s*[:：]\s*/u, '$1-'), { personLabels });
@@ -265,7 +265,7 @@ export const buildPhotoPrompt = (currentDate: string, targetMonth: string) => `
    일정마다 source_text에 실제 글씨, 물리적인 줄바꿈, 이름·지역·숫자를 먼저 보존한 뒤 title을 만드십시오. 비슷한 한글 획을 대조하고, 모호한 글씨는 읽히는 부분과 경고를 남기십시오.
 4. 각 일정 제목의 펜 잉크색을 별도로 관찰하여 ink_color와 color_confidence를 기록하십시오. 빨강·진한 분홍은 red, 보라·자주색은 purple로 구분하며 둘 다 회의 색입니다. 주황은 orange입니다. 파랑·남색·하늘색·푸른 청록은 blue 또는 cyan입니다. 초록은 명확한 녹색 획일 때만 green입니다. 푸른색과 녹색이 애매한 청록은 teal로, 판별이 안 되면 unknown으로 기록하십시오. 배경·표선·요일 글씨·옆 일정의 색을 쓰지 말고 일정 글씨의 획을 보십시오. 회의라는 단어가 있어도 그 단어를 근거로 색을 바꾸지 마십시오.
 5. 각 항목 날짜는 해당 칸에 근거해야 합니다. '휴-이니셜', '연-이니셜'처럼 짧은 휴가·연차 메모가 여러 날짜 칸에 각각 적혔다면 글씨가 같아도 칸마다 별도의 하루 일정으로 출력하십시오. '오전반차-이니셜', '오후반차-이니셜', 짧은 '오전-이니셜', '오후-이니셜'도 source_text에 실제로 쓰인 약어와 구분 기호를 그대로 남기십시오. '오전/오후'라는 단어만으로 업무를 반차로 확정하거나 사람 표기를 완성하지 마십시오. 반차 기준 시간이나 팀원은 서버에서 별도로 확인하므로 사진에 없는 시간·사람 이름을 채우지 마십시오. 사이에 비어 있는 날짜를 채우거나 여러 날의 기간 일정으로 묶지 마십시오. 다른 월·미래 회차로 반복 확장하지 마십시오. 사진에 없는 일정은 절대로 생성하지 마십시오. 전월·다음 달 날짜가 사진에 명시되어 있을 때만 그 월을 기록하십시오.
-6. title에서 회의), 출장), 내부일정), 휴가) 접두어와 실제 사람 이름·이니셜만 제외하십시오. 예: '휴가-룡'과 '휴-룡'은 title='휴가', person_labels=['룡']; '방문-희,예'는 title='방문', person_labels=['희','예']입니다. 이 예시는 변환 규칙일 뿐 사진에 없는 일정을 만들라는 지시가 아닙니다. '방문재활(홍천) ③-희,예'는 '방문재활(홍천) ③', '학교적응(강릉) 4회기-희'는 '학교적응(강릉) 4회기', '축구 3-2-희'는 '축구 3-2'처럼 회기 숫자·③ 기호·지역·기관명은 반드시 그대로 남깁니다. '-' 뒤를 통째로 지우지 마십시오. '학교적응-강릉'의 강릉이나 '방문-양구'의 양구는 지역이므로 제외하지 않습니다. 사람이름인지 지역인지 모호하면 제목에 보존하고 warnings로 확인을 요청하십시오. person_labels에는 직접 보이는 이름만 분리하고 팀원 ID·참석자를 추정하거나 자동 배정하지 않습니다. 출퇴근·휴가 구분은 absence_type annual/early/outing으로 분리합니다.
+6. title에서 회의), 출장), 내부일정), 휴가) 접두어와 실제 사람 이름·이니셜만 제외하십시오. '휴-이니셜'과 '연-이니셜'은 둘 다 주황색으로 적는 종일 휴가(annual) 표기입니다. 글자가 확실하면 잉크색이 흐려도 같은 휴가로 읽고, source_text에는 실제 표기('휴' 또는 '연')를 보존하십시오. 예: '휴가-가', '휴-가', '연-가' 모두 title='휴가', person_labels=['가']; '방문-희,예'는 title='방문', person_labels=['희','예']입니다. 이 예시는 변환 규칙일 뿐 사진에 없는 일정을 만들라는 지시가 아닙니다. '방문재활(홍천) ③-희,예'는 '방문재활(홍천) ③', '학교적응(강릉) 4회기-희'는 '학교적응(강릉) 4회기', '축구 3-2-희'는 '축구 3-2'처럼 회기 숫자·③ 기호·지역·기관명은 반드시 그대로 남깁니다. '-' 뒤를 통째로 지우지 마십시오. '학교적응-강릉'의 강릉이나 '방문-양구'의 양구는 지역이므로 제외하지 않습니다. 사람이름인지 지역인지 모호하면 제목에 보존하고 warnings로 확인을 요청하십시오. person_labels에는 직접 보이는 이름만 분리하고 팀원 ID·참석자를 추정하거나 자동 배정하지 않습니다. 출퇴근·휴가 구분은 absence_type annual/early/outing으로 분리합니다.
 7. date/end_date는 YYYY-MM-DD, 시간은 HH:mm. 없는 날짜·시간은 null. 기간 종료일은 사진에 명시된 경우만 쓰십시오. 표 제목, 요일, 공휴일 이름만 있는 칸, 범례는 일정으로 만들지 마십시오.
 8. 빨강·보라·별표·밑줄·'중요'는 긴급이나 자동 공지를 뜻하지 않습니다. 긴급은 검수 화면에서 사람이 정하므로 is_urgent는 항상 false입니다. '휴-이니셜', '연-이니셜'처럼 명시적인 휴가·연차 메모는 주황·빨강이 애매해도 별도의 휴가 원문으로 남기십시오. 읽기 모호한 글씨·날짜·색상은 confidence를 낮추고 warnings에 확인할 부분을 한국어로 적으십시오.
 9. 출력은 지정된 JSON 형식만 사용하십시오. 각 일정의 존재와 날짜를 사진에서 직접 검증하십시오.
