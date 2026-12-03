@@ -11,6 +11,7 @@ import { changeScheduleOwner, getScheduleOwnerName, normalizeOwnerMemberId } fro
 import { previewScheduleAttendeeNotifications } from '@/lib/schedule-form-notifications';
 import { getLeaveScheduleTitle } from '@/lib/leave-schedule-title';
 import { getLeaveBatchEntryError, MAX_LEAVE_BATCH_ENTRIES } from '@/lib/schedule-leave-batch';
+import { ANNUAL_LEAVE_PRESETS, buildAnnualLeaveTitle, getHalfDayPart, stripHalfDayPrefix, type AnnualLeavePart } from '@/lib/annual-leave-part';
 
 export type ScheduleType = 'meeting' | 'business_trip' | 'internal' | 'leave' | 'unclassified';
 export type AbsenceType = 'annual' | 'early' | 'outing';
@@ -66,6 +67,7 @@ interface ScheduleFormModalProps {
 interface ScheduleDraft extends NewScheduleInput {
   manual_title?: string;
   leave_people_changed?: boolean;
+  annualLeavePart?: AnnualLeavePart;
   legacy_attendee_names?: string[];
   dateMode: DateMode;
   timeMode: TimeMode;
@@ -91,6 +93,19 @@ type TimeMode = 'both' | 'start' | 'end' | 'none';
 type RecurrenceMode = 'none' | 'weekly' | 'biweekly' | 'monthly';
 type MonthlyWeek = 'first' | 'second' | 'third' | 'fourth' | 'last';
 type DateMode = 'single' | 'range';
+
+const isAnnualLeave = (scheduleType: ScheduleType, absenceType: AbsenceType) => scheduleType === 'leave' && absenceType === 'annual';
+const getDraftAnnualLeavePart = (draft: Pick<ScheduleDraft, 'schedule_type' | 'absence_type' | 'title' | 'annualLeavePart'>): AnnualLeavePart => {
+  if (!isAnnualLeave(draft.schedule_type, draft.absence_type)) return 'full';
+  if (draft.annualLeavePart === 'am' || draft.annualLeavePart === 'pm' || draft.annualLeavePart === 'full') return draft.annualLeavePart;
+  return getHalfDayPart(draft.title) ?? 'full';
+};
+const effectiveScheduleTime = (draft: ScheduleDraft) => {
+  if (!isAnnualLeave(draft.schedule_type, draft.absence_type)) return { timeMode: draft.timeMode, start_time: draft.start_time, end_time: draft.end_time };
+  const { start_time, end_time } = ANNUAL_LEAVE_PRESETS[getDraftAnnualLeavePart(draft)];
+  return { timeMode: 'both' as const, start_time, end_time };
+};
+const getLeaveDraftError = (draft: ScheduleDraft) => getLeaveBatchEntryError({ ...draft, ...effectiveScheduleTime(draft) });
 
 const weekdayNames = ['일', '월', '화', '수', '목', '금', '토'];
 const monthlyWeekLabels: Record<MonthlyWeek, string> = {
@@ -194,7 +209,8 @@ export default function ScheduleFormModal({ date, initialSchedule, existingSched
   const [dateMode, setDateMode] = useState<DateMode>(initialDateMode);
   const [dateValue, setDateValue] = useState(initialSchedule?.date ?? date);
   const [endDateValue, setEndDateValue] = useState(initialSchedule?.end_date ?? initialSchedule?.date ?? date);
-  const [title, setTitle] = useState(initialSchedule?.title ?? '');
+  const initialAnnualLeave = initialSchedule?.schedule_type === 'leave' && normalizeAbsenceType(initialSchedule.absence_type) === 'annual';
+  const [title, setTitle] = useState(() => initialAnnualLeave && initialSchedule ? stripHalfDayPrefix(initialSchedule.title) : initialSchedule?.title ?? '');
   const [leavePeopleChanged, setLeavePeopleChanged] = useState(false);
   const [timeMode, setTimeMode] = useState<TimeMode>(initialTimeMode);
   const [startTime, setStartTime] = useState(initialSchedule?.start_time ?? defaults.start);
@@ -204,6 +220,7 @@ export default function ScheduleFormModal({ date, initialSchedule, existingSched
   const [isUrgent, setIsUrgent] = useState(initialSchedule?.is_urgent ?? false);
   const [scheduleType, setScheduleType] = useState<ScheduleType>(initialSchedule?.schedule_type ?? 'unclassified');
   const [absenceType, setAbsenceType] = useState<AbsenceType>(normalizeAbsenceType(initialSchedule?.absence_type));
+  const [annualLeavePart, setAnnualLeavePart] = useState<AnnualLeavePart>(() => initialAnnualLeave && initialSchedule ? getHalfDayPart(initialSchedule.title) ?? 'full' : 'full');
   const [ownerName, setOwnerName] = useState(initialSchedule?.owner_name ?? '');
   const [ownerMemberId, setOwnerMemberId] = useState(() => normalizeOwnerMemberId(initialSchedule?.owner_member_id));
   const [attendees, setAttendees] = useState(initialSchedule?.attendee_names?.join(', ') ?? '');
@@ -234,7 +251,11 @@ export default function ScheduleFormModal({ date, initialSchedule, existingSched
     // Merely loading the roster must not replace an edited custom leave title.
     autoEnabled: !initialSchedule || copyMode || initialSchedule.schedule_type !== 'leave' || leavePeopleChanged,
   });
-  const effectiveTitle = leaveTitle.title;
+  const annualLeave = isAnnualLeave(scheduleType, absenceType);
+  const annualPreset = ANNUAL_LEAVE_PRESETS[annualLeavePart];
+  const effectiveTitle = annualLeave ? buildAnnualLeaveTitle(leaveTitle.title, annualLeavePart) : leaveTitle.title;
+  const displayTitle = annualLeave && annualLeavePart !== 'full' && leaveTitle.automatic ? effectiveTitle : leaveTitle.displayTitle;
+  const showManualHalfPrefix = annualLeave && annualLeavePart !== 'full' && !leaveTitle.automatic;
 
   useEffect(() => {
     const dialog = dialogRef.current;
@@ -270,6 +291,7 @@ export default function ScheduleFormModal({ date, initialSchedule, existingSched
       title: effectiveTitle,
       manual_title: title,
       leave_people_changed: leavePeopleChanged,
+      ...(annualLeave ? { annualLeavePart } : {}),
       date: dateValue,
       end_date: dateMode === 'range' ? endDateValue : null,
       start_time: timeMode === 'both' || timeMode === 'start' ? startTime : null,
@@ -291,8 +313,11 @@ export default function ScheduleFormModal({ date, initialSchedule, existingSched
       timeMode,
       recurrenceMode,
       monthlyWeek,
-  }), [absenceType, attendeeMemberIds, dateMode, dateValue, effectiveTitle, endDateValue, endTime, isNotice, isTodo, isUrgent, leavePeopleChanged, legacyAttendeeText, linkedFileIds, location, monthlyWeek, ownerName, ownerMemberId, recurrenceMode, scheduleType, startTime, teamMembers, teamMembersAvailable, timeMode, title]);
+  }), [absenceType, annualLeave, annualLeavePart, attendeeMemberIds, dateMode, dateValue, effectiveTitle, endDateValue, endTime, isNotice, isTodo, isUrgent, leavePeopleChanged, legacyAttendeeText, linkedFileIds, location, monthlyWeek, ownerName, ownerMemberId, recurrenceMode, scheduleType, startTime, teamMembers, teamMembersAvailable, timeMode, title]);
   const batchDrafts = useMemo(() => leaveBatch?.drafts.map((draft, index) => index === leaveBatch.activeIndex ? currentDraft : draft), [leaveBatch, currentDraft]);
+  // Keep manual draft times intact so switching away from 연차 restores them.
+  // Apply the fixed hours at every save/preview, including restored batch drafts.
+  const submittedTime = effectiveScheduleTime(currentDraft);
 
   useEffect(() => {
     if (initialSchedule || (!currentDraft.title && !batchDrafts)) return;
@@ -309,8 +334,7 @@ export default function ScheduleFormModal({ date, initialSchedule, existingSched
 
   const conflicts = (() => {
     const currentEndDate = dateMode === 'range' ? endDateValue : dateValue;
-    const currentStart = timeMode === 'both' || timeMode === 'start' ? startTime : null;
-    const currentEnd = timeMode === 'both' || timeMode === 'end' ? endTime : null;
+    const { start_time: currentStart, end_time: currentEnd } = submittedTime;
     return existingSchedules.filter((schedule) => {
       if (!copyMode && initialSchedule?.id !== undefined && schedule.id === initialSchedule.id) return false;
       const scheduleEndDate = schedule.end_date && schedule.end_date >= schedule.date ? schedule.end_date : schedule.date;
@@ -323,7 +347,9 @@ export default function ScheduleFormModal({ date, initialSchedule, existingSched
   })();
 
   const loadDraft = (draft: ScheduleDraft) => {
-    setTitle(draft.manual_title ?? draft.title);
+    const annual = isAnnualLeave(draft.schedule_type, draft.absence_type);
+    const rawTitle = draft.manual_title ?? draft.title;
+    setTitle(annual ? stripHalfDayPrefix(rawTitle) : rawTitle);
     setLeavePeopleChanged(draft.leave_people_changed ?? false);
     setDateValue(draft.date);
     setEndDateValue(draft.end_date ?? draft.date);
@@ -336,6 +362,7 @@ export default function ScheduleFormModal({ date, initialSchedule, existingSched
     setIsUrgent(draft.is_urgent);
     setScheduleType(draft.schedule_type);
     setAbsenceType(normalizeAbsenceType(draft.absence_type));
+    setAnnualLeavePart(getDraftAnnualLeavePart(draft));
     setOwnerName(draft.owner_name ?? '');
     setOwnerMemberId(normalizeOwnerMemberId(draft.owner_member_id));
     setAttendees((draft.legacy_attendee_names ?? draft.attendee_names)?.join(', ') ?? '');
@@ -360,11 +387,12 @@ export default function ScheduleFormModal({ date, initialSchedule, existingSched
 
   const addLeaveDraft = () => {
     if (initialSchedule || copyMode || isSaving || scheduleType !== 'leave' || (batchDrafts?.length ?? 1) >= MAX_LEAVE_BATCH_ENTRIES) return;
-    const entryError = getLeaveBatchEntryError(currentDraft);
+    const entryError = getLeaveDraftError(currentDraft);
     if (entryError) { setError(entryError); return; }
     const next: ScheduleDraft = {
       title: '', manual_title: '', date: dateValue, end_date: null, start_time: null, end_time: null,
       schedule_type: 'leave', absence_type: 'annual', is_notice: false, is_todo: false, is_urgent: false, is_completed: false,
+      annualLeavePart: 'full',
       dateMode: 'single', timeMode: 'none', recurrenceMode: 'none', monthlyWeek: 'first',
     };
     const drafts = [...(batchDrafts ?? [currentDraft]), next];
@@ -388,24 +416,29 @@ export default function ScheduleFormModal({ date, initialSchedule, existingSched
     setError('');
   };
 
-  const leaveBatchPayload = (draft: ScheduleDraft): NewScheduleInput => ({
-    title: draft.title.trim(), date: draft.date, end_date: draft.end_date, start_time: draft.start_time, end_time: draft.end_time,
-    schedule_type: 'leave', absence_type: draft.absence_type,
-    is_notice: draft.is_notice, is_todo: draft.is_todo, is_urgent: draft.is_urgent, is_completed: false,
-    ...(teamMembersAvailable ? { attendee_member_ids: draft.attendee_member_ids ?? [] } : {}),
-    ...(metadataAvailable ? {
-      owner_name: draft.owner_name ?? null,
-      ...(ownerAssignmentAvailable ? { owner_member_id: draft.owner_member_id ?? null } : {}),
-      attendee_names: draft.attendee_names ?? [], location: draft.location ?? null, linked_file_ids: draft.linked_file_ids ?? [],
-    } : {}),
-  });
+  const leaveBatchPayload = (draft: ScheduleDraft): NewScheduleInput => {
+    const { start_time, end_time } = effectiveScheduleTime(draft);
+    return {
+      title: isAnnualLeave(draft.schedule_type, draft.absence_type)
+        ? buildAnnualLeaveTitle(draft.title, getDraftAnnualLeavePart(draft)) : draft.title.trim(),
+      date: draft.date, end_date: draft.end_date, start_time, end_time,
+      schedule_type: 'leave', absence_type: draft.absence_type,
+      is_notice: draft.is_notice, is_todo: draft.is_todo, is_urgent: draft.is_urgent, is_completed: false,
+      ...(teamMembersAvailable ? { attendee_member_ids: draft.attendee_member_ids ?? [] } : {}),
+      ...(metadataAvailable ? {
+        owner_name: draft.owner_name ?? null,
+        ...(ownerAssignmentAvailable ? { owner_member_id: draft.owner_member_id ?? null } : {}),
+        attendee_names: draft.attendee_names ?? [], location: draft.location ?? null, linked_file_ids: draft.linked_file_ids ?? [],
+      } : {}),
+    };
+  };
 
   const handleSubmit = async (event: React.FormEvent) => {
     event.preventDefault();
     if (isSaving) return;
     if (batchDrafts) {
       for (const [index, draft] of batchDrafts.entries()) {
-        const entryError = getLeaveBatchEntryError(draft);
+        const entryError = getLeaveDraftError(draft);
         if (entryError) {
           selectLeaveDraft(index);
           setError(`휴가 ${index + 1}번: ${entryError}`);
@@ -435,7 +468,7 @@ export default function ScheduleFormModal({ date, initialSchedule, existingSched
       setError('기간 일정의 종료일은 시작일보다 늦어야 합니다.');
       return;
     }
-    if (dateMode === 'single' && timeMode === 'both' && endTime <= startTime) {
+    if (!annualLeave && dateMode === 'single' && timeMode === 'both' && endTime <= startTime) {
       setError('종료 시간은 시작 시간보다 늦어야 합니다.');
       return;
     }
@@ -447,8 +480,8 @@ export default function ScheduleFormModal({ date, initialSchedule, existingSched
         title: effectiveTitle,
         date: dateValue,
         end_date: dateMode === 'range' ? endDateValue : null,
-        start_time: timeMode === 'both' || timeMode === 'start' ? startTime : null,
-        end_time: timeMode === 'both' || timeMode === 'end' ? endTime : null,
+        start_time: submittedTime.start_time,
+        end_time: submittedTime.end_time,
         is_notice: isNotice,
         is_urgent: isUrgent,
         is_completed: copyMode ? false : initialSchedule?.is_completed ?? false,
@@ -498,8 +531,8 @@ export default function ScheduleFormModal({ date, initialSchedule, existingSched
       title: effectiveTitle,
       date: dateValue,
       end_date: dateMode === 'range' ? endDateValue : null,
-      start_time: timeMode === 'both' || timeMode === 'start' ? startTime : null,
-      end_time: timeMode === 'both' || timeMode === 'end' ? endTime : null,
+      start_time: submittedTime.start_time,
+      end_time: submittedTime.end_time,
       location: metadataAvailable ? location.trim() || null : initialSchedule?.location,
       attendee_member_ids: attendeeMemberIds,
     },
@@ -578,11 +611,14 @@ export default function ScheduleFormModal({ date, initialSchedule, existingSched
           <div className="flex min-w-0 items-end gap-2">
             <label className="block min-w-0 flex-1" data-schedule-form-title>
               <span className="mb-2 block text-sm font-bold text-slate-700">일정 제목 <span className="text-xs font-medium text-blue-600">{leaveTitle.automatic ? '자동' : '필수'}</span></span>
-              <input ref={titleRef} required maxLength={500} name="title" value={leaveTitle.automatic ? leaveTitle.displayTitle : title} readOnly={leaveTitle.automatic} data-leave-auto-title={leaveTitle.automatic ? 'true' : undefined} onChange={(event) => { setTitle(event.target.value); setError(''); }} placeholder={scheduleType === 'leave' ? '휴가자를 선택하면 이름이 자동 입력됩니다' : '예: 신규 사업 협의회'} className={fieldClassName + (leaveTitle.automatic ? ' border-orange-200 bg-orange-50/50 text-orange-900' : '')} />
+              <div className="relative">
+                {showManualHalfPrefix && <span aria-hidden="true" className="pointer-events-none absolute inset-y-0 left-3 flex items-center whitespace-nowrap text-sm font-bold text-orange-800">{annualPreset.prefix})</span>}
+                <input ref={titleRef} required maxLength={500} name="title" value={displayTitle} readOnly={leaveTitle.automatic} data-leave-auto-title={leaveTitle.automatic ? 'true' : undefined} onChange={(event) => { setTitle(event.target.value); setError(''); }} placeholder={showManualHalfPrefix ? '이름 입력 또는 담당자 선택' : scheduleType === 'leave' ? '휴가자를 선택하면 이름이 자동 입력됩니다' : '예: 신규 사업 협의회'} className={fieldClassName + (leaveTitle.automatic ? ' border-orange-200 bg-orange-50/50 text-orange-900' : showManualHalfPrefix ? ' pl-[5.4rem]' : '')} />
+              </div>
             </label>
             {!initialSchedule && !copyMode && scheduleType === 'leave' && <button type="button" data-leave-batch-add onClick={addLeaveDraft} disabled={isSaving || (batchDrafts?.length ?? 1) >= MAX_LEAVE_BATCH_ENTRIES} className="inline-flex min-h-11 shrink-0 items-center justify-center gap-1.5 rounded-xl border border-orange-200 bg-orange-50 px-3 text-xs font-bold text-orange-800 transition-colors hover:bg-orange-100 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-orange-600 disabled:opacity-50"><Plus size={15} aria-hidden="true" />추가 입력</button>}
           </div>
-          {leaveTitle.automatic && <span role="status" aria-live="polite" data-leave-title-preview className="sr-only">자동 제목: {leaveTitle.displayTitle}</span>}
+          {leaveTitle.automatic && <span role="status" aria-live="polite" data-leave-title-preview className="sr-only">자동 제목: {displayTitle}</span>}
           {batchDrafts && leaveBatch && <LeaveBatchDrafts items={batchDrafts.map((draft) => ({ title: draft.title, date: draft.date, endDate: draft.end_date, absenceType: draft.absence_type }))} activeIndex={leaveBatch.activeIndex} onSelect={selectLeaveDraft} onRemove={removeLeaveDraft} disabled={isSaving} />}
 
           <div key={leaveBatch?.activeIndex ?? 'single'} data-schedule-form-grid className="grid items-start gap-4 md:grid-cols-[minmax(0,1.1fr)_minmax(0,1fr)]">
@@ -624,7 +660,10 @@ export default function ScheduleFormModal({ date, initialSchedule, existingSched
               <fieldset className="mt-3 rounded-xl bg-orange-50 p-3">
                 <legend className="sr-only">휴가 구분</legend>
                 <div className="grid grid-cols-3 gap-2">
-                  {[{ value: 'annual' as const, label: '연차' }, { value: 'early' as const, label: '조퇴' }, { value: 'outing' as const, label: '외출' }].map((type) => <button key={type.value} type="button" aria-pressed={absenceType === type.value} onClick={() => setAbsenceType(type.value)} className={'rounded-lg border px-2 py-2 text-xs font-bold ' + (absenceType === type.value ? scheduleCategoryStyles.leave.filterActive : scheduleCategoryStyles.leave.filter)}>{type.label}</button>)}
+                  {[{ value: 'annual' as const, label: '연차' }, { value: 'early' as const, label: '조퇴' }, { value: 'outing' as const, label: '외출' }].map((type) => <button key={type.value} type="button" aria-pressed={absenceType === type.value} onClick={() => { setAbsenceType(type.value); setAnnualLeavePart('full'); setError(''); }} className={'rounded-lg border px-2 py-2 text-xs font-bold ' + (absenceType === type.value ? scheduleCategoryStyles.leave.filterActive : scheduleCategoryStyles.leave.filter)}>{type.label}</button>)}
+                  {annualLeave && <div role="group" aria-label="반차 시간대" className="col-start-1 grid grid-cols-2 gap-1">
+                    {([{ value: 'am', label: '오전' }, { value: 'pm', label: '오후' }] as const).map(({ value, label }) => <button key={value} type="button" aria-pressed={annualLeavePart === value} onClick={() => { setAnnualLeavePart((part) => part === value ? 'full' : value); setError(''); }} className={'min-h-8 rounded-md border px-0.5 text-xs font-bold transition-colors ' + (annualLeavePart === value ? scheduleCategoryStyles.leave.filterActive : 'border-orange-200 bg-white text-orange-800 hover:bg-orange-100')}>{label}</button>)}
+                  </div>}
                 </div>
               </fieldset>
             )}
@@ -633,6 +672,12 @@ export default function ScheduleFormModal({ date, initialSchedule, existingSched
           <fieldset className="min-w-0 rounded-xl bg-slate-50 p-2.5 sm:p-3">
             <legend className="sr-only">일정 시간</legend>
             <p className="mb-2 flex items-center gap-2 text-sm font-bold text-slate-700"><Clock3 size={16} />일정 시간</p>
+            {annualLeave ? (
+              <div data-annual-leave-fixed-time className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-orange-100 bg-white px-3 py-2.5">
+                <span className="font-bold tabular-nums text-slate-900">{annualPreset.start_time} ~ {annualPreset.end_time}</span>
+                <span className="rounded-md bg-orange-50 px-2 py-1 text-xs font-bold text-orange-800">{annualPreset.label} 고정</span>
+              </div>
+            ) : <>
             <div className="mb-2 grid grid-cols-4 gap-1">
               {[
                 { value: 'both' as const, label: '시작·종료' },
@@ -650,6 +695,7 @@ export default function ScheduleFormModal({ date, initialSchedule, existingSched
                 <p id={formId + '-time-hint'} className="mt-1.5 text-xs text-slate-500">24시간 기준 · 예: 930, 14:20</p>
               </>
             ) : null}
+            </>}
           </fieldset>
 
           {!initialSchedule && !leaveBatch && dateMode === 'single' && (

@@ -1,6 +1,7 @@
 'use client';
 
 import { Check, X } from 'lucide-react';
+import { ANNUAL_LEAVE_PRESETS, getHalfDayPart, stripHalfDayPrefix } from '@/lib/annual-leave-part';
 
 export interface LeaveBatchDraftsProps {
   items: ReadonlyArray<{
@@ -34,8 +35,10 @@ export default function LeaveBatchDrafts({ items, activeIndex, onSelect, onRemov
     <ul data-leave-batch-list className="flex max-h-32 min-w-0 flex-wrap gap-1.5 overflow-y-auto overscroll-contain p-0.5">
       {items.map((item, index) => {
         const selected = index === activeIndex;
-        const names = item.title.trim().replace(/^(?:휴가|연차|조퇴|외출)\s*[)）]\s*/u, '').trim() || '새 휴가';
-        const type = absenceLabels[item.absenceType];
+        const titleBody = item.title.trim().replace(/^(?:휴가|연차|조퇴|외출)\s*[)）]\s*/u, '').trim();
+        const halfDay = item.absenceType === 'annual' ? getHalfDayPart(titleBody) : null;
+        const names = (halfDay ? stripHalfDayPrefix(titleBody) : titleBody) || '새 휴가';
+        const type = halfDay ? ANNUAL_LEAVE_PRESETS[halfDay].label : absenceLabels[item.absenceType];
         const spansYears = Boolean(item.endDate && item.endDate.slice(0, 4) !== item.date.slice(0, 4));
         const dates = item.endDate && item.endDate > item.date
           ? `${formatDate(item.date, spansYears)} – ${formatDate(item.endDate, spansYears)}`

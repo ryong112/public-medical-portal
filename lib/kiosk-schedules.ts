@@ -2,6 +2,7 @@ import { getAbsencePeople, type AbsenceMember, type AbsencePersonSchedule } from
 import { parseLocalDateKey, shiftDateKey, toLocalDateKey } from './dashboard-schedules';
 import { getScheduleCategory } from './schedule-category';
 import { getDayDistance } from './schedule-proximity';
+import { ANNUAL_LEAVE_PRESETS, getHalfDayPart, stripHalfDayPrefix } from './annual-leave-part';
 
 export interface KioskSchedule {
   id: number | string;
@@ -133,13 +134,21 @@ export const formatKioskDateRange = (schedule: Pick<KioskSchedule, 'date' | 'end
   return end === schedule.date ? formatDate(schedule.date) : `${formatDate(schedule.date)}–${formatDate(end)}`;
 };
 
-export const cleanKioskTitle = (title: string): string => title.replace(/^(?:회의|출장|내부일정|휴가|연차|조퇴|외출)\s*[)）]\s*/u, '').trim();
+export const cleanKioskTitle = (title: string): string => {
+  const withoutHalf = stripHalfDayPrefix(title);
+  const withoutCategory = withoutHalf.replace(/^(?:회의|출장|내부일정|휴가|연차|조퇴|외출)\s*[)）]\s*/u, '').trim();
+  return /^\s*(?:휴가|연차)\s*[)）]/u.test(title) ? stripHalfDayPrefix(withoutCategory) : withoutCategory;
+};
 
 export const getKioskAbsenceLabel = (schedule: Pick<KioskSchedule, 'title' | 'absence_type'>): string => {
   if (schedule.absence_type === 'early_am') return '오전 조퇴';
   if (schedule.absence_type === 'early_pm') return '오후 조퇴';
-  if (schedule.absence_type === 'early' || schedule.title.includes('조퇴')) return '조퇴';
-  if (schedule.absence_type === 'outing' || schedule.title.includes('외출')) return '외출';
+  if (schedule.absence_type === 'early') return '조퇴';
+  if (schedule.absence_type === 'outing') return '외출';
+  const halfDay = getHalfDayPart(schedule.title.replace(/^\s*(?:휴가|연차)\s*[)）]\s*/u, ''));
+  if (halfDay) return ANNUAL_LEAVE_PRESETS[halfDay].label;
+  if (schedule.title.includes('조퇴')) return '조퇴';
+  if (schedule.title.includes('외출')) return '외출';
   return '연차';
 };
 

@@ -31,6 +31,8 @@ import useTeamChatNotice from '@/lib/use-team-chat-notice';
 import { createDocumentUploads, createDocumentUploadRunner, getSettledDocumentUploadIds, type UploadItem } from '@/lib/document-upload';
 import { downloadDocumentBlob, getDocumentStoragePath, getNewDocumentReference } from '@/lib/document-access';
 import { useImportantSchedules } from '@/lib/use-important-schedules';
+import { getAbsenceTypeLabel } from '@/lib/dashboard-schedules';
+import { ANNUAL_LEAVE_PRESETS, getHalfDayPart, stripHalfDayPrefix } from '@/lib/annual-leave-part';
 import { getRequiredHolidayYears, mergeHolidayYear, type KoreanHoliday } from '@/lib/korean-holidays';
 import JSZip from 'jszip';
 import { 
@@ -443,11 +445,7 @@ export default function IntegratedPortal() {
   };
 
   const getCalendarScheduleTypeLabel = (schedule: (typeof schedules)[number]) => {
-    if (getScheduleCategory(schedule) === 'leave') {
-      if (['early', 'early_am', 'early_pm'].includes(schedule.absence_type)) return '조퇴';
-      if (schedule.absence_type === 'outing') return '외출';
-      return '연차';
-    }
+    if (getScheduleCategory(schedule) === 'leave') return getAbsenceTypeLabel(schedule);
     return scheduleCategoryStyles[getScheduleCategory(schedule)].label;
   };
 
@@ -477,6 +475,11 @@ export default function IntegratedPortal() {
   };
 
   const formatScheduleTitle = (schedule: any) => {
+    if (getScheduleCategory(schedule) === 'leave' && (!schedule.absence_type || schedule.absence_type === 'annual')) {
+      const titleBody = schedule.title.replace(/^\s*(?:휴가|연차)\s*[)）]\s*/u, '');
+      const halfDay = getHalfDayPart(titleBody);
+      if (halfDay) return `${ANNUAL_LEAVE_PRESETS[halfDay].prefix}) ${stripHalfDayPrefix(titleBody)}`;
+    }
     if (schedule.schedule_type === 'leave' && ['early', 'early_am', 'early_pm'].includes(schedule.absence_type)) return `조퇴) ${schedule.title}`;
     if (schedule.schedule_type === 'leave' && schedule.absence_type === 'outing') return `외출) ${schedule.title}`;
     const labels: Record<string, string> = { meeting: '회의)', business_trip: '출장)', internal: '내부일정)', leave: '휴가)' };

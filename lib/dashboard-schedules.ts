@@ -1,3 +1,5 @@
+import { ANNUAL_LEAVE_PRESETS, getHalfDayPart } from './annual-leave-part';
+
 export interface DashboardSchedule {
   id: number;
   title: string;
@@ -67,7 +69,11 @@ export const formatScheduleDateRange = (schedule: Pick<DashboardSchedule, 'date'
 export const getAbsenceTypeLabel = (schedule: Pick<DashboardSchedule, 'title' | 'absence_type'>) => {
   if (schedule.absence_type === 'early_am') return '오전 조퇴';
   if (schedule.absence_type === 'early_pm') return '오후 조퇴';
-  if (schedule.absence_type === 'early' || schedule.title.includes('조퇴')) return '조퇴';
-  if (schedule.absence_type === 'outing' || schedule.title.includes('외출')) return '외출';
+  if (schedule.absence_type === 'early') return '조퇴';
+  if (schedule.absence_type === 'outing') return '외출';
+  const halfDay = getHalfDayPart(schedule.title.replace(/^\s*(?:휴가|연차)\s*[)）]\s*/u, ''));
+  if (halfDay) return ANNUAL_LEAVE_PRESETS[halfDay].label;
+  if (schedule.title.includes('조퇴')) return '조퇴';
+  if (schedule.title.includes('외출')) return '외출';
   return '연차';
 };

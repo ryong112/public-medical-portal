@@ -46,6 +46,10 @@ const schedules = [
         if (table !== 'schedules') { unexpected.push(`${request.method()} ${table}`); return reply({}, 403); }
         const body = request.postDataJSON(); writes.push({ method: request.method(), body });
         if (request.method() === 'POST') schedules.push(...(Array.isArray(body) ? body : [body]).map((item) => ({ id: nextId++, ...item })));
+        if (request.method() === 'PATCH') {
+          const item = schedules.find((schedule) => schedule.id === Number((url.searchParams.get('id') || '').replace('eq.', '')));
+          if (item) Object.assign(item, body);
+        }
         return reply([]);
       }
       if (table === 'schedules') return reply(schedules);
@@ -74,6 +78,15 @@ const schedules = [
     await form().locator('button[type="submit"]').click(); await form().waitFor({ state: 'hidden' });
     const body = writes.at(-1).body; return Array.isArray(body) ? body[0] : body;
   };
+  const assertAnnualFixedTime = async (start = '09:00', end = '18:00') => {
+    const fixed = form().locator('[data-annual-leave-fixed-time]');
+    assert.equal(await fixed.isVisible(), true, 'annual leave displays its fixed workday interval');
+    assert.ok((await fixed.innerText()).includes(start)); assert.ok((await fixed.innerText()).includes(end));
+    assert.equal(await form().getByRole('button', { name: '시간 미정', exact: true }).count(), 0, 'annual leave hides the time-mode controls');
+    assert.equal(await form().getByLabel('시작 시간 직접 입력', { exact: true }).count(), 0);
+    assert.equal(await form().getByLabel('종료 시간 직접 입력', { exact: true }).count(), 0);
+  };
+  const halfDay = () => form().locator('[aria-label="반차 시간대"]');
   const assertGrouped = async (locator, label) => {
     const types = await locator.evaluateAll((nodes) => nodes.map((node) => node.dataset.calendarCategory || node.dataset.calendarDetailCategory));
     assert.ok(types.length > 0, `${label}: schedule rows are present`);
@@ -109,47 +122,110 @@ const schedules = [
     const attendeePicker = form().getByRole('combobox', { name: '참석 팀원', exact: true });
     assert.equal(await ownerPicker.evaluate((element, attendeeId) => Boolean(element.compareDocumentPosition(document.getElementById(attendeeId)) & Node.DOCUMENT_POSITION_FOLLOWING), await attendeePicker.getAttribute('id')), true, 'responsible member precedes attendees in DOM and keyboard order');
     assert.ok((await ownerPicker.boundingBox()).y < (await attendeePicker.boundingBox()).y, 'responsible member is visually above attendees');
-    await form().getByRole('button', { name: '휴가 (연차·조퇴·외출)', exact: true }).click();
     await form().getByRole('button', { name: '시간 미정', exact: true }).click();
+    await form().getByRole('button', { name: '휴가 (연차·조퇴·외출)', exact: true }).click();
+    await assertAnnualFixedTime();
     await choose('참석 팀원', attendee);
     await page.waitForFunction(() => document.querySelector('dialog[open] input[name="title"]')?.value === '휴가) 이지영');
     await choose('담당 팀원', owner);
     assert.equal(await form().locator('input[name="title"]').inputValue(), '휴가) 김민수');
     assert.equal(await form().locator('input[name="title"]').getAttribute('data-leave-auto-title'), 'true');
     assert.equal(await form().locator('input[name="title"]').evaluate((input) => input.readOnly), true);
+    await halfDay().getByRole('button', { name: '오전', exact: true }).click();
+    await assertAnnualFixedTime('09:00', '12:00');
+    assert.equal(await form().locator('input[name="title"]').inputValue(), '오전반차) 김민수');
+    assert.equal(await halfDay().getByRole('button', { name: '오전', exact: true }).getAttribute('aria-pressed'), 'true');
+    await halfDay().getByRole('button', { name: '오전', exact: true }).click();
+    await assertAnnualFixedTime();
+    assert.equal(await form().locator('input[name="title"]').inputValue(), '휴가) 김민수', 'pressing the selected half-day toggle returns to full annual leave');
+    await halfDay().getByRole('button', { name: '오후', exact: true }).click();
+    await assertAnnualFixedTime('13:00', '18:00');
+    await form().getByRole('button', { name: '연차', exact: true }).click();
+    await assertAnnualFixedTime();
+    assert.equal(await form().locator('input[name="title"]').inputValue(), '휴가) 김민수', 'pressing the parent annual option also returns to full leave');
     await capture('automatic-owner-title');
     let saved = await save();
     assert.equal(saved.title, '김민수', 'storage keeps only the person name rather than a duplicate leave prefix');
-    assert.equal(saved.start_time, null); assert.equal(saved.end_time, null, 'a leave with an automatic name needs no time entry');
+    assert.equal(saved.start_time, '09:00'); assert.equal(saved.end_time, '18:00', 'annual leave saves the fixed workday interval without time entry');
     assert.equal(saved.owner_member_id, owner.id); assert.deepEqual(saved.attendee_member_ids, [attendee.id]);
     await cards().getByText('휴가) 김민수', { exact: true }).waitFor();
     assert.equal(await cards().getByText('휴가) 휴가) 김민수', { exact: true }).count(), 0);
 
-    await openNew(); await form().getByRole('button', { name: '휴가 (연차·조퇴·외출)', exact: true }).click();
+    await openNew(); await form().getByRole('button', { name: '시간 미정', exact: true }).click();
+    await form().getByRole('button', { name: '휴가 (연차·조퇴·외출)', exact: true }).click();
+    await assertAnnualFixedTime();
     await choose('참석 팀원', attendee);
     assert.equal(await form().locator('input[name="title"]').inputValue(), '휴가) 이지영');
     await form().getByRole('button', { name: '조퇴', exact: true }).click();
     assert.equal(await form().locator('input[name="title"]').inputValue(), '조퇴) 이지영');
+    assert.equal(await form().locator('[data-annual-leave-fixed-time]').count(), 0);
+    assert.equal(await form().getByRole('button', { name: '시간 미정', exact: true }).getAttribute('aria-pressed'), 'true', 'leaving annual restores the prior no-time mode');
+    await form().getByRole('button', { name: '시작만', exact: true }).click();
+    await form().getByLabel('시작 시간 직접 입력', { exact: true }).fill('1315');
+    await form().getByLabel('시작 시간 직접 입력', { exact: true }).press('Tab');
+    await form().getByRole('button', { name: '연차', exact: true }).click();
+    await assertAnnualFixedTime();
     await form().getByRole('button', { name: '외출', exact: true }).click();
     assert.equal(await form().locator('input[name="title"]').inputValue(), '외출) 이지영');
+    assert.match(await form().getByLabel('시작 시간 직접 입력', { exact: true }).inputValue(), /^(?:13|1):15$/u, 'outing retains the editable early-leave time through an annual detour');
     saved = await save();
     assert.equal(saved.title, '이지영'); assert.equal(saved.owner_member_id, null);
     assert.deepEqual(saved.attendee_member_ids, [attendee.id]); assert.equal(saved.absence_type, 'outing');
+    assert.equal(saved.start_time, '13:15'); assert.equal(saved.end_time, null);
     await cards().getByText('외출) 이지영', { exact: true }).waitFor();
 
     await openNew(); await form().locator('input[name="title"]').fill('업무 원문 보존');
+    await form().getByLabel('시작 시간 직접 입력', { exact: true }).fill('0810');
+    await form().getByLabel('시작 시간 직접 입력', { exact: true }).press('Tab');
+    await form().getByLabel('종료 시간 직접 입력', { exact: true }).fill('0940');
+    await form().getByLabel('종료 시간 직접 입력', { exact: true }).press('Tab');
     await choose('담당 팀원', owner);
     await form().getByRole('button', { name: '휴가 (연차·조퇴·외출)', exact: true }).click();
+    await assertAnnualFixedTime();
     assert.equal(await form().locator('input[name="title"]').inputValue(), '휴가) 김민수');
     await form().getByRole('button', { name: '회의', exact: true }).click();
     assert.equal(await form().locator('input[name="title"]').inputValue(), '업무 원문 보존');
     assert.equal(await form().locator('input[name="title"]').evaluate((input) => input.readOnly), false);
     saved = await save(); assert.equal(saved.title, '업무 원문 보존'); assert.equal(saved.schedule_type, 'meeting');
+    assert.equal(saved.start_time, '08:10'); assert.equal(saved.end_time, '09:40', 'work times survive an annual-leave type switch');
     assert.equal(saved.owner_member_id, owner.id);
-    await assertGrouped(cards(), 'list after three intended saves');
-    assert.equal(writes.length, 3); assert.ok(writes.every((write) => write.method === 'POST'));
+
+    await openNew(); await form().getByRole('button', { name: '휴가 (연차·조퇴·외출)', exact: true }).click();
+    await choose('담당 팀원', attendee);
+    await form().getByRole('button', { name: '기간 일정', exact: true }).click();
+    await form().getByLabel('시작일', { exact: true }).fill('2026-11-15');
+    await form().getByLabel('종료일', { exact: true }).fill('2026-11-17');
+    await assertAnnualFixedTime();
+    saved = await save();
+    assert.deepEqual([saved.date, saved.end_date, saved.start_time, saved.end_time], ['2026-11-15', '2026-11-17', '09:00', '18:00'], 'multi-day annual leave uses the same fixed daily interval');
+    await openNew(); await form().getByRole('button', { name: '휴가 (연차·조퇴·외출)', exact: true }).click();
+    await choose('담당 팀원', owner);
+    await form().getByLabel('일정 날짜', { exact: true }).fill('2026-11-18');
+    await halfDay().getByRole('button', { name: '오전', exact: true }).click();
+    await assertAnnualFixedTime('09:00', '12:00');
+    saved = await save();
+    assert.deepEqual([saved.title, saved.schedule_type, saved.absence_type, saved.start_time, saved.end_time], ['오전반차) 김민수', 'leave', 'annual', '09:00', '12:00']);
+    await cell('2026-11-18').click();
+    const morningCard = cards().filter({ hasText: '오전반차) 김민수' });
+    await morningCard.getByText('오전반차) 김민수', { exact: true }).waitFor();
+    assert.doesNotMatch(await morningCard.innerText(), /휴가\)\s*오전반차|오전반차\)\s*오전반차/u, 'calendar renders the half-day prefix exactly once');
+    await morningCard.click();
+    await page.getByRole('dialog', { name: '일정 상세', exact: true }).getByRole('button', { name: '일정 수정', exact: true }).click();
+    await form().waitFor();
+    await assertAnnualFixedTime('09:00', '12:00');
+    assert.equal(await halfDay().getByRole('button', { name: '오전', exact: true }).getAttribute('aria-pressed'), 'true', 'editing a saved half day restores the selected subtype');
+    assert.equal(await form().locator('input[name="title"]').inputValue(), '김민수', 'editing keeps the existing name editable without an embedded category prefix');
+    assert.equal(await form().getByText('오전반차)', { exact: true }).count(), 1, 'the title area displays the manual half-day prefix next to its editable name');
+    await halfDay().getByRole('button', { name: '오후', exact: true }).click();
+    await assertAnnualFixedTime('13:00', '18:00');
+    await capture('afternoon-half-edit');
+    saved = await save();
+    assert.deepEqual([saved.title, saved.schedule_type, saved.absence_type, saved.start_time, saved.end_time], ['오후반차) 김민수', 'leave', 'annual', '13:00', '18:00']);
+    await cards().getByText('오후반차) 김민수', { exact: true }).waitFor();
+    await assertGrouped(cards(), 'list after intended full-day and half-day saves');
+    assert.equal(writes.length, 6); assert.ok(writes.slice(0, 5).every((write) => write.method === 'POST')); assert.equal(writes[5].method, 'PATCH');
     assert.deepEqual(unexpected, []); assert.deepEqual(errors, []);
-    console.log(JSON.stringify({ passed: true, cases: ['work before all leave subtypes in calendar grid and right list', 'period leave segments remain below period work', 'responsible member picker precedes attendees visually and in DOM order', 'owner takes precedence over selected attendee', 'automatic leave name saves without time entry', 'participant fallback and subtype-specific preview', 'saved names never duplicate category prefix', 'non-leave manual title and owner preserved'], screenshots }, null, 2));
+    console.log(JSON.stringify({ passed: true, cases: ['work before all leave subtypes in calendar grid and right list', 'period leave segments remain below period work', 'responsible member picker precedes attendees visually and in DOM order', 'owner takes precedence over selected attendee', 'annual leave hides editable time controls and saves 09:00–18:00', 'morning and afternoon half-day toggles and full-day reset', 'half-day title and exact hours persist through calendar and edit', 'early leave and outing restore editable times', 'multi-day annual leave retains the fixed interval', 'participant fallback and subtype-specific preview', 'saved names never duplicate category prefix', 'non-leave manual title, time and owner preserved'], screenshots }, null, 2));
   } catch (error) {
     console.error((await page.locator('body').innerText()).slice(-6000)); console.error('Browser errors:', errors); throw error;
   } finally { await context.close(); await browser.close(); }
