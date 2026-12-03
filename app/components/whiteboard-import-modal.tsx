@@ -14,6 +14,7 @@ import type { TeamMember } from '@/app/components/team-member-picker';
 import { getLegacyAttendeeText, getScheduleAttendeeNames, normalizeAttendeeMemberIds } from '@/lib/schedule-team-attendees';
 import { cleanWhiteboardTitle } from '@/lib/whiteboard-title';
 import { getWhiteboardReviewCrop, getWhiteboardReviewDetailBudget } from '@/lib/whiteboard-photo-detail';
+import { ANNUAL_LEAVE_PRESETS, buildAnnualLeaveTitle, getHalfDayPart, stripHalfDayPrefix } from '@/lib/annual-leave-part';
 
 type ScheduleType = 'meeting' | 'business_trip' | 'internal' | 'leave' | 'unclassified';
 
@@ -37,6 +38,7 @@ interface AnalyzedSchedule {
   is_urgent: boolean | undefined;
   is_todo: boolean;
   absence_type: AbsenceType;
+  annual_leave_part?: 'am' | 'pm';
   confidence: number;
   source_text: string;
   warnings: string[];
@@ -50,6 +52,11 @@ interface AnalyzedSchedule {
   outside_photo_month: boolean;
   person_labels: string[];
   attendee_member_ids: string[];
+  /** Only the trusted analysis response may suggest IDs; the live roster validates them. */
+  suggested_attendee_member_ids?: string[];
+  /** Observed alias/body retained when a reviewer removes a suggested binding. */
+  leave_title_baseline?: string;
+  leave_title_from_members?: boolean;
   attendee_baseline_ids: string[];
   existing_attendee_names: string[];
   spelling_suggestion?: string;
@@ -59,6 +66,25 @@ interface AnalyzedSchedule {
   /** A structural merge is not evidence for a reusable spelling correction. */
   skip_correction_memory?: boolean;
 }
+
+const selectedLeaveNames = (draft: AnalyzedSchedule, members: TeamMember[]) => [...new Set(draft.attendee_member_ids
+  .map((id) => members.find((member) => member.id === id)?.display_name.trim() ?? '').filter(Boolean))].join(', ');
+const semanticLeaveTitle = (title: string) => /^(?:휴|휴가|연|연차|반차|오전\s*반차|오후\s*반차)$/u.test(stripHalfDayPrefix(title).trim());
+
+/** The title is editable; only an explicit/validated selection supplies real names. */
+const applyLeaveTitle = (draft: AnalyzedSchedule, members: TeamMember[]): AnalyzedSchedule => {
+  if (draft.schedule_type !== 'leave') return draft;
+  const part = draft.absence_type === 'annual' ? draft.annual_leave_part : undefined;
+  const title = draft.leave_title_from_members
+    ? selectedLeaveNames(draft, members) || draft.leave_title_baseline || draft.title
+    : draft.title;
+  return {
+    ...draft,
+    annual_leave_part: part,
+    title: part ? semanticLeaveTitle(title) ? ANNUAL_LEAVE_PRESETS[part].prefix : buildAnnualLeaveTitle(title, part) : title,
+    ...(part ? { start_time: ANNUAL_LEAVE_PRESETS[part].start_time, end_time: ANNUAL_LEAVE_PRESETS[part].end_time } : {}),
+  };
+};
 
 interface WhiteboardWrapReview {
   id: string;
@@ -116,6 +142,7 @@ const getWrapReviews = (drafts: AnalyzedSchedule[]): WhiteboardWrapReview[] => {
       || (first.end_date && second.end_date && first.end_date !== second.end_date)
       || (first.schedule_type !== 'unclassified' && second.schedule_type !== 'unclassified' && first.schedule_type !== second.schedule_type)
       || (first.schedule_type === 'leave' && second.schedule_type === 'leave' && first.absence_type !== second.absence_type)
+      || (first.annual_leave_part !== second.annual_leave_part)
       || (first.is_urgent !== undefined && second.is_urgent !== undefined && first.is_urgent !== second.is_urgent)) {
       mergeError = '시간·유형 등 입력 내용이 서로 다릅니다. 내용을 맞추거나 각각 유지해 주세요.';
     }
@@ -293,12 +320,63 @@ export default function WhiteboardImportModal({ onClose, initialMonth, existingS
   const photoExistingSchedules = getPhotoExistingSchedules(existingSchedules, drafts.map((draft) => draft.date));
   const knownNames = teamMembers.map((member) => member.display_name);
   const normalizeComparableTitle = (value: string) => value.normalize('NFKC').replace(/^(?:회의|출장|내부일정|휴가|연차|조퇴|외출)\s*[)）]\s*/u, '').replace(/\s+/gu, ' ').trim().toLocaleLowerCase('ko-KR');
+  const inheritedInactiveLeave = (draft: AnalyzedSchedule, schedules = photoExistingSchedules) => {
+    if (draft.schedule_type !== 'leave' || draft.annual_leave_part || getHalfDayPart(draft.title) || draft.suggested_attendee_member_ids?.length) return null;
+    const retained = draft.attendee_baseline_ids.filter((id) => draft.attendee_member_ids.includes(id)
+      && !teamMembers.some((member) => member.id === id && member.active !== false));
+    if (!retained.length) return null;
+    const namedObservation = cleanWhiteboardTitle(draft.original_title, { personLabels: draft.person_labels, knownNames }).removedNames.length > 0
+      || draft.person_labels.some((name) => Boolean(name) && draft.source_text.includes(name));
+    if (!namedObservation) return null;
+    const matches = schedules.filter((row) => row.schedule_type === 'leave' && row.date === draft.date
+      && (row.absence_type ?? 'annual') === draft.absence_type && !getHalfDayPart(row.title)
+      && retained.every((id) => row.attendee_member_ids?.includes(id))
+      && (normalizeComparableTitle(row.title) === normalizeComparableTitle(draft.source_text)
+        || normalizeComparableTitle(row.title) === normalizeComparableTitle(draft.original_title)));
+    return matches.length === 1 ? matches[0] : null;
+  };
   const compareSchedule = (draft: AnalyzedSchedule, schedules = photoExistingSchedules, preserveAttendees = false): WhiteboardDraftComparison => {
-    const comparable = { ...draft, attendee_member_ids: teamMembersAvailable && !preserveAttendees ? draft.attendee_member_ids : undefined };
+    const comparable = { ...draft, attendee_member_ids: teamMembersAvailable && (!preserveAttendees || Boolean(draft.suggested_attendee_member_ids?.length)) ? draft.attendee_member_ids : undefined };
     if (draft.grouped_leave_days?.length && draft.schedule_type === 'leave') {
       const overlap = checkWhiteboardLeavePeriod(comparable, existingSchedules);
       if (overlap?.kind === 'duplicate') return { status: 'duplicate', matched: overlap.matched, changedFields: [], ambiguous: false };
       return { status: 'new', matched: null, changedFields: [], ambiguous: false, periodConflict: overlap?.kind };
+    }
+    if (draft.schedule_type === 'leave') {
+      const historical = inheritedInactiveLeave(draft, schedules);
+      if (historical) {
+        // A retained historical ID cannot be inserted anew. One exact named
+        // source may still edit its original full-day record explicitly.
+        const comparison = compareWhiteboardSchedule(comparable, [{ ...historical, title: draft.title, attendee_member_ids: draft.attendee_member_ids }]);
+        const participantChanged = JSON.stringify([...new Set(historical.attendee_member_ids ?? [])].sort()) !== JSON.stringify([...new Set(draft.attendee_member_ids)].sort());
+        const titleChanged = normalizeComparableTitle(historical.title) !== normalizeComparableTitle(draft.title);
+        const changedFields = [...(titleChanged ? ['일정 제목'] : []), ...comparison.changedFields, ...(participantChanged ? ['참석 팀원'] : [])];
+        return { status: changedFields.length ? 'changed' : 'duplicate', matched: historical, changedFields, ambiguous: false };
+      }
+      // Verified IDs use the shared person/part matcher directly. Legacy full
+      // memos may retain an old binding only through one exact named source,
+      // never through a generic cleaned word such as "휴가".
+      if (draft.attendee_member_ids.length) return { ...compareWhiteboardSchedule(comparable, schedules), ambiguous: false };
+      const namedObservation = cleanWhiteboardTitle(draft.original_title, { personLabels: draft.person_labels, knownNames }).removedNames.length > 0
+        || draft.person_labels.some((name) => Boolean(name) && draft.source_text.includes(name));
+      const exactSource = schedules.filter((row) => row.schedule_type === 'leave' && row.date === draft.date && (
+        normalizeComparableTitle(row.title) === normalizeComparableTitle(draft.source_text)
+        || normalizeComparableTitle(row.title) === normalizeComparableTitle(draft.original_title)
+      ));
+      if (namedObservation && exactSource.length === 1 && !draft.annual_leave_part && !getHalfDayPart(exactSource[0].title)) {
+        const original = exactSource[0];
+        const comparison = compareWhiteboardSchedule(comparable, [{ ...original, title: draft.title }]);
+        const titleChanged = normalizeComparableTitle(original.title) !== normalizeComparableTitle(draft.title);
+        return { ...comparison, matched: comparison.matched ? original : null,
+          status: comparison.matched && titleChanged ? 'changed' : comparison.status,
+          changedFields: titleChanged ? ['일정 제목', ...comparison.changedFields] : comparison.changedFields, ambiguous: false };
+      }
+      const candidates = schedules.filter((row) => !row.attendee_member_ids?.length && !row.owner_member_id);
+      const comparison = compareWhiteboardSchedule(comparable, candidates);
+      const ambiguous = !comparison.matched && schedules.some((row) => row.date === draft.date
+        && (row.attendee_member_ids?.length || row.owner_member_id)
+        && normalizeComparableTitle(row.title) === normalizeComparableTitle(draft.title));
+      return { ...comparison, ambiguous };
     }
     const originalTitleNames = cleanWhiteboardTitle(draft.original_title, { personLabels: draft.person_labels, knownNames }).removedNames;
     const photographedPeople = draft.person_labels.length > 0 || originalTitleNames.length > 0 || cleanWhiteboardTitle(draft.source_text, { knownNames }).removedNames.length > 0;
@@ -386,12 +464,23 @@ export default function WhiteboardImportModal({ onClose, initialMonth, existingS
         const date = typeof schedule.date === 'string' && isWhiteboardDate(schedule.date) ? schedule.date : '';
         const outsideMonth = Boolean(date && !scopeMonths.includes(date.slice(0, 7)));
         const titleResult = cleanWhiteboardTitle(schedule.title ?? '', { personLabels: schedule.person_labels, knownNames });
+        const isAnnualLeave = schedule.schedule_type === 'leave' && schedule.absence_type !== 'early' && schedule.absence_type !== 'outing';
+        const annualPart = isAnnualLeave && (schedule.annual_leave_part === 'am' || schedule.annual_leave_part === 'pm') ? schedule.annual_leave_part : undefined;
+        const requestedIds = schedule.schedule_type === 'leave' ? normalizeAttendeeMemberIds(schedule.suggested_attendee_member_ids) : [];
+        const suggestedIds = teamMembersAvailable
+          ? requestedIds.filter((id) => teamMembers.some((member) => member.id === id && member.active !== false)) : [];
+        const unavailableBinding = requestedIds.length > suggestedIds.length;
+        const observedLabels = Array.isArray(schedule.person_labels) ? schedule.person_labels.filter((name): name is string => typeof name === 'string' && Boolean(name.trim())).map((name) => name.trim()) : [];
+        const observedLeaveBody = annualPart || requestedIds.length
+          ? titleResult.removedNames.join(', ') || observedLabels.join(', ') || stripHalfDayPrefix(schedule.title ?? '')
+          : titleResult.title;
+        const unnamedHalfDay = Boolean(annualPart && !suggestedIds.length && semanticLeaveTitle(observedLeaveBody));
         const wrapChoice = readWrapChoice(schedule.wrap_choice);
         const spellingSuggestion = typeof schedule.spelling_suggestion === 'string' && schedule.spelling_suggestion.trim().length <= 240
           ? cleanWhiteboardTitle(schedule.spelling_suggestion, { personLabels: schedule.person_labels, knownNames }).title : '';
         return {
           id: `${Date.now()}-${index}`,
-          selected: Boolean(titleResult.title && date && !outsideMonth && schedule.requires_confirmation !== true && !wrapChoice),
+          selected: Boolean(titleResult.title && date && !outsideMonth && schedule.requires_confirmation !== true && !wrapChoice && !unavailableBinding && !unnamedHalfDay),
           title: titleResult.title,
           date,
           end_date: typeof schedule.end_date === 'string' && isWhiteboardDate(schedule.end_date) ? schedule.end_date : null,
@@ -401,31 +490,41 @@ export default function WhiteboardImportModal({ onClose, initialMonth, existingS
           is_urgent: undefined,
           is_todo: false,
           absence_type: schedule.absence_type === 'early' || schedule.absence_type === 'outing' ? schedule.absence_type : 'annual',
+          ...(annualPart ? { annual_leave_part: annualPart } : {}),
           confidence: typeof schedule.confidence === 'number' ? schedule.confidence : 0,
           source_text: schedule.source_text ?? '',
-          warnings: [...(Array.isArray(schedule.warnings) ? schedule.warnings : []), ...titleResult.warnings],
-          requires_confirmation: schedule.requires_confirmation === true,
+          warnings: [...(Array.isArray(schedule.warnings) ? schedule.warnings : []), ...titleResult.warnings,
+            ...(unavailableBinding ? ['연결 제안된 팀원을 현재 명부에서 확인할 수 없습니다. 참석 팀원을 직접 확인한 뒤 선택해 주세요.'] : []),
+            ...(unnamedHalfDay ? ['반차 대상 이름을 확인한 뒤 제목이나 참석 팀원을 수정해 주세요.'] : []),
+          ],
+          requires_confirmation: schedule.requires_confirmation === true || unavailableBinding || unnamedHalfDay,
           original_title: schedule.title ?? '',
           original_schedule_type: scheduleTypes.some((type) => type.value === schedule.schedule_type) ? schedule.schedule_type as ScheduleType : 'unclassified',
           is_manual: false,
           ink_color: typeof schedule.ink_color === 'string' ? schedule.ink_color : 'unknown',
           color_confidence: typeof schedule.color_confidence === 'number' ? schedule.color_confidence : 0,
           outside_photo_month: outsideMonth,
-          person_labels: Array.isArray(schedule.person_labels) ? schedule.person_labels.filter((name): name is string => typeof name === 'string') : [],
-          attendee_member_ids: [],
+          person_labels: observedLabels,
+          attendee_member_ids: suggestedIds,
+          ...(suggestedIds.length ? { suggested_attendee_member_ids: suggestedIds, leave_title_from_members: true } : {}),
+          ...(annualPart || requestedIds.length ? { leave_title_baseline: observedLeaveBody, skip_correction_memory: true } : {}),
           attendee_baseline_ids: [],
           existing_attendee_names: [],
           ...(spellingSuggestion && spellingSuggestion !== titleResult.title ? { spelling_suggestion: spellingSuggestion } : {}),
           ...(wrapChoice ? { wrap_choice: wrapChoice, wrap_title_baseline: titleResult.title } : {}),
         };
       });
-      setDrafts(groupConsecutiveWhiteboardLeaves<AnalyzedSchedule>(recognizedDrafts).map((draft) => {
+      setDrafts(groupConsecutiveWhiteboardLeaves<AnalyzedSchedule>(recognizedDrafts).map((observedDraft) => {
+        const draft = applyLeaveTitle({ ...observedDraft, ...(observedDraft.leave_title_baseline && !observedDraft.leave_title_from_members ? { title: observedDraft.leave_title_baseline } : {}) }, teamMembers);
         const comparison = compareSchedule(draft, getPhotoExistingSchedules(existingSchedules, [draft.date]), true);
-        const attendeeIds = normalizeAttendeeMemberIds(comparison.matched?.attendee_member_ids);
+        const matchedIds = normalizeAttendeeMemberIds(comparison.matched?.attendee_member_ids);
+        // A verified photographed alias wins over metadata inheritance. Never
+        // replace it with a different person from an existing title match.
+        const attendeeIds = draft.suggested_attendee_member_ids?.length ? draft.attendee_member_ids : matchedIds;
         return {
           ...draft,
           attendee_member_ids: attendeeIds,
-          attendee_baseline_ids: attendeeIds,
+          attendee_baseline_ids: matchedIds,
           existing_attendee_names: comparison.matched?.attendee_names ?? [],
           warnings: comparison.ambiguous ? [...draft.warnings, '이름을 제외한 제목이 기존 일정과 겹칩니다. 다른 사람의 일정을 덮어쓰지 않도록 새 일정으로 반영할지 확인한 뒤 선택해 주세요.'] : draft.warnings,
           selected: draft.selected && !comparison.ambiguous && !comparison.periodConflict && comparison.status !== 'duplicate',
@@ -442,12 +541,45 @@ export default function WhiteboardImportModal({ onClose, initialMonth, existingS
   const updateDraft = <K extends keyof AnalyzedSchedule>(id: string, key: K, value: AnalyzedSchedule[K]) => {
     setDrafts((current) => current.map((draft) => {
       if (draft.id !== id) return draft;
-      const updated = { ...draft, [key]: value };
-      if (key === 'title') updated.spelling_suggestion = undefined;
+      let updated: AnalyzedSchedule = { ...draft, [key]: value };
+      if (key === 'title') {
+        updated.spelling_suggestion = undefined;
+        updated.leave_title_from_members = false;
+        if (updated.schedule_type === 'leave' && updated.absence_type === 'annual') {
+          const typedPart = getHalfDayPart(updated.title);
+          if (typedPart) { updated.annual_leave_part = typedPart; updated.skip_correction_memory = true; }
+          else if (/^\s*(?:휴가|연차)\s*[)）]/u.test(updated.title)) updated.annual_leave_part = undefined;
+        }
+      }
+      if (key === 'schedule_type' || key === 'absence_type') {
+        if (updated.schedule_type !== 'leave' || updated.absence_type !== 'annual') {
+          updated.annual_leave_part = undefined;
+          if (draft.annual_leave_part) updated.title = semanticLeaveTitle(updated.title)
+            ? updated.schedule_type === 'leave' ? updated.absence_type === 'early' ? '조퇴' : updated.absence_type === 'outing' ? '외출' : '휴가' : ''
+            : stripHalfDayPrefix(updated.title);
+        }
+      }
+      if (key === 'annual_leave_part') {
+        updated.annual_leave_part = updated.schedule_type === 'leave' && updated.absence_type === 'annual' ? updated.annual_leave_part : undefined;
+        updated.title = semanticLeaveTitle(updated.title)
+          ? ANNUAL_LEAVE_PRESETS[updated.annual_leave_part ?? 'full'].prefix
+          : buildAnnualLeaveTitle(updated.title, updated.annual_leave_part ?? 'full');
+        updated.skip_correction_memory = true;
+        if (!updated.annual_leave_part && draft.annual_leave_part) {
+          updated.start_time = ANNUAL_LEAVE_PRESETS.full.start_time;
+          updated.end_time = ANNUAL_LEAVE_PRESETS.full.end_time;
+        }
+      }
+      if (key === 'attendee_member_ids' && updated.schedule_type === 'leave') {
+        updated.leave_title_baseline = draft.leave_title_baseline ?? stripHalfDayPrefix(draft.title);
+        updated.leave_title_from_members = !inheritedInactiveLeave(updated);
+        updated.skip_correction_memory = true;
+      }
+      updated = applyLeaveTitle(updated, teamMembers);
       if (key === 'date') updated.outside_photo_month = !updated.is_manual && Boolean(updated.date && !photoMonths.includes(updated.date.slice(0, 7)));
       const comparison = compareSchedule(updated);
       if (updated.wrap_choice || comparison.status === 'duplicate' || comparison.periodConflict === 'same-person-overlap') updated.selected = false;
-      else if (!updated.requires_confirmation && !comparison.periodConflict && (key === 'attendee_member_ids' || key === 'is_urgent')) updated.selected = true;
+      else if (!updated.requires_confirmation && !comparison.periodConflict && (key === 'attendee_member_ids' || key === 'is_urgent' || key === 'annual_leave_part')) updated.selected = true;
       return updated;
     }));
   };
@@ -483,6 +615,7 @@ export default function WhiteboardImportModal({ onClose, initialMonth, existingS
         end_time: first.end_time || second.end_time,
         schedule_type: first.schedule_type === 'unclassified' ? second.schedule_type : first.schedule_type,
         absence_type: first.schedule_type === 'leave' ? first.absence_type : second.absence_type,
+        annual_leave_part: first.annual_leave_part ?? second.annual_leave_part,
         is_urgent: first.is_urgent ?? second.is_urgent,
         is_todo: first.is_todo || second.is_todo,
         person_labels: personLabels,
@@ -502,8 +635,9 @@ export default function WhiteboardImportModal({ onClose, initialMonth, existingS
         requires_confirmation: false,
         skip_correction_memory: true,
       };
-      merged.selected = canSelect(merged);
-      return current.flatMap((draft) => draft.id === first.id ? [merged] : draft.id === second.id ? [] : [draft]);
+      const resolved = applyLeaveTitle(merged, teamMembers);
+      resolved.selected = canSelect(resolved);
+      return current.flatMap((draft) => draft.id === first.id ? [resolved] : draft.id === second.id ? [] : [draft]);
     });
     setError('');
   };
@@ -545,6 +679,10 @@ export default function WhiteboardImportModal({ onClose, initialMonth, existingS
 
   const importSelected = async () => {
     const selected = drafts.filter((draft) => draft.selected && !draft.wrap_choice);
+    if (selected.some((draft) => draft.annual_leave_part && semanticLeaveTitle(draft.title))) {
+      setError('반차 대상 이름을 확인한 뒤 제목이나 참석 팀원을 수정해 주세요.');
+      return;
+    }
     if (selected.some((draft) => compareSchedule(draft).periodConflict === 'same-person-overlap')) {
       setError('같은 팀원의 기존 휴가와 기간이 겹칩니다. 시작 날짜와 종료 날짜를 확인해 주세요.');
       return;
@@ -552,6 +690,11 @@ export default function WhiteboardImportModal({ onClose, initialMonth, existingS
     const actionable = selected.filter((draft) => compareSchedule(draft).status !== 'duplicate');
     if (actionable.length === 0) {
       setError('등록할 일정을 선택해 주십시오.');
+      return;
+    }
+    if (teamMembersAvailable && actionable.some((draft) => compareSchedule(draft).status === 'new'
+      && draft.attendee_member_ids.some((id) => !teamMembers.some((member) => member.id === id && member.active !== false)))) {
+      setError('새 일정에는 현재 명부의 팀원만 선택할 수 있습니다. ‘기존 참석자 · 목록에 없음’ 선택을 해제한 뒤 다시 반영해 주세요.');
       return;
     }
     const validationError = getWhiteboardImportError(actionable.map((draft) => ({
@@ -781,11 +924,14 @@ export default function WhiteboardImportModal({ onClose, initialMonth, existingS
                             <option value="outing">외출</option>
                           </select>
                         )}
+                        {draft.schedule_type === 'leave' && draft.absence_type === 'annual' && <select aria-label="연차 구분" value={draft.annual_leave_part ?? 'full'} onChange={(event) => updateDraft(draft.id, 'annual_leave_part', event.target.value === 'full' ? undefined : event.target.value as 'am' | 'pm')} className={`rounded-xl border px-3 py-2.5 text-xs font-black outline-none focus:ring-2 focus:ring-orange-200 ${scheduleCategoryStyles.leave.filter}`}>
+                          <option value="full">연차</option><option value="am">오전반차</option><option value="pm">오후반차</option>
+                        </select>}
                         <input aria-label={draft.end_date ? '시작 날짜' : '일정 날짜'} type="date" value={draft.date} onChange={(event) => updateDraft(draft.id, 'date', event.target.value)} className="min-w-0 rounded-xl border border-slate-200 bg-white px-3 py-2.5 text-xs font-bold text-slate-700 outline-none focus:border-blue-500" />
                         {draft.end_date && <label className="text-[10px] font-bold text-slate-500">종료 날짜<input aria-label="종료 날짜" type="date" value={draft.end_date} min={draft.date} onChange={(event) => updateDraft(draft.id, 'end_date', event.target.value || null)} className="mt-1 block w-full min-w-0 rounded-xl border border-slate-200 bg-white px-3 py-2.5 text-xs font-bold text-slate-700" /></label>}
                         <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
-                          <input type="time" value={draft.start_time} onChange={(event) => updateDraft(draft.id, 'start_time', event.target.value)} aria-label="시작 시간" className="min-w-0 rounded-xl border border-slate-200 bg-white px-3 py-2.5 text-xs font-bold text-slate-700 outline-none focus:border-blue-500" />
-                          <input type="time" value={draft.end_time} onChange={(event) => updateDraft(draft.id, 'end_time', event.target.value)} aria-label="종료 시간" className="min-w-0 rounded-xl border border-slate-200 bg-white px-3 py-2.5 text-xs font-bold text-slate-700 outline-none focus:border-blue-500" />
+                          <input type="time" value={draft.start_time} readOnly={Boolean(draft.annual_leave_part)} onChange={(event) => updateDraft(draft.id, 'start_time', event.target.value)} aria-label="시작 시간" title={draft.annual_leave_part ? '연차 구분을 바꾸면 시간을 수정할 수 있습니다.' : undefined} className="min-w-0 rounded-xl border border-slate-200 bg-white px-3 py-2.5 text-xs font-bold text-slate-700 outline-none focus:border-blue-500 read-only:bg-slate-100 read-only:text-slate-500" />
+                          <input type="time" value={draft.end_time} readOnly={Boolean(draft.annual_leave_part)} onChange={(event) => updateDraft(draft.id, 'end_time', event.target.value)} aria-label="종료 시간" title={draft.annual_leave_part ? '연차 구분을 바꾸면 시간을 수정할 수 있습니다.' : undefined} className="min-w-0 rounded-xl border border-slate-200 bg-white px-3 py-2.5 text-xs font-bold text-slate-700 outline-none focus:border-blue-500 read-only:bg-slate-100 read-only:text-slate-500" />
                         </div>
                       </div>
                       <button aria-label="이 일정 제외" onClick={() => setDrafts((current) => current.filter((item) => item.id !== draft.id))} className="mt-1 shrink-0 rounded-lg p-1 text-slate-400 hover:bg-red-50 hover:text-red-500"><X size={16} /></button>
@@ -803,6 +949,7 @@ export default function WhiteboardImportModal({ onClose, initialMonth, existingS
                       </div>
                       {(teamMembersLoading || teamMembersError) && <p role={teamMembersError ? 'alert' : 'status'} className={`mt-2 text-xs ${teamMembersError ? 'text-amber-800' : 'text-slate-500'}`}>{teamMembersError || '팀원 목록을 불러오는 중입니다.'}</p>}
                     </fieldset>
+                    {draft.schedule_type === 'leave' && draft.suggested_attendee_member_ids?.some((id) => draft.attendee_member_ids.includes(id)) && <p data-whiteboard-leave-alias className="mt-2 break-words pl-9 text-[11px] font-medium text-orange-800"><span className="font-bold">사진 표기</span> {draft.person_labels.length ? draft.person_labels.join(', ') : draft.original_title} <span aria-hidden="true">→</span> {teamMembers.filter((member) => draft.suggested_attendee_member_ids?.includes(member.id) && draft.attendee_member_ids.includes(member.id)).map((member) => member.display_name).join(', ')}<span className="ml-1 text-orange-700">· 선택한 팀원 확인</span></p>}
                     <div className="mt-3 flex flex-wrap items-center gap-2 pl-9 text-[10px] font-bold">
                       {(() => {
                         if (comparison.status === 'duplicate') return <span className="rounded-lg bg-slate-200 px-2 py-1 text-slate-600">기존 일정과 동일 · 등록 제외</span>;

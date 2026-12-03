@@ -26,6 +26,8 @@ export interface PhotoSchedule {
   spelling_review?: 'confirmed' | 'unclear';
   spelling_suggestion?: string;
   wrap_choice?: WrappedLineChoice;
+  /** Derived from the complete raw handwritten absence line, never an AI flag. */
+  annual_leave_part?: 'am' | 'pm';
 }
 
 export interface PhotoAnalysis {
@@ -101,6 +103,41 @@ const visualLine = (value: string) => value.normalize('NFKC')
   .replace(/^[*★☆•\s]+|[*★☆•\s]+$/gu, '')
   .replace(/[‐‑‒–—−]/gu, '-');
 
+export interface WhiteboardNamedAbsence {
+  alias: string;
+  part: 'am' | 'pm' | 'full' | 'early' | 'outing';
+  title: string;
+  short: boolean;
+}
+
+/** Parse one complete observed memo, not a model-generated title or person list.
+ * Bare 오전/오후 may also describe ordinary work, so only an explicit configured
+ * alias can give those short labels an absence meaning. No alias is expanded. */
+export function readWhiteboardNamedAbsence(sourceText: string, knownAliases?: ReadonlySet<string>): WhiteboardNamedAbsence | null {
+  if (typeof sourceText !== 'string' || /[\r\n]/u.test(sourceText)) return null;
+  let line = sourceText.normalize('NFKC').trim().replace(/[‐‑‒–—−]/gu, '-');
+  const bullets = /^[*★☆•▪●◦○□■▶▷-]+\s*/u;
+  line = line.replace(bullets, '');
+  // Board cells may repeat their day before the memo, with or without a space.
+  line = line.replace(/^(?:(?:\d{4}\s*년\s*)?\d{1,2}\s*월\s*\d{1,2}\s*일?|(?:\d{4}[-/.])?\d{1,2}[-/.]\d{1,2}일?|\d{1,2}(?:일|\.)?)(?:\s+|(?=(?:오전|오후|휴가|연차|조퇴|외출|휴|연)\s*))/u, '');
+  line = line.replace(bullets, '').replace(/\s*[*★☆•▪●◦○□■▶▷]+$/u, '').trim();
+  const match = /^(오전\s*반차|오후\s*반차|휴가|연차|조퇴|외출|오전|오후|휴|연)(?:\s*[-:：)）]\s*|\s+)([\p{L}\p{M}\p{N}_]{1,40})$/u.exec(line);
+  if (!match) return null;
+  const label = match[1].replace(/\s+/gu, '');
+  const alias = match[2];
+  const configured = knownAliases ? [...knownAliases].some((value) => value.normalize('NFKC').trim() === alias) : false;
+  if ((label === '오전' || label === '오후') && !configured) return null;
+  if (!/[\p{L}\p{M}]/u.test(alias) && !configured) return null;
+  const part = label.startsWith('오전') ? 'am' : label.startsWith('오후') ? 'pm'
+    : label === '조퇴' ? 'early' : label === '외출' ? 'outing' : 'full';
+  return {
+    alias, part,
+    title: part === 'am' ? '오전반차' : part === 'pm' ? '오후반차'
+      : label === '휴' ? '휴가' : label === '연' ? '연차' : label,
+    short: ['휴', '연', '오전', '오후'].includes(label),
+  };
+}
+
 // Short staff memos such as "휴-이니셜" are still leave when fading
 // orange ink looks red. Interpret only a complete label, not a word
 // contained in an unrelated title such as "휴가 사용 안내 회의".
@@ -129,7 +166,7 @@ export const validDate = (value: unknown): string | null => {
 
 const validTime = (value: unknown): string | null => /^([01]\d|2[0-3]):[0-5]\d$/u.test(textValue(value)) ? textValue(value) : null;
 
-export const normalizePhotoAnalysis = (value: unknown): PhotoAnalysis => {
+export const normalizePhotoAnalysis = (value: unknown, knownAliases?: ReadonlySet<string>): PhotoAnalysis => {
   const input = record(value);
   if (!Array.isArray(input.schedules)) throw new Error('사진 분석 결과의 일정 목록을 읽지 못했습니다. 다시 분석해 주십시오.');
   const visibleMonths = Array.isArray(input.visible_months) ? input.visible_months.map(record).flatMap((item) => {
@@ -143,7 +180,9 @@ export const normalizePhotoAnalysis = (value: unknown): PhotoAnalysis => {
     const rawTitle = textValue(item.title).replace(/^(?:회의|출장|내부일정|휴가|연차|조퇴|외출)\s*[)）]\s*/u, '').trim();
     const personLabels = normalizeWhiteboardPersonLabels(item.person_labels);
     const sourceText = textValue(item.source_text);
-    const explicitAbsence = readExplicitAbsence(sourceText, personLabels);
+    const namedAbsence = readWhiteboardNamedAbsence(sourceText, knownAliases);
+    const explicitAbsence = namedAbsence ? { title: namedAbsence.title, short: namedAbsence.short, removedNames: [namedAbsence.alias] }
+      : readExplicitAbsence(sourceText, personLabels);
     const cleanedTitle = cleanWhiteboardTitle(rawTitle, { personLabels });
     const title = explicitAbsence?.title ?? cleanedTitle.title;
     if (!title || !sourceText) return [];
@@ -167,7 +206,7 @@ export const normalizePhotoAnalysis = (value: unknown): PhotoAnalysis => {
       warnings.push('기간 일정의 종료일을 확인해 주세요.');
       endDate = null;
     }
-    if (endDate && explicitAbsence?.short) {
+    if (endDate && (namedAbsence || explicitAbsence?.short)) {
       warnings.push('날짜 칸의 짧은 휴가 메모는 하루 일정으로 읽었습니다. 별도 기간 표기가 있으면 확인해 주세요.');
       endDate = null;
     }
@@ -176,8 +215,26 @@ export const normalizePhotoAnalysis = (value: unknown): PhotoAnalysis => {
     const cellLine = typeof item.cell_line === 'number' && Number.isInteger(item.cell_line) && item.cell_line >= 1 && item.cell_line <= 30 ? item.cell_line : undefined;
     const lineLayout = item.line_layout === 'single' || item.line_layout === 'wrapped' || item.line_layout === 'uncertain' ? item.line_layout : undefined;
     const spellingReview = item.spelling_review === 'confirmed' || item.spelling_review === 'unclear' ? item.spelling_review : undefined;
+    const halfDayPart = namedAbsence?.part === 'am' || namedAbsence?.part === 'pm' ? namedAbsence.part : undefined;
+    let startTime = validTime(item.start_time);
+    let endTime = validTime(item.end_time);
+    let requiresConfirmation = false;
+    if (halfDayPart) {
+      const expected = halfDayPart === 'am' ? { start: '09:00', end: '12:00' } : { start: '13:00', end: '18:00' };
+      const hasTimeValue = (value: unknown) => value != null && (typeof value !== 'string' || value.trim() !== '');
+      const invalidTime = (hasTimeValue(item.start_time) && !startTime) || (hasTimeValue(item.end_time) && !endTime);
+      if (invalidTime || (startTime && startTime !== expected.start) || (endTime && endTime !== expected.end)) {
+        warnings.push(`반차 시간 판독을 확인해 주세요. ${halfDayPart === 'am' ? '오전반차' : '오후반차'} 기준 ${expected.start}~${expected.end}로 표시했습니다.`);
+        requiresConfirmation = true;
+      }
+      startTime = expected.start;
+      endTime = expected.end;
+    } else if (explicitAbsence?.title === '반차') {
+      warnings.push('반차의 오전·오후 구분이 불명확합니다. 사진을 확인해 주세요.');
+      requiresConfirmation = true;
+    }
     return [{
-      title, date, end_date: endDate, start_time: validTime(item.start_time), end_time: validTime(item.end_time),
+      title, date, end_date: endDate, start_time: startTime, end_time: endTime,
       schedule_type: scheduleType, absence_type: absenceType, ink_color: inkColor,
       color_confidence: colorConfidence, confidence: score(item.confidence),
       is_urgent: false, source_text: sourceText,
@@ -186,6 +243,8 @@ export const normalizePhotoAnalysis = (value: unknown): PhotoAnalysis => {
       ...(lineLayout ? { line_layout: lineLayout } : {}),
       ...(item.continues_previous === true && lineLayout === 'uncertain' ? { continues_previous: true } : {}),
       ...(spellingReview ? { spelling_review: spellingReview } : {}),
+      ...(halfDayPart ? { annual_leave_part: halfDayPart } : {}),
+      ...(requiresConfirmation ? { requires_confirmation: true } : {}),
     }];
   });
   if (visibleMonths.length === 0) analysisWarnings.push(independentMonthWarning);
@@ -205,7 +264,7 @@ export const buildPhotoPrompt = (currentDate: string, targetMonth: string) => `
 3. 날짜 칸 안에서 실제 필기 줄을 먼저 보고 일정 경계를 정하십시오. 가까운 줄 간격, 들여쓰기·정렬의 연속, 첫 줄이 여백 끝에서 끝남, 이어지는 자연스러운 문구 등 여러 단서가 함께 맞을 때 한 일정입니다. 예: 위에 '방문재활', 바로 아래 이어 쓴 '프로그램 양구 3회기'라면 한 건, 원문에는 두 줄을 보존하고 title에는 줄바꿈 없이 씁니다. 새 시간·번호·글머리표, 크게 벌어진 간격, 다른 색, 별도 휴가 메모는 새 일정의 단서입니다. 날짜나 색만 같다고 합치지 말고, 모호하면 별도 항목으로 전사하되 이어 쓴 배치 단서가 있는 아랫줄만 line_layout=uncertain, continues_previous=true로 표시하십시오. 날짜 칸 안 실제 필기 줄 위치가 뚜렷할 때만 첫 줄의 cell_line을 기입하십시오(날짜 숫자 제외, 한 일정이 두 줄이면 다음 일정의 줄 번호는 2만큼 이동).
    일정마다 source_text에 실제 글씨, 물리적인 줄바꿈, 이름·지역·숫자를 먼저 보존한 뒤 title을 만드십시오. 비슷한 한글 획을 대조하고, 모호한 글씨는 읽히는 부분과 경고를 남기십시오.
 4. 각 일정 제목의 펜 잉크색을 별도로 관찰하여 ink_color와 color_confidence를 기록하십시오. 빨강·진한 분홍은 red, 보라·자주색은 purple로 구분하며 둘 다 회의 색입니다. 주황은 orange입니다. 파랑·남색·하늘색·푸른 청록은 blue 또는 cyan입니다. 초록은 명확한 녹색 획일 때만 green입니다. 푸른색과 녹색이 애매한 청록은 teal로, 판별이 안 되면 unknown으로 기록하십시오. 배경·표선·요일 글씨·옆 일정의 색을 쓰지 말고 일정 글씨의 획을 보십시오. 회의라는 단어가 있어도 그 단어를 근거로 색을 바꾸지 마십시오.
-5. 각 항목 날짜는 해당 칸에 근거해야 합니다. '휴-이니셜', '연-이니셜'처럼 짧은 휴가·연차 메모가 여러 날짜 칸에 각각 적혔다면 글씨가 같아도 칸마다 별도의 하루 일정으로 출력하십시오. 사이에 비어 있는 날짜를 채우거나 여러 날의 기간 일정으로 묶지 마십시오. 다른 월·미래 회차로 반복 확장하지 마십시오. 사진에 없는 일정은 절대로 생성하지 마십시오. 전월·다음 달 날짜가 사진에 명시되어 있을 때만 그 월을 기록하십시오.
+5. 각 항목 날짜는 해당 칸에 근거해야 합니다. '휴-이니셜', '연-이니셜'처럼 짧은 휴가·연차 메모가 여러 날짜 칸에 각각 적혔다면 글씨가 같아도 칸마다 별도의 하루 일정으로 출력하십시오. '오전반차-이니셜', '오후반차-이니셜', 짧은 '오전-이니셜', '오후-이니셜'도 source_text에 실제로 쓰인 약어와 구분 기호를 그대로 남기십시오. '오전/오후'라는 단어만으로 업무를 반차로 확정하거나 사람 표기를 완성하지 마십시오. 반차 기준 시간이나 팀원은 서버에서 별도로 확인하므로 사진에 없는 시간·사람 이름을 채우지 마십시오. 사이에 비어 있는 날짜를 채우거나 여러 날의 기간 일정으로 묶지 마십시오. 다른 월·미래 회차로 반복 확장하지 마십시오. 사진에 없는 일정은 절대로 생성하지 마십시오. 전월·다음 달 날짜가 사진에 명시되어 있을 때만 그 월을 기록하십시오.
 6. title에서 회의), 출장), 내부일정), 휴가) 접두어와 실제 사람 이름·이니셜만 제외하십시오. 예: '휴가-룡'과 '휴-룡'은 title='휴가', person_labels=['룡']; '방문-희,예'는 title='방문', person_labels=['희','예']입니다. 이 예시는 변환 규칙일 뿐 사진에 없는 일정을 만들라는 지시가 아닙니다. '방문재활(홍천) ③-희,예'는 '방문재활(홍천) ③', '학교적응(강릉) 4회기-희'는 '학교적응(강릉) 4회기', '축구 3-2-희'는 '축구 3-2'처럼 회기 숫자·③ 기호·지역·기관명은 반드시 그대로 남깁니다. '-' 뒤를 통째로 지우지 마십시오. '학교적응-강릉'의 강릉이나 '방문-양구'의 양구는 지역이므로 제외하지 않습니다. 사람이름인지 지역인지 모호하면 제목에 보존하고 warnings로 확인을 요청하십시오. person_labels에는 직접 보이는 이름만 분리하고 팀원 ID·참석자를 추정하거나 자동 배정하지 않습니다. 출퇴근·휴가 구분은 absence_type annual/early/outing으로 분리합니다.
 7. date/end_date는 YYYY-MM-DD, 시간은 HH:mm. 없는 날짜·시간은 null. 기간 종료일은 사진에 명시된 경우만 쓰십시오. 표 제목, 요일, 공휴일 이름만 있는 칸, 범례는 일정으로 만들지 마십시오.
 8. 빨강·보라·별표·밑줄·'중요'는 긴급이나 자동 공지를 뜻하지 않습니다. 긴급은 검수 화면에서 사람이 정하므로 is_urgent는 항상 false입니다. '휴-이니셜', '연-이니셜'처럼 명시적인 휴가·연차 메모는 주황·빨강이 애매해도 별도의 휴가 원문으로 남기십시오. 읽기 모호한 글씨·날짜·색상은 confidence를 낮추고 warnings에 확인할 부분을 한국어로 적으십시오.
@@ -293,6 +352,13 @@ const chooseMatchingRow = (before: PhotoSchedule, after: PhotoSchedule): PhotoSc
   const date = picked.date ?? other.date;
   const item: PhotoSchedule = { ...picked, date, is_urgent: false,
     person_labels: picked.person_labels.length ? picked.person_labels : other.person_labels };
+  // Both passes receive fixed half-day hours after raw validation. Equal preset
+  // times must not erase a disagreement that one pass saw before normalization.
+  const halfDayWarnings = [...before.warnings, ...after.warnings].filter((warning) => warning.startsWith('반차 시간 판독을 확인해 주세요.'));
+  if ((before.annual_leave_part || after.annual_leave_part) && halfDayWarnings.length) {
+    item.warnings = [...new Set([...item.warnings, ...halfDayWarnings])];
+    item.requires_confirmation = true;
+  }
   if (picked.date !== date) item.warnings = item.warnings.filter((warning) =>
     warning !== '사진의 날짜를 확인해 주세요.' && !warning.startsWith('사진에서 확인한 월과 날짜('));
   if (!compatibleTiming(before, after)) {

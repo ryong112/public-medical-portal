@@ -145,3 +145,34 @@ test('name evidence is read from the actual memo and not the model alone', () =>
   assert.equal(getWhiteboardLeavePeriodIdentity('연차 안내 회의'), null);
   assert.equal(getWhiteboardLeavePeriodIdentity('휴-춘천', ['춘천']), null);
 });
+
+test('trusted half-day observations are never merged with consecutive full or half leave', () => {
+  for (const half of [
+    { annual_leave_part: 'am' },
+    { annual_leave_part: 'pm' },
+    { title: '오전반차) 슬' },
+    { title: '휴가) 오후반차) 슬' },
+  ]) {
+    const rows = [leave('2026-12-15'), leave('2026-12-16', '슬', half), leave('2026-12-17')];
+    assert.deepEqual(Array.from(groupConsecutiveWhiteboardLeaves(rows)), rows, JSON.stringify(half));
+  }
+  const halfDays = [leave('2026-12-15', '슬', { annual_leave_part: 'am' }), leave('2026-12-16', '슬', { annual_leave_part: 'am' })];
+  assert.deepEqual(Array.from(groupConsecutiveWhiteboardLeaves(halfDays)), halfDays);
+});
+
+test('an ambiguous same-day half observation prevents collapsing the matching full-day observations', () => {
+  const rows = [leave('2026-12-15'), leave('2026-12-16'), leave('2026-12-16', '슬', { annual_leave_part: 'am' })];
+  assert.deepEqual(Array.from(groupConsecutiveWhiteboardLeaves(rows)), rows);
+});
+
+test('the same handwritten alias does not merge different or only partly known member identities', () => {
+  const first = leave('2026-12-15', '슬', { attendee_member_ids: ['member-a'] });
+  const other = leave('2026-12-16', '슬', { attendee_member_ids: ['member-b'] });
+  const unknown = leave('2026-12-16', '슬');
+  assert.deepEqual(Array.from(groupConsecutiveWhiteboardLeaves([first, other])), [first, other]);
+  assert.deepEqual(Array.from(groupConsecutiveWhiteboardLeaves([first, unknown])), [first, unknown]);
+  const same = leave('2026-12-16', '슬', { attendee_member_ids: ['member-a', 'member-a'] });
+  const merged = groupConsecutiveWhiteboardLeaves([first, same]);
+  assert.equal(merged.length, 1);
+  assert.equal(merged[0].end_date, '2026-12-16');
+});

@@ -6,12 +6,18 @@ const test = require('node:test');
 const vm = require('node:vm');
 const ts = require('typescript');
 
-const filename = path.join(__dirname, '..', 'lib', 'whiteboard-import.ts');
-const compiled = ts.transpileModule(readFileSync(filename, 'utf8'), {
-  compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2020 },
-}).outputText;
-const helpers = {};
-vm.runInNewContext(compiled, { exports: helpers, Date, Set, JSON });
+const modules = new Map();
+function load(filename) {
+  if (modules.has(filename)) return modules.get(filename);
+  const exports = {};
+  modules.set(filename, exports);
+  const compiled = ts.transpileModule(readFileSync(filename, 'utf8'), {
+    compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2020 },
+  }).outputText;
+  vm.runInNewContext(compiled, { exports, Date, Set, JSON, require: (specifier) => load(path.resolve(path.dirname(filename), `${specifier}.ts`)) });
+  return exports;
+}
+const helpers = load(path.join(__dirname, '..', 'lib', 'whiteboard-import.ts'));
 const { checkWhiteboardLeavePeriod, compareWhiteboardSchedule, getPhotoExistingSchedules, getWhiteboardImportError, isWhiteboardDate, isWhiteboardTime } = helpers;
 const schedule = (overrides = {}) => ({
   title: '정책결정회의', date: '2026-11-04', end_date: null,
@@ -121,4 +127,64 @@ test('an existing full-day range covering the same chosen team member is exclude
   const result = checkWhiteboardLeavePeriod(draft, [existing]);
   assert.equal(result.kind, 'duplicate');
   assert.equal(result.matched.id, 8);
+});
+
+test('photo full leave matches the same explicit member through a manual owner ID without guessing a name', () => {
+  const draft = schedule({ title: '휴가', schedule_type: 'leave', start_time: null, end_time: null, attendee_member_ids: ['member-a'] });
+  const manual = { ...draft, id: 10, title: '다른 표시 이름', attendee_member_ids: undefined, owner_member_id: 'member-a' };
+  const duplicate = compareWhiteboardSchedule(draft, [manual]);
+  assert.equal(duplicate.status, 'duplicate');
+  assert.equal(duplicate.matched.id, 10);
+  assert.equal(compareWhiteboardSchedule(draft, [{ ...manual, owner_member_id: 'member-b' }]).status, 'new');
+  assert.equal(compareWhiteboardSchedule(draft, [{ ...manual, attendee_member_ids: ['member-b'] }]).status, 'new', 'selected participants override the operator/owner');
+  assert.equal(compareWhiteboardSchedule(draft, [{ ...manual, title: '외출', absence_type: 'outing' }]).status, 'new', 'ID-only matching does not turn another leave kind into annual leave');
+  const period = checkWhiteboardLeavePeriod({ ...draft, end_date: '2026-11-06' }, [{ ...manual, date: '2026-11-03', end_date: '2026-11-07' }]);
+  assert.equal(period.kind, 'duplicate');
+});
+
+test('half leave never targets a full day, the other half or a different identified person', () => {
+  const draft = schedule({ title: '오전반차) 김직원', schedule_type: 'leave', absence_type: 'annual', start_time: '09:00', end_time: '12:00', attendee_member_ids: ['member-a'] });
+  const same = { ...draft, id: 20 };
+  assert.equal(compareWhiteboardSchedule(draft, [same]).status, 'duplicate');
+  assert.equal(compareWhiteboardSchedule({ ...draft, start_time: '09:30' }, [same]).status, 'changed');
+  for (const existing of [
+    { ...same, title: '김직원' },
+    { ...same, title: '오후반차) 김직원' },
+    { ...same, attendee_member_ids: ['member-b'] },
+    { ...same, attendee_member_ids: ['member-a', 'member-b'] },
+    { ...same, attendee_member_ids: undefined, owner_member_id: undefined },
+    { ...same, schedule_type: 'meeting' },
+  ]) {
+    const result = compareWhiteboardSchedule(draft, [existing]);
+    assert.equal(result.status, 'new', JSON.stringify(existing));
+    assert.equal(result.matched, null);
+  }
+  assert.equal(compareWhiteboardSchedule({ ...draft, schedule_type: 'meeting' }, [same]).status, 'new');
+  assert.equal(compareWhiteboardSchedule({ ...draft, title: '김직원' }, [same]).status, 'new', 'a full-day observation cannot update an existing half');
+  assert.equal(compareWhiteboardSchedule({ ...draft, attendee_member_ids: undefined }, [{ ...same, attendee_member_ids: undefined }]).status, 'new', 'half days require stable identity before matching');
+});
+
+test('trusted half metadata protects identity even before the client persists the title prefix', () => {
+  const raw = schedule({ title: '휴가', schedule_type: 'leave', absence_type: 'annual', annual_leave_part: 'am', attendee_member_ids: ['member-a'], start_time: '09:00', end_time: '12:00' });
+  const existing = { ...raw, id: 30, title: '오전반차) 김직원', annual_leave_part: undefined, attendee_member_ids: undefined, owner_member_id: 'member-a' };
+  assert.equal(compareWhiteboardSchedule(raw, [existing]).status, 'duplicate');
+  assert.equal(compareWhiteboardSchedule(raw, [{ ...existing, title: '오후반차) 김직원' }]).status, 'new');
+  assert.equal(compareWhiteboardSchedule(raw, [{ ...existing, title: '김직원' }]).status, 'new');
+  const untrustedFull = { ...raw, annual_leave_part: undefined };
+  assert.equal(compareWhiteboardSchedule(untrustedFull, [existing]).status, 'new');
+});
+
+test('range coverage cannot classify any half as a duplicate of full leave or vice versa', () => {
+  const full = schedule({ title: '휴가', date: '2026-12-15', end_date: '2026-12-17', schedule_type: 'leave', start_time: null, end_time: null, attendee_member_ids: ['one'] });
+  const half = { ...full, title: '오전반차) 김직원' };
+  assert.equal(checkWhiteboardLeavePeriod(full, [{ ...half, id: 40 }]).kind, 'same-person-overlap');
+  assert.equal(checkWhiteboardLeavePeriod(half, [{ ...full, id: 41 }]).kind, 'same-person-overlap');
+  assert.match(getWhiteboardImportError([half]), /반차.*하루/u);
+  assert.equal(getWhiteboardImportError([{ ...half, end_date: half.date }]), null);
+});
+
+test('separate halves remain separate import drafts while a repeated same half is rejected', () => {
+  const draft = schedule({ title: '휴가', schedule_type: 'leave', attendee_member_ids: ['member-a'], annual_leave_part: 'am' });
+  assert.equal(getWhiteboardImportError([draft, { ...draft, annual_leave_part: 'pm' }]), null);
+  assert.match(getWhiteboardImportError([draft, { ...draft }]), /중복/u);
 });

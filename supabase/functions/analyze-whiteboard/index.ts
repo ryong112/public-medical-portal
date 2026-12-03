@@ -2,6 +2,7 @@ import { createClient } from 'npm:@supabase/supabase-js@2.104.0';
 import { buildPhotoPrompt, buildPhotoReviewPrompt, normalizePhotoAnalysis, photoAnalysisSchema, reconcilePhotoAnalyses, relevantSpellingHints, validDate, withSpellingReviewSuggestions, type StoredCorrection } from './analysis.ts';
 import { fetchWithPhotoRetry, getPhotoReviewDetail, isPhotoBase64, PHOTO_MODEL_BUDGET_MS, photoPhaseDeadline } from './request.ts';
 import { authorizeWhiteboardRequest, extractUserBearer, MAX_IMAGE_BASE64_LENGTH, PhotoBodyError, readBoundedPhotoBody } from './access.ts';
+import { attachWhiteboardStaffAliases, readWhiteboardStaffAliases } from './people.ts';
 
 const corsHeaders = {
   'Access-Control-Allow-Origin': '*',
@@ -38,6 +39,7 @@ class AnalysisError extends Error {
 const readPhoto = async (
   apiKey: string, model: string, imageBase64: string, mimeType: string, prompt: string,
   deadline: number, requestSignal: AbortSignal, phase: 'initial' | 'review', reviewDetail?: string,
+  knownAliases?: ReadonlySet<string>,
 ) => {
   const remainingMs = Math.ceil(deadline - performance.now());
   if (remainingMs <= 0) throw new DOMException('Photo analysis stage timed out', 'TimeoutError');
@@ -87,7 +89,7 @@ const readPhoto = async (
   try {
     const analysis = JSON.parse(rawText);
     if (!analysis || !Array.isArray(analysis.schedules)) throw new Error('Missing schedule list');
-    return normalizePhotoAnalysis(analysis);
+    return normalizePhotoAnalysis(analysis, knownAliases);
   } catch {
     throw new AnalysisError('사진 분석 결과를 읽지 못했습니다. 다시 분석해 주십시오.');
   }
@@ -150,6 +152,18 @@ Deno.serve(async (request) => {
     if (claimError) return jsonResponse({ error: '분석 사용량을 확인하지 못했습니다. 잠시 후 다시 시도해 주세요.' }, 503);
     if (!claimed) return jsonResponse({ error: '오늘의 화이트보드 분석 한도에 도달했습니다. 내일 다시 시도해 주십시오.' }, 429);
 
+    const aliases = readWhiteboardStaffAliases(Deno.env.get('WHITEBOARD_STAFF_ALIASES_B64'));
+    const knownAliases = new Set(aliases.keys());
+    // Use the already approved caller. Never put staff names or IDs in the model request.
+    const rosterRequest: Promise<unknown> = aliases.size ? (async () => {
+      try {
+        const { data, error } = await caller.rpc('list_team_members').abortSignal(AbortSignal.any([request.signal, AbortSignal.timeout(2_000)]));
+        return error ? [] : data;
+      } catch {
+        return [];
+      }
+    })() : Promise.resolve([]);
+
     const referenceDate = validDate(currentDate) ?? new Date().toISOString().slice(0, 10);
     const referenceMonth = typeof targetMonth === 'string' && /^\d{4}-(0[1-9]|1[0-2])$/u.test(targetMonth) ? targetMonth : referenceDate.slice(0, 7);
     const prompt = buildPhotoPrompt(referenceDate, referenceMonth);
@@ -178,10 +192,11 @@ Deno.serve(async (request) => {
         if (!hintsSignal.aborted) console.warn('Correction memory is unavailable');
       }
     })();
-    const initialAnalysis = await readPhoto(geminiApiKey, model, imageBase64, mimeType, prompt, initialDeadline, request.signal, 'initial')
+    const initialAnalysis = await readPhoto(geminiApiKey, model, imageBase64, mimeType, prompt, initialDeadline, request.signal, 'initial', undefined, knownAliases)
       .finally(() => { hintsController.abort(); });
     let analysis = initialAnalysis;
     let verified = false;
+    let reviewedSchedules: typeof initialAnalysis.schedules | undefined;
     const spellingHints = relevantSpellingHints(initialAnalysis, storedCorrections);
     const reviewDeadline = photoPhaseDeadline(modelDeadline, 'review', performance.now());
     try {
@@ -189,9 +204,10 @@ Deno.serve(async (request) => {
       const reviewed = await readPhoto(
         geminiApiKey, Deno.env.get('GEMINI_REVIEW_MODEL') || model, imageBase64, mimeType,
         buildPhotoReviewPrompt(referenceDate, referenceMonth, initialAnalysis, spellingHints),
-        reviewDeadline, request.signal, 'review', reviewDetail,
+        reviewDeadline, request.signal, 'review', reviewDetail, knownAliases,
       );
       analysis = reconcilePhotoAnalyses(initialAnalysis, reviewed, spellingHints);
+      reviewedSchedules = reviewed.schedules;
       verified = true;
     } catch (reviewError) {
       console.warn('Photo verification did not complete:', reviewError instanceof Error ? reviewError.name : 'unknown');
@@ -201,7 +217,7 @@ Deno.serve(async (request) => {
     // Its adjusted visible count handles real gaps without reporting joins as missing entries.
     analysis = withSpellingReviewSuggestions(analysis, spellingHints);
     return jsonResponse({
-      schedules: analysis.schedules,
+      schedules: attachWhiteboardStaffAliases(analysis.schedules, aliases, await rosterRequest, initialAnalysis.schedules, reviewedSchedules),
       visible_months: [...new Set(analysis.visible_months.map((item) => item.month))],
       visible_schedule_count: analysis.visible_schedule_count,
       analysis_warnings: [...new Set(analysis.analysis_warnings)],

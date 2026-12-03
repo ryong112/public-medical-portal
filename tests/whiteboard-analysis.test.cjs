@@ -18,7 +18,7 @@ const load = (name, imports = {}) => {
   } });
   return exports;
 };
-const { normalizePhotoAnalysis, relevantSpellingHints, reconcilePhotoAnalyses, flagColorDisagreements, validDate, buildPhotoPrompt, buildPhotoReviewPrompt, withSpellingReviewSuggestions } = load('analysis.ts', {
+const { normalizePhotoAnalysis, readWhiteboardNamedAbsence, relevantSpellingHints, reconcilePhotoAnalyses, flagColorDisagreements, validDate, buildPhotoPrompt, buildPhotoReviewPrompt, withSpellingReviewSuggestions } = load('analysis.ts', {
   './title.ts': load('title.ts'),
   './spelling.ts': load('spelling.ts'),
   './wrapped-lines.ts': load('wrapped-lines.ts'),
@@ -32,6 +32,109 @@ const row = (overrides = {}) => ({
 const photo = (schedules = [row()], overrides = {}) => ({
   visible_months: [{ month: '2026-11', evidence: '2026년 11월' }],
   visible_schedule_count: schedules.length, schedules, analysis_warnings: [], ...overrides,
+});
+
+test('named absence shorthand is a complete single observed line and bare parts need configured exact aliases', () => {
+  const aliases = new Set(['가', '나', 'AB', 'É']);
+  for (const source of ['오전-가', '4 오전-가', '4일 • 오전-가', '★ 2026-11-04 오전-가', '11월 4일 오전-가', '2026년 11월 4일 오전-가', '４일 오전－가']) {
+    const found = readWhiteboardNamedAbsence(source, aliases);
+    assert.equal(found?.alias, '가', source);
+    assert.equal(found?.part, 'am', source);
+    assert.equal(found?.title, '오전반차', source);
+  }
+  assert.equal(readWhiteboardNamedAbsence('오후:나', aliases)?.part, 'pm');
+  assert.equal(readWhiteboardNamedAbsence('오전-AB', aliases)?.alias, 'AB');
+  assert.equal(readWhiteboardNamedAbsence('오후-E\u0301', aliases)?.alias, 'É');
+  for (const source of ['오전-가', '오후-나', '오후-보고', '오전12', '오전가', '오후-가,나', '오전-가 나', '오전-가\n오후-나', '회의 오전-가', '오후-나 보고서', '12']) {
+    assert.equal(readWhiteboardNamedAbsence(source), null, source);
+  }
+  for (const source of ['오후-보고', '오전12', '오전가', '오후-가,나', '오전-가 나', '오전-가\n오후-나', '회의 오전-가', '오후-나 보고서']) assert.equal(readWhiteboardNamedAbsence(source, aliases), null, source);
+});
+
+test('complete named absence labels preserve full, half, early and outing semantics without alias expansion', () => {
+  for (const [source, part, title] of [
+    ['휴가-가', 'full', '휴가'], ['휴-가', 'full', '휴가'], ['연차:가', 'full', '연차'], ['18연 - 가', 'full', '연차'],
+    ['오전반차-가', 'am', '오전반차'], ['오후 반차 : 나', 'pm', '오후반차'], ['조퇴-가', 'early', '조퇴'], ['외출-나', 'outing', '외출'],
+  ]) {
+    const found = readWhiteboardNamedAbsence(source);
+    assert.equal(found?.alias, /나/u.test(source) ? '나' : '가');
+    assert.equal(found?.part, part, source);
+    assert.equal(found?.title, title, source);
+  }
+  assert.equal(readWhiteboardNamedAbsence('휴가 사용 안내 회의'), null);
+  assert.equal(readWhiteboardNamedAbsence('연-2026'), null);
+  assert.equal(readWhiteboardNamedAbsence('오후-12', new Set(['12']))?.alias, '12');
+  assert.equal(readWhiteboardNamedAbsence('오후12', new Set(['12'])), null);
+});
+
+test('only trusted raw half-day marks set canonical part, fixed hours and a single-date annual leave cell', () => {
+  const aliases = new Set(['가', '나']);
+  for (const [source_text, title, part, start, end, alias] of [
+    ['4 오전-가', '오전반차', 'am', '09:00', '12:00', '가'],
+    ['4 오후-나', '오후반차', 'pm', '13:00', '18:00', '나'],
+    ['4 오전반차-가', '오전반차', 'am', '09:00', '12:00', '가'],
+  ]) {
+    const result = normalizePhotoAnalysis(photo([row({ title: '임의 업무', source_text, ink_color: 'blue', absence_type: 'outing', annual_leave_part: 'forged', person_labels: ['다'], end_date: '2026-11-08' })]), aliases).schedules[0];
+    assert.equal(result.title, title);
+    assert.equal(result.annual_leave_part, part);
+    assert.equal(result.schedule_type, 'leave');
+    assert.equal(result.absence_type, 'annual');
+    assert.equal(result.start_time, start);
+    assert.equal(result.end_time, end);
+    assert.equal(result.end_date, null);
+    assert.deepEqual(Array.from(result.person_labels), [alias]);
+    assert.equal(result.source_text, source_text);
+    assert.match(result.warnings.join(' '), /하루 일정/);
+  }
+});
+
+test('model-only half-day claims, invented people and generic afternoon work are not trusted as shorthand', () => {
+  for (const source_text of ['업무 협의회', '오후-보고', '오전12', '오전-가']) {
+    const result = normalizePhotoAnalysis(photo([row({ title: '오전반차', source_text, annual_leave_part: 'am', person_labels: ['가'] })])).schedules[0];
+    assert.equal(result.annual_leave_part, undefined, source_text);
+    assert.equal(result.schedule_type, 'internal', source_text);
+    assert.equal(result.start_time, null, source_text);
+    assert.equal(result.end_time, null, source_text);
+  }
+});
+
+test('conflicting or unclear read times require confirmation while preserving canonical half-day hours', () => {
+  const aliases = new Set(['가']);
+  for (const [start_time, end_time] of [['11:00', '12:00'], ['09:00', '17:00'], ['25:00', '12:00'], [900, null]]) {
+    const result = normalizePhotoAnalysis(photo([row({ title: '오전', source_text: '오전-가', start_time, end_time })]), aliases).schedules[0];
+    assert.equal(result.start_time, '09:00');
+    assert.equal(result.end_time, '12:00');
+    assert.equal(result.requires_confirmation, true);
+    assert.match(result.warnings.join(' '), /반차 시간 판독/);
+  }
+  const normal = normalizePhotoAnalysis(photo([row({ source_text: '오전-가', start_time: '09:00', end_time: '12:00' })]), aliases).schedules[0];
+  assert.equal(normal.requires_confirmation, undefined);
+  const unclear = normalizePhotoAnalysis(photo([row({ title: '반차', source_text: '반차-가' })])).schedules[0];
+  assert.equal(unclear.annual_leave_part, undefined);
+  assert.equal(unclear.requires_confirmation, true);
+  assert.match(unclear.warnings.join(' '), /오전·오후 구분/);
+});
+
+test('a fixed-time normalization warning survives choosing the cleaner second pass', () => {
+  const aliases = new Set(['가']);
+  const first = normalizePhotoAnalysis(photo([row({ source_text: '오전-가', start_time: '11:00', confidence: 0.5 })]), aliases);
+  const second = normalizePhotoAnalysis(photo([row({ source_text: '오전-가', start_time: null, confidence: 0.95 })]), aliases);
+  for (const [a, b] of [[first, second], [second, first]]) {
+    const result = reconcilePhotoAnalyses(a, b).schedules[0];
+    assert.equal(result.annual_leave_part, 'am');
+    assert.equal(result.start_time, '09:00');
+    assert.equal(result.requires_confirmation, true);
+    assert.match(result.warnings.join(' '), /반차 시간 판독/);
+  }
+});
+
+test('raw shorthand prompt instructions neither carry aliases nor ask the model to expand people or preset times', () => {
+  const prompt = buildPhotoPrompt('2026-12-03', '2026-12');
+  assert.match(prompt, /오전-이니셜/);
+  assert.match(prompt, /오후-이니셜/);
+  assert.match(prompt, /실제로 쓰인 약어와 구분 기호를 그대로/);
+  assert.match(prompt, /사진에 없는 시간·사람 이름을 채우지 마십시오/);
+  assert.doesNotMatch(prompt, /09:00~12:00|13:00~18:00|knownAliases|member_id/);
 });
 
 test('visible ink controls category even when the title suggests a meeting or old category suggests a trip', () => {

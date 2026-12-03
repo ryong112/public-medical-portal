@@ -185,7 +185,7 @@ const photoFixture = (days) => modelFixture(days.map((day) => ({
   person_labels: ['슬'], warnings: [],
 })));
 
-const invokeFixture = async (responses, reviewDetailBase64, corrections) => {
+const invokeFixture = async (responses, reviewDetailBase64, corrections, people = {}) => {
   const events = [];
   const modelBodies = [];
   const modules = Object.fromEntries(['title.ts', 'spelling.ts', 'wrapped-lines.ts'].map((name) => [`./${name}`, moduleFrom(name)]));
@@ -193,8 +193,13 @@ const invokeFixture = async (responses, reviewDetailBase64, corrections) => {
     assert.ok(Object.hasOwn(modules, id));
     return modules[id];
   } });
+  const peopleModule = moduleFrom('people.ts', { TextDecoder, atob, require: (id) => {
+    assert.equal(id, './analysis.ts');
+    return analysisModule;
+  } });
   const accessModule = moduleFrom('access.ts', { TextDecoder });
   const env = new Map([['SUPABASE_URL', url], ['SUPABASE_ANON_KEY', 'public'], ['SUPABASE_SERVICE_ROLE_KEY', 'privileged'], ['GEMINI_API_KEY', 'synthetic']]);
+  if (people.aliases) env.set('WHITEBOARD_STAFF_ALIASES_B64', Buffer.from(JSON.stringify(people.aliases)).toString('base64'));
   let handler;
   moduleFrom('index.ts', {
     console: { warn() {}, error() {} },
@@ -203,6 +208,7 @@ const invokeFixture = async (responses, reviewDetailBase64, corrections) => {
     require: (id) => {
       if (id === './analysis.ts') return analysisModule;
       if (id === './access.ts') return accessModule;
+      if (id === './people.ts') return peopleModule;
       if (id === './request.ts') return {
         ...helpers,
         fetchWithPhotoRetry: (input, init, _fetcher, _pause, policy) => fetchWithPhotoRetry(input, init, async (_input, options) => {
@@ -217,7 +223,9 @@ const invokeFixture = async (responses, reviewDetailBase64, corrections) => {
       return { createClient(_url, key) {
         if (key !== 'privileged') return {
           auth: { getUser: async () => ({ data: { user: { id: 'synthetic' } } }) },
-          rpc: async () => ({ data: true }),
+          rpc: (name) => name === 'list_team_members' ? {
+            abortSignal: async () => { events.push('active-roster'); return { data: people.roster ?? [] }; },
+          } : Promise.resolve({ data: true }),
         };
         const query = {
           select: () => query,
@@ -280,4 +288,49 @@ test('Edge handler sends a contextual hint only to the existing second read and 
   assert.equal(body.schedules.length, 1);
   assert.equal(body.schedules[0].title, source);
   assert.equal(body.schedules[0].spelling_suggestion, spelling);
+});
+
+const syntheticRoster = [
+  { id: '11111111-1111-4111-8111-111111111111', display_name: '박가람' },
+  { id: '22222222-2222-4222-8222-222222222222', display_name: '김소리' },
+];
+const aliasFixture = { aliases: { 람: '박가람', 소: '김소리', 리: '김소리' }, roster: syntheticRoster };
+const aliasRow = (source_text, date = '2026-12-18') => ({
+  title: source_text, source_text, date, ink_color: 'red', color_confidence: 0.96, confidence: 0.94,
+  warnings: [], person_labels: [], absence_type: 'annual',
+});
+
+test('approved OCR maps visible leave shorthand to a unique active team ID without sending the roster to the model', async () => {
+  const fixture = [aliasRow('오전-람'), aliasRow('오후-소', '2026-12-21'), aliasRow('휴-리', '2026-12-22'), aliasRow('오후-보고서', '2026-12-23')];
+  const { status, body, modelBodies, events } = await invokeFixture([modelFixture(fixture), modelFixture(fixture)], undefined, [], aliasFixture);
+  assert.equal(status, 200);
+  assert.equal(events.filter((event) => event === 'active-roster').length, 1);
+  const [am, pm, full, work] = body.schedules;
+  assert.deepEqual([am.annual_leave_part, am.schedule_type, am.absence_type, am.start_time, am.end_time, am.suggested_attendee_member_ids],
+    ['am', 'leave', 'annual', '09:00', '12:00', [syntheticRoster[0].id]]);
+  assert.deepEqual([pm.annual_leave_part, pm.start_time, pm.end_time, pm.suggested_attendee_member_ids],
+    ['pm', '13:00', '18:00', [syntheticRoster[1].id]]);
+  assert.deepEqual(full.suggested_attendee_member_ids, [syntheticRoster[1].id]);
+  assert.equal(full.annual_leave_part, undefined);
+  assert.notEqual(work.schedule_type, 'leave');
+  assert.equal(work.suggested_attendee_member_ids, undefined);
+  const requestText = JSON.stringify(modelBodies);
+  for (const member of syntheticRoster) {
+    assert.ok(!requestText.includes(member.display_name));
+    assert.ok(!requestText.includes(member.id));
+  }
+});
+
+test('alias matching requires two agreeing reads and never chooses between people with the same active name', async () => {
+  const am = aliasRow('오전-람');
+  const pm = aliasRow('오후-람');
+  const disagreement = await invokeFixture([modelFixture([am]), modelFixture([pm])], undefined, [], aliasFixture);
+  assert.equal(disagreement.status, 200);
+  assert.ok(disagreement.body.schedules.every((item) => !item.suggested_attendee_member_ids && item.requires_confirmation));
+
+  const duplicateRoster = [...syntheticRoster, { id: '33333333-3333-4333-8333-333333333333', display_name: syntheticRoster[0].display_name }];
+  const ambiguous = await invokeFixture([modelFixture([am]), modelFixture([am])], undefined, [], { ...aliasFixture, roster: duplicateRoster });
+  assert.equal(ambiguous.status, 200);
+  assert.equal(ambiguous.body.schedules[0].suggested_attendee_member_ids, undefined);
+  assert.equal(ambiguous.body.schedules[0].requires_confirmation, true);
 });

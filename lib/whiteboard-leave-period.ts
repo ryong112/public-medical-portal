@@ -1,5 +1,6 @@
 import { isWhiteboardDate } from './whiteboard-import';
 import { cleanWhiteboardTitle, normalizeWhiteboardPersonLabels } from './whiteboard-title';
+import { getHalfDayPart } from './annual-leave-part';
 
 export interface WhiteboardLeavePeriodCandidate {
   title: string;
@@ -9,6 +10,9 @@ export interface WhiteboardLeavePeriodCandidate {
   end_time?: string | null;
   schedule_type: string;
   absence_type?: string;
+  annual_leave_part?: 'am' | 'pm';
+  attendee_member_ids?: readonly string[];
+  owner_member_id?: string | null;
   source_text: string;
   person_labels?: readonly string[];
   confidence?: number;
@@ -80,10 +84,14 @@ export function groupConsecutiveWhiteboardLeaves<T extends WhiteboardLeavePeriod
     const rangeEnd = explicitRange && row.end_date && isWhiteboardDate(row.end_date)
       ? Date.parse(`${row.end_date}T00:00:00Z`) / millisecondsPerDay
       : day;
-    const eligible = dateMatches && !row.start_time && !row.end_time && !explicitRange && !row.is_manual
+    const halfDay = row.annual_leave_part === 'am' || row.annual_leave_part === 'pm'
+      || Boolean(getHalfDayPart(row.title.replace(/^\s*(?:휴가|연차)\s*[)）]\s*/u, '')));
+    const eligible = !halfDay && dateMatches && !row.start_time && !row.end_time && !explicitRange && !row.is_manual
       && !row.outside_photo_month && !row.requires_confirmation
       && (row.confidence === undefined || row.confidence >= 0.75);
-    const key = JSON.stringify([kind, observation.person]);
+    const participantIds = [...new Set((row.attendee_member_ids ?? []).filter((id) => typeof id === 'string' && id.trim()).map((id) => id.trim()))].sort();
+    const identityIds = participantIds.length ? participantIds : row.owner_member_id?.trim() ? [row.owner_member_id.trim()] : [];
+    const key = JSON.stringify([kind, observation.person, identityIds]);
     const entry = { index, day, rangeEnd, eligible };
     if (observed.has(key)) observed.get(key)?.push(entry);
     else observed.set(key, [entry]);
