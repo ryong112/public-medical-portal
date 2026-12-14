@@ -110,7 +110,10 @@ test('dashboard exposes a seven-day hub, noninteractive category legend and dire
   assert.equal((html.match(/data-dashboard-context=/g) ?? []).length, 3);
   assert.equal((html.match(/data-context-carousel-capacity=/g) ?? []).length, 3);
   assert.match(html, /data-context-count[^>]*>예정 1명</);
-  assert.doesNotMatch(html, /data-week-autoplay-control|일시정지|일시중지/);
+  const week = html.slice(html.indexOf('data-dashboard-week='));
+  assert.match(week, /data-dashboard-week-date=/);
+  assert.doesNotMatch(week, /data-week-autoplay-control|일시정지|일시중지/);
+  assert.match(html, /aria-label="구름 애니메이션 일시정지"/);
   assert.match(html, /주간 일정/);
   assert.match(html, /이번 달 휴가/);
   assert.match(html, /할 일/);

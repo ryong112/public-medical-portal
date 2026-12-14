@@ -1,7 +1,9 @@
 'use client';
 
 import { useEffect, useMemo, useRef, useState, type FormEvent, type KeyboardEvent } from 'react';
-import { CalendarDays, Files, Folder, FolderOpen, GripVertical, LayoutDashboard, LoaderCircle, Plus, RefreshCw, Search, X } from 'lucide-react';
+import { CalendarDays, ChevronDown, Files, Folder, FolderOpen, GripVertical, LayoutDashboard, LoaderCircle, Plus, RefreshCw, Search, X } from 'lucide-react';
+import { useDisplayToggle } from './use-display-toggle';
+import styles from './document-sidebar.module.css';
 import CategoryActions from './category-actions';
 
 interface DocumentSidebarProps {
@@ -23,16 +25,45 @@ interface DocumentSidebarProps {
   onRefresh: () => void;
 }
 
-function folderStyle(name: string, date: string | null) {
-  if (/회의록/.test(name)) return 'bg-violet-100 text-violet-600';
-  if (date || /회의/.test(name)) return 'bg-blue-100 text-blue-600';
-  if (/공유/.test(name)) return 'bg-teal-100 text-teal-700';
-  return 'bg-amber-100 text-amber-600';
-}
 const normalize = (text: string) => text.normalize('NFKC').toLowerCase().replace(/\s+/gu, '');
-const navStyle = (active: boolean) => `flex min-h-11 items-center justify-center gap-1.5 whitespace-nowrap rounded-xl px-3 text-[15px] font-bold transition-colors ${active
-  ? 'bg-blue-600 text-white shadow-sm'
-  : 'bg-slate-100 text-slate-800 hover:bg-slate-200 hover:text-slate-950'}`;
+
+// Keep adjacent folders in their saved order for both drag and Alt+Arrow.
+function folderSections(folders: DocumentSidebarProps['categories'], searching: boolean) {
+  const rows = folders.map(({ id, name }) => {
+    const label = name.replace(/^\s*\d{2}(?:\d{2})?년(?:도)?\s*/u, '');
+    const topic = normalize(label).replace(/\([^()]*\)$/u, '');
+    const meeting = /회의(?:록)?$/u.test(topic) || topic === '공공어린이재활운영단';
+    return { id, name, label: meeting ? label : name, meeting };
+  });
+  if (searching || !rows.some(row => row.meeting)) {
+    return [{ heading: null, items: rows.map(row => ({ ...row, label: row.name })) }];
+  }
+
+  const sections: { heading: string; items: typeof rows }[] = [];
+  const labels = new Set<string>();
+  const duplicates = new Set<string>();
+  for (const { label } of rows) {
+    if (labels.has(label)) duplicates.add(label);
+    labels.add(label);
+  }
+  for (const row of rows) {
+    // Keep the year visible when different years have the same meeting name.
+    if (duplicates.has(row.label)) row.label = row.name;
+    const heading = row.meeting ? '회의·운영 자료' : '공유 자료';
+    const current = sections.at(-1);
+    if (current?.heading === heading) current.items.push(row);
+    else sections.push({ heading, items: [row] });
+  }
+  return sections;
+}
+
+function FolderLabel({ label }: { label: string }) {
+  const note = label.match(/^(.+?)\s*(\([^()]+\))$/u);
+  return <span className={styles.label}>
+    {note ? <>{note[1]}<span className={styles.note}>{note[2]}</span></> : label}
+  </span>;
+}
+
 const iconStyle = 'grid size-9 shrink-0 place-items-center rounded-lg text-slate-600 hover:bg-slate-200 hover:text-slate-950 disabled:opacity-50';
 
 export default function DocumentSidebar({
@@ -43,6 +74,8 @@ export default function DocumentSidebar({
   const filterInput = useRef<HTMLInputElement>(null);
   const createInput = useRef<HTMLInputElement>(null);
   const [filter, setFilter] = useState('');
+  const [largeText, toggleLargeText] = useDisplayToggle('portal-folder-large-text');
+  const [collapsed, setCollapsed] = useState<Set<number>>(new Set());
   const [draft, setDraft] = useState('');
   const [createError, setCreateError] = useState('');
   const [orderError, setOrderError] = useState('');
@@ -61,6 +94,11 @@ export default function DocumentSidebar({
   }, [files]);
   const needle = normalize(filter);
   const shown = needle ? categories.filter(({ name }) => normalize(name).includes(needle)) : categories;
+  const sections = folderSections(shown, Boolean(needle)).map(section => ({
+    ...section,
+    closed: Boolean(!needle && section.heading && collapsed.has(section.items[0].id)),
+  }));
+  const visible = sections.flatMap(({ closed, items }) => closed ? [] : items);
   const allSelected = view === 'files' && selectedCategory === '전체';
   const busy = saving || reordering || loading;
   const showCounts = files.length > 0 || (!loading && !loadError);
@@ -82,7 +120,8 @@ export default function DocumentSidebar({
       else onClose();
     }
     if (event.key === 'Tab') {
-      const controls = [...event.currentTarget.querySelectorAll<HTMLElement>('button:enabled,input:enabled')];
+      const controls = [...event.currentTarget.querySelectorAll<HTMLElement>('button:enabled,input:enabled')]
+        .filter(control => !control.closest('[hidden]'));
       const first = controls[0], last = controls.at(-1);
       if (event.shiftKey && event.target === first) { event.preventDefault(); last?.focus(); }
       if (!event.shiftKey && event.target === last) { event.preventDefault(); first?.focus(); }
@@ -122,92 +161,112 @@ export default function DocumentSidebar({
     <aside
       aria-label="문서 분류"
       onKeyDown={drawerKeys}
-      className={`absolute inset-y-0 left-0 z-50 flex w-[min(23rem,95vw)] shrink-0 flex-col overflow-x-hidden border-r border-slate-300 bg-white text-slate-900 shadow-xl transition-transform duration-200 motion-reduce:transition-none xl:visible xl:relative xl:inset-auto xl:z-auto xl:w-[clamp(19rem,21vw,24rem)] xl:translate-x-0 xl:shadow-none ${open ? 'translate-x-0' : 'invisible -translate-x-full'}`}
+      className={`absolute inset-y-0 left-0 z-50 flex w-[min(23rem,95vw)] shrink-0 flex-col overflow-x-hidden border-r border-[#e1e7e6] bg-white text-slate-900 shadow-xl transition-transform duration-200 motion-reduce:transition-none xl:visible xl:relative xl:inset-auto xl:z-auto xl:w-[clamp(20rem,22vw,23rem)] xl:translate-x-0 xl:shadow-none ${open ? 'translate-x-0' : 'invisible -translate-x-full'}`}
     >
-      <nav aria-label="주요 화면" className="flex shrink-0 items-center gap-2 border-b border-slate-200 p-2 xl:p-3">
-        <button type="button" onClick={() => { onHome(); onClose(); }} aria-current={view === 'dashboard' ? 'page' : undefined} className={navStyle(view === 'dashboard')}>
-          <LayoutDashboard size={18} aria-hidden="true" />홈
+      <nav aria-label="주요 화면" className={styles.nav}>
+        <button type="button" onClick={() => { onHome(); onClose(); }} aria-current={view === 'dashboard' ? 'page' : undefined}>
+          <LayoutDashboard size={17} aria-hidden="true" />홈
         </button>
-        <button type="button" aria-label="🏠 전체 문서 보기" aria-current={allSelected ? 'page' : undefined} className={`flex-1 ${navStyle(allSelected)}`}
+        <button type="button" aria-label="🏠 전체 문서 보기" aria-current={allSelected ? 'page' : undefined}
           onClick={() => { setFilter(''); onFolder('전체'); onClose(); }}>
-          <Files size={18} aria-hidden="true" /><span>전체 문서<span className="hidden sm:inline"> 보기</span></span>
-          {showCounts && <span className={`ml-0.5 rounded-md px-1.5 py-0.5 text-[13px] tabular-nums ${allSelected ? 'bg-white/15' : 'bg-white text-blue-800'}`}>{files.length.toLocaleString('ko-KR')}</span>}
+          <Files size={17} aria-hidden="true" />전체 문서
+          {showCounts && <span>{files.length.toLocaleString('ko-KR')}</span>}
         </button>
-        <button ref={closeButton} type="button" aria-label="분류 메뉴 닫기" onClick={onClose} className={`${iconStyle} xl:hidden`}><X size={20} /></button>
+        <button ref={closeButton} type="button" aria-label="분류 메뉴 닫기" onClick={onClose} className="xl:hidden!"><X size={20} /></button>
       </nav>
 
-      <div className="flex min-h-0 flex-1 flex-col px-3">
-        <div className="flex shrink-0 items-center gap-2 px-1 pt-2 pb-1">
-          <h2 className="text-[18px] font-extrabold tracking-tight text-slate-950">문서 분류</h2>
-          <span className="text-base font-bold tabular-nums text-blue-700">{needle ? `${shown.length} / ` : ''}{categories.length}</span>
-          <button type="button" aria-label="분류 새로고침" title="분류 새로고침" onClick={() => { setOrderError(''); onRefresh(); }} disabled={busy} className={`ml-auto ${iconStyle}`}>
-            <RefreshCw className={loading ? 'animate-spin motion-reduce:animate-none' : ''} size={15} />
+      <div className={styles.library} data-large={largeText || undefined}>
+        <div className={styles.heading}>
+          <h2>문서 분류</h2>
+          <span>{needle ? `${shown.length} / ` : ''}{categories.length}</span>
+          <button type="button" aria-pressed={largeText} className={styles.textToggle} onClick={toggleLargeText}>큰 글씨</button>
+          <button type="button" aria-label="분류 새로고침" title="분류 새로고침" onClick={() => { setOrderError(''); onRefresh(); }} disabled={busy} className={iconStyle}>
+            <RefreshCw className={loading ? 'animate-spin motion-reduce:animate-none' : ''} size={16} />
           </button>
         </div>
-        <div className="mb-2 flex shrink-0 items-center gap-2 rounded-lg border border-slate-300 bg-slate-50 pl-3 pr-1 text-slate-500 focus-within:border-blue-500 focus-within:ring-2 focus-within:ring-blue-100">
+        <div className={styles.search}>
           <Search size={16} className="shrink-0" aria-hidden="true" />
           <input ref={filterInput} aria-label="분류 검색" placeholder="분류 검색" autoComplete="off" value={filter} onChange={(event) => setFilter(event.target.value)}
-            className="h-10 min-w-0 flex-1 text-base font-medium text-slate-900 outline-none placeholder:text-slate-500 xl:text-[15px]" />
+            className="h-9 min-w-0 flex-1 text-base font-medium text-slate-900 outline-none placeholder:text-slate-500 xl:text-[15px]" />
           {filter && <button className={iconStyle} type="button" aria-label="분류 검색어 지우기" onClick={() => { setFilter(''); filterInput.current?.focus(); }}><X size={16} /></button>}
         </div>
         {(loadError || orderError) && <p role="alert" className="mb-2 max-h-24 shrink-0 overflow-auto rounded-lg bg-amber-50 p-3 text-sm text-amber-900 [overflow-wrap:anywhere]">{loadError || orderError}</p>}
-        <div className="-mx-1 min-h-0 flex-1 divide-y divide-slate-100 overflow-y-auto overscroll-contain px-1 pb-1 [scrollbar-width:thin]" aria-busy={loading || reordering}>
-          {shown.map(({ id, name }, index) => {
-            const active = view === 'files' && selectedCategory === name;
-            const count = counts.get(name) ?? 0;
-            const date = meetingDate(name);
-            const canOrder = !busy && !needle && !loadError && shown.length > 1;
-            return (
-              <div key={id} draggable={canOrder}
-                onDragStart={(event) => {
-                  if (!canOrder) { event.preventDefault(); return; }
-                  event.dataTransfer.effectAllowed = 'move';
-                  event.dataTransfer.setData('application/x-portal-category', String(id));
-                  setDragId(id);
-                }}
-                onDragEnd={() => { setDragId(null); setDropId(null); }}
-                onDragOver={(event) => {
-                  if (dragId === null || !canOrder) return;
-                  event.preventDefault();
-                  event.dataTransfer.dropEffect = 'move';
-                  setDropId(id);
-                }}
-                onDrop={(event) => {
-                  event.preventDefault();
-                  setDragId(null);
-                  setDropId(null);
-                  if (dragId !== null && event.dataTransfer.getData('application/x-portal-category') === String(dragId)) void reorder(dragId, id);
-                }}
-                className={`group flex items-center gap-1 ${active ? 'rounded-xl bg-blue-50 ring-1 ring-inset ring-blue-300' : 'hover:rounded-xl hover:bg-slate-50'} ${dragId === id ? 'opacity-40' : dropId === id ? 'ring-2 ring-blue-500' : ''}`}
-              >
-                <button type="button" aria-label={`📁 ${name}`} title={name} aria-current={active ? 'page' : undefined}
-                  aria-describedby={`folder-detail-${id}`}
-                  aria-keyshortcuts={canOrder ? 'Alt+ArrowUp Alt+ArrowDown' : undefined}
-                  onClick={() => { onFolder(name); onClose(); }}
-                  onKeyDown={(event) => {
-                    if (!canOrder || !event.altKey || !['ArrowUp', 'ArrowDown'].includes(event.key)) return;
-                    event.preventDefault();
-                    const target = shown[index + (event.key === 'ArrowUp' ? -1 : 1)];
-                    if (target) void reorder(id, target.id);
-                  }}
-                  className={`flex min-h-12 min-w-0 flex-1 items-center gap-2.5 rounded-lg py-2 pl-1 [@media(max-height:820px)]:min-h-11 [@media(max-height:820px)]:py-1.5 text-left text-base tracking-[-0.025em] [@media(min-height:920px)]:min-h-14 [@media(min-width:1600px)]:text-[17px] focus-visible:outline-blue-600 ${active ? 'font-bold text-blue-800' : 'font-bold text-[#182943]'}`}
-                >
-                  <span id={`folder-detail-${id}`} className="sr-only">{[showCounts && `문서 ${count}개`, date].filter(Boolean).join(' · ')}</span>
-                  <span aria-hidden="true" className={`relative grid size-8 shrink-0 place-items-center rounded-[9px] ${active ? 'bg-blue-600 text-white' : folderStyle(name, date)}`}>
-                    {active ? <FolderOpen size={20} /> : <Folder size={19} fill="currentColor" strokeWidth={1.5} />}
-                    {canOrder && <GripVertical size={20} className="absolute size-full cursor-grab rounded-[inherit] bg-slate-200 p-1.5 text-slate-700 opacity-0 group-hover:opacity-100" />}
-                  </span>
-                  <span className="min-w-0 flex-1">
-                    <span className="line-clamp-2 break-keep leading-[1.32] [overflow-wrap:anywhere]">{name}</span>
-                    {date && <span className="mt-1 flex w-fit max-w-full items-center gap-1 rounded-md bg-blue-50 px-1.5 py-0.5 text-[13px] font-bold leading-tight text-blue-800 2xl:text-sm">
-                      <CalendarDays size={14} className="shrink-0" />{date}
-                    </span>}
-                  </span>
-                  {showCounts && <span className={`min-w-7 shrink-0 rounded-lg px-1 py-0.5 text-center text-sm font-bold tabular-nums ${active ? 'bg-blue-600 text-white' : 'bg-slate-100 text-slate-700'}`}>{count.toLocaleString('ko-KR')}</span>}
+        <div className={styles.list} aria-busy={loading || reordering}>
+          {sections.map(({ heading, items, closed }) => {
+            if (!items.length) return null;
+            const key = items[0].id;
+            const SectionIcon = closed ? Folder : FolderOpen;
+            return <div key={key} className={styles.section}>
+              {heading && <h3 className={styles.sectionTitle} data-shared={heading === '공유 자료' || undefined}>
+                <button type="button" aria-expanded={!closed} aria-controls={`folders-${key}`} disabled={Boolean(needle)}
+                  onClick={() => setCollapsed(previous => {
+                    const next = new Set(previous);
+                    if (closed) next.delete(key);
+                    else next.add(key);
+                    return next;
+                  })}>
+                  <SectionIcon size={19} aria-hidden="true" />
+                  {heading}
+                  {!needle && <ChevronDown className={styles.chevron} size={18} aria-hidden="true" />}
                 </button>
-                <CategoryActions name={name} onRename={(nextName) => onRename(id, nextName)} onDelete={() => onDelete(id, name)} />
+              </h3>}
+              <div id={`folders-${key}`} hidden={closed}>
+                {items.map(({ id, name, label }) => {
+                  const active = view === 'files' && selectedCategory === name;
+                  const count = counts.get(name) ?? 0;
+                  const date = meetingDate(name);
+                  const canOrder = !busy && !needle && !loadError && visible.length > 1;
+                  return (
+                    <div key={id} draggable={canOrder}
+                      data-scheduled={Boolean(date) || undefined} data-selected={active || undefined}
+                      onDragStart={(event) => {
+                        if (!canOrder) { event.preventDefault(); return; }
+                        event.dataTransfer.effectAllowed = 'move';
+                        event.dataTransfer.setData('application/x-portal-category', String(id));
+                        setDragId(id);
+                      }}
+                      onDragEnd={() => { setDragId(null); setDropId(null); }}
+                      onDragOver={(event) => {
+                        if (dragId === null || !canOrder) return;
+                        event.preventDefault();
+                        event.dataTransfer.dropEffect = 'move';
+                        setDropId(id);
+                      }}
+                      onDrop={(event) => {
+                        event.preventDefault();
+                        setDragId(null);
+                        setDropId(null);
+                        if (dragId !== null && event.dataTransfer.getData('application/x-portal-category') === String(dragId)) void reorder(dragId, id);
+                      }}
+                      className={`group ${styles.entry} ${dragId === id ? 'opacity-40' : dropId === id ? 'ring-2 ring-teal-600' : ''}`}
+                    >
+                      <button type="button" aria-label={`📁 ${name}`} title={name} aria-current={active ? 'page' : undefined}
+                        aria-describedby={`folder-detail-${id}`}
+                        aria-keyshortcuts={canOrder ? 'Alt+ArrowUp Alt+ArrowDown' : undefined}
+                        onClick={() => { onFolder(name); onClose(); }}
+                        onKeyDown={(event) => {
+                          if (!canOrder || !event.altKey || !['ArrowUp', 'ArrowDown'].includes(event.key)) return;
+                          event.preventDefault();
+                          const index = visible.findIndex(row => row.id === id);
+                          const target = visible[index + (event.key === 'ArrowUp' ? -1 : 1)];
+                          if (target) void reorder(id, target.id);
+                        }}
+                        className={styles.folder}
+                      >
+                        <span id={`folder-detail-${id}`} className="sr-only">{[showCounts && `문서 ${count}개`, date].filter(Boolean).join(' · ')}</span>
+                        {canOrder && <GripVertical className={styles.grip} size={15} aria-hidden="true" />}
+                        <span className={styles.description}>
+                          <FolderLabel label={label} />
+                          {date && <span className={styles.date}><CalendarDays size={13} aria-hidden="true" />{date}</span>}
+                        </span>
+                        {showCounts && <span className={styles.count}>{count.toLocaleString('ko-KR')}</span>}
+                      </button>
+                      <CategoryActions name={name} onRename={(nextName) => onRename(id, nextName)} onDelete={() => onDelete(id, name)} />
+                    </div>
+                  );
+                })}
               </div>
-            );
+            </div>;
           })}
           {!shown.length && !loadError && <p role="status" className="px-2 py-4 text-center text-sm text-slate-600">
             {loading ? '분류를 불러오는 중…' : needle ? '일치하는 분류가 없습니다.' : '등록된 분류가 없습니다.'}
@@ -215,15 +274,15 @@ export default function DocumentSidebar({
         </div>
       </div>
 
-      <form aria-label="새 분류 추가" className="shrink-0 border-t border-slate-200 bg-white p-3" onSubmit={(event) => void create(event)}>
+      <form aria-label="새 분류 추가" className="shrink-0 border-t border-[#e6ebea] bg-white px-3 py-2.5 2xl:p-4" onSubmit={(event) => void create(event)}>
         <div className="flex items-center gap-2">
           <input ref={createInput} aria-label="새 분류 이름" placeholder="새 분류 이름" maxLength={200} autoComplete="off" value={draft} readOnly={saving}
             onKeyDown={(event) => {
               if (event.key === 'Enter' && (event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229)) event.preventDefault();
             }}
             onChange={(event) => { setDraft(event.target.value); setCreateError(''); }}
-            className="h-11 min-w-0 flex-1 rounded-lg border border-slate-300 bg-slate-50 px-3 text-base font-medium text-slate-900 outline-none placeholder:text-slate-500 focus:border-blue-500 focus:ring-2 focus:ring-blue-100 xl:text-[15px]" />
-          <button type="submit" disabled={busy || Boolean(loadError)} aria-label="분류 추가" className="flex h-11 shrink-0 items-center gap-1 rounded-lg bg-blue-600 px-3 text-sm font-bold text-white hover:bg-blue-700 disabled:opacity-50">
+            className="h-10 min-w-0 flex-1 rounded-lg border border-slate-200 bg-white px-3 text-base font-medium text-slate-900 outline-none placeholder:text-slate-500 focus:border-teal-600 focus:ring-2 focus:ring-teal-50 xl:text-[15px]" />
+          <button type="submit" disabled={busy || Boolean(loadError)} aria-label="분류 추가" className="flex h-10 shrink-0 items-center gap-1 rounded-lg bg-[#087466] px-3 text-sm font-semibold text-white hover:bg-teal-800 disabled:opacity-50">
             {saving ? <LoaderCircle size={16} className="animate-spin motion-reduce:animate-none" /> : <Plus size={16} />}추가
           </button>
         </div>

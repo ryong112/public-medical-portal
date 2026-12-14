@@ -126,7 +126,7 @@ export default function WeeklyDayTile({ date, today, items, dayLabel, holidayNam
           const category = getScheduleCategory(schedule);
           return <span key={slot} className={styles.row} data-week-schedule-id={schedule.id} data-week-clone={slot >= visibleCount ? 'true' : undefined}>
             <i className={`${styles.rowDot} ${scheduleCategoryStyles[category].dot}`} />
-            {schedule.start_time && <span className={`${styles.rowTime} ${scheduleCategoryStyles[category].time}`}>{schedule.start_time.slice(0, 5)}</span>}
+            {schedule.start_time && <span className={styles.rowTime}>{schedule.start_time.slice(0, 5)}</span>}
             <span className={styles.title}>{cleanTitle(schedule.title)}</span>
           </span>;
         })}

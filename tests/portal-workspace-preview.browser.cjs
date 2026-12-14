@@ -22,7 +22,7 @@ const createSchedule = (id, date, title, schedule_type, values = {}) => ({
 const schedules = [
   createSchedule(10, today, '지역 연계 간담회', 'internal', { start_time: '14:00', end_time: '15:00', location: '본관 2층 회의실', linked_file_ids: [21] }),
   createSchedule(11, today, '내년도 운영계획 초안 확인', 'general', { start_time: '16:00', end_time: '17:00', is_todo: true }),
-  createSchedule(12, today, '연차 · 이서현', 'leave', { owner_name: teammate.display_name, owner_member_id: teammate.id, attendee_member_ids: [teammate.id], start_time: null, end_time: null, absence_type: 'annual' }),
+  createSchedule(12, today, '연차 · 이서현', 'leave', { owner_name: teammate.display_name, owner_member_id: teammate.id, attendee_member_ids: [teammate.id], start_time: null, end_time: null, absence_type: 'meetings' }),
   createSchedule(13, '2026-11-26', '방문재활 사례 회의', 'meeting', { owner_name: teammate.display_name, owner_member_id: teammate.id, is_notice: true, location: '재활센터 교육실', start_time: '13:30', end_time: '14:30' }),
   createSchedule(14, '2026-11-27', '지역 협력기관 현장 방문', 'business_trip', { start_time: '09:30', end_time: null, location: '협력기관' }),
   createSchedule(15, '2026-11-30', '월간 실적 취합', 'internal'),
@@ -72,10 +72,67 @@ const capture = async (page, name) => {
 
 async function previewHome(page, label, size) {
   const sidebar = page.getByRole('complementary', { name: '문서 분류', exact: true });
+  const banner = page.locator('[data-dashboard-root] > header');
+  const photo = banner.locator('img').first();
+  const sky = banner.locator('img').last();
+  const motion = banner.getByRole('button', { name: /구름 애니메이션/ });
+  assert.equal(await photo.evaluate(async (image) => {
+    await image.decode();
+    const url = new URL(image.currentSrc);
+    return url.origin === location.origin && url.searchParams.get('url') === '/hospital-front.jpg'
+      && image.naturalWidth > 0 && image.getAnimations().length === 0;
+  }), true, 'the local hospital facade loads and stays still');
+  assert.equal(await sky.isVisible(), false, 'reduced motion leaves just the original photograph');
+  assert.equal(await motion.isVisible(), false);
+  await page.emulateMedia({ reducedMotion: 'no-preference' });
+  await motion.waitFor();
+  const frame = () => sky.evaluate(async (image) => {
+    await image.decode();
+    const [animation] = image.getAnimations();
+    await animation.ready;
+    return getComputedStyle(image).transform;
+  });
+  const waitForDrift = async () => {
+    const initial = await frame();
+    await page.waitForFunction(previous =>
+      getComputedStyle(document.querySelector('[data-dashboard-root] > header img:last-child')).transform !== previous, initial);
+  };
+  await waitForDrift();
+  await motion.click();
+  const paused = await frame();
+  await page.waitForTimeout(170);
+  assert.equal(await frame(), paused, 'pause freezes the clouds in place');
+  await motion.click();
+  await waitForDrift();
+  await page.mouse.move(1, 1);
   if (label === 'pc') {
-    await sidebar.getByRole('button', { name: '📁 26년 팀회의', exact: true }).getByText('12', { exact: true }).waitFor();
+    const firstCount = sidebar.getByRole('button', { name: '📁 26년 팀회의', exact: true }).getByText('12', { exact: true });
+    await firstCount.hover();
+    assert.ok(await firstCount.isVisible(), 'counts remain readable on hover');
+    await page.mouse.move(1, 1);
     const foldersShown = sidebar.getByRole('button', { name: /^📁 /u });
     assert.equal(await foldersShown.count(), folders.length);
+    assert.deepEqual(await sidebar.getByRole('heading', { level: 3 }).allTextContents(), ['회의·운영 자료', '공유 자료']);
+    const visibleNames = () => foldersShown.evaluateAll((rows) => rows.map((row) => row.title));
+    const names = folders.map(([name]) => name);
+    assert.deepEqual(await visibleNames(), names);
+    const search = sidebar.getByLabel('분류 검색', { exact: true });
+    const meetings = sidebar.getByRole('button', { name: '회의·운영 자료' });
+    await meetings.click();
+    assert.deepEqual(await visibleNames(), names.slice(6), 'only the five shared folders remain');
+    await search.fill('26년 정책');
+    assert.equal(await foldersShown.count(), 1);
+    assert.equal(await foldersShown.first().getAttribute('aria-keyshortcuts'), null);
+    assert.ok((await foldersShown.first().innerText()).includes('26년 정책결정회의'));
+    await search.clear();
+    assert.equal(await firstCount.isVisible(), false, 'clearing search restores collapsed sections');
+    await meetings.click();
+    const shared = sidebar.getByRole('button', { name: '공유 자료', exact: true });
+    await shared.click();
+    assert.deepEqual(await visibleNames(), names.slice(0, 6), 'the biweekly group belongs with the meetings');
+    await shared.click();
+    await shared.blur();
+    await page.mouse.move(1, 1);
     assert.equal(await sidebar.getByText(/^12월 \d+일.+예정$/u).count(), 3);
     await page.evaluate(() => document.fonts.ready);
     assert.equal(await foldersShown.evaluateAll((rows) => rows.every((row) =>
@@ -101,7 +158,58 @@ async function previewHome(page, label, size) {
     await page.evaluate(() => document.fonts.ready);
     await page.screenshot(output('home-wide'));
     await sidebar.screenshot(output('folders'));
+    await banner.screenshot(output('banner'));
+    const large = sidebar.getByRole('button', { name: '큰 글씨' });
+    await large.click();
+    assert.ok(await sidebar.getByText('팀회의', { exact: true }).first().evaluate(node => parseFloat(getComputedStyle(node).fontSize) >= 20));
+    await page.mouse.move(1, 1);
+    await sidebar.screenshot(output('folders-large'));
+    await large.click();
+    await large.blur();
+    assert.ok(await sidebar.getByRole('button', { name: '📁 여러공유파일' }).evaluate((button) =>
+      button.getBoundingClientRect().bottom <= button.closest('[aria-busy]').getBoundingClientRect().bottom + 1
+    ), 'all eleven folders fit on a wide desktop');
     await page.setViewportSize(size);
+  } else {
+    await page.getByRole('button', { name: '분류 메뉴', exact: true }).click();
+    await sidebar.getByRole('button', { name: '분류 메뉴 닫기' }).waitFor();
+    await sidebar.screenshot(output('folders-mobile'));
+    assert.ok(await sidebar.getByRole('button', { name: '📁 여러공유파일' }).evaluate((button) =>
+      button.getBoundingClientRect().bottom <= button.closest('[aria-busy]').getBoundingClientRect().bottom + 1
+    ), 'all eleven folders fit on a 390px phone');
+    await sidebar.getByRole('button', { name: '분류 메뉴 닫기' }).click();
+  }
+}
+
+async function verifyFolderOrder(page) {
+  const sidebar = page.getByRole('complementary', { name: '문서 분류', exact: true });
+  const folder = (name) => sidebar.getByRole('button', { name: '📁 ' + name, exact: true });
+  const rows = sidebar.getByRole('button', { name: /^📁 /u });
+  const order = () => rows.evaluateAll((buttons) => buttons.map((item) => item.title));
+  const mock = categories.map((item) => ({ ...item }));
+  const endpoint = '**/rest/v1/categories?*';
+  await page.route(endpoint, async (route) => {
+    const req = route.request();
+    if (req.method() === 'PATCH') {
+      const id = new URL(req.url()).searchParams.get('id');
+      const category = mock.find((item) => 'eq.' + item.id === id);
+      category.order_index = req.postDataJSON().order_index;
+      return route.fulfill({ json: [category] });
+    }
+    return route.fulfill({ json: [...mock].sort((a, b) => a.order_index - b.order_index) });
+  });
+  try {
+    const original = await order();
+    const [first, second] = original.slice(5, 7);
+    const ready = () => sidebar.locator('[aria-busy="false"]').waitFor();
+    await folder(first).press('Alt+ArrowDown');
+    await ready();
+    assert.deepEqual((await order()).slice(5, 7), [second, first], 'Alt+Down crosses a section heading');
+    await folder(first).dragTo(folder(second));
+    await ready();
+    assert.deepEqual(await order(), original, 'dragging across sections restores the document order');
+  } finally {
+    await page.unroute(endpoint);
   }
 }
 
@@ -162,6 +270,7 @@ async function verify(browser, label, size) {
     throw error;
   }
   await previewHome(page, label, size);
+  if (label === 'pc') await verifyFolderOrder(page);
   await dashboard.getByRole('button', { name: '오늘 일정 등록', exact: true }).click();
   const form = page.locator('dialog[open]');
   assert.equal(await form.getByLabel('일정 날짜', { exact: true }).inputValue(), today);

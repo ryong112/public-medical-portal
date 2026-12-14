@@ -1,0 +1,68 @@
+.scene {
+  position: absolute;
+  z-index: -1;
+  inset: 0 0 0 auto;
+  width: min(57%, 58vh, 640px, calc(100% - 355px));
+  overflow: hidden;
+  pointer-events: none;
+}
+
+/* Anchor the crop to the facade, keeping both layers in the original 3:2 coordinates. */
+.photo {
+  position: absolute;
+  width: 100%;
+  top: 53%;
+  transform: translateY(-53%);
+  opacity: .86;
+  mask-image: linear-gradient(to right, transparent 12%, #0004 25%, #000e 48%, #000 62%);
+}
+.photo img { width: 100%; height: auto; }
+.sky {
+  position: absolute;
+  inset: 0;
+  /* Fade into the still sky just above the antennas and roof. */
+  mask-image: linear-gradient(to bottom, black 35%, transparent 39%);
+  animation: drift 26s ease-in-out -9s infinite alternate;
+}
+.sky[data-paused] { animation-play-state: paused; }
+@keyframes drift {
+  from { transform: translateX(0); }
+  to { transform: translateX(12%); }
+}
+
+.motion {
+  position: absolute;
+  right: 10px;
+  bottom: 10px;
+  display: grid;
+  place-items: center;
+  width: 30px;
+  height: 30px;
+  border: 1px solid #fff9;
+  background: #ffffffdb;
+  color: #244852;
+  box-shadow: 0 1px 6px #30484b33;
+  border-radius: 50%;
+  pointer-events: auto;
+}
+.motion:hover, .motion:focus-visible { color: #00594f; background: white; }
+@media (max-height: 820px) {
+  .scene { width: min(57%, 410px, calc(100% - 355px)); }
+}
+@media (max-height: 720px) {
+  .scene { width: min(410px, calc(100% - 416px)); }
+}
+@container dashboard (max-width: 710px) {
+  .scene { width: min(60%, 265px, calc(100% - 166px)); height: 74px; }
+  .photo { mask-image: linear-gradient(to right, transparent 12%, #000 53%); }
+  .motion { right: 5px; bottom: 5px; width: 26px; height: 26px; }
+  .motion svg { width: 12px; }
+}
+@media (max-height: 720px) {
+  @container dashboard (max-width: 710px) {
+    .scene { width: min(60%, 218px, calc(100% - 148px)); height: 61px; }
+  }
+}
+@media (prefers-reduced-motion: reduce), print {
+  .sky, .motion { display: none; animation: none; }
+}

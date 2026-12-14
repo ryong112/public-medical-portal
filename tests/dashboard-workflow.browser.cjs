@@ -29,7 +29,7 @@ const sparseFixtures = [
   event(22, 'internal', '농아인협회 MOU관련-룡', { date: '2026-11-13', start_time: null, end_time: null }),
   event(23, 'leave', '휴가-희', { date: '2026-11-13', start_time: null, end_time: null, absence_type: 'annual' }),
 ];
-const viewports = [{ width: 1920, height: 1080 }, { width: 1366, height: 768 }, { width: 1366, height: 640 }, { width: 1024, height: 768 }, { width: 390, height: 844 }, { width: 320, height: 640 }];
+const viewports = [{ width: 1920, height: 1080 }, { width: 1840, height: 960 }, { width: 1366, height: 768 }, { width: 1366, height: 640 }, { width: 1024, height: 768 }, { width: 390, height: 844 }, { width: 320, height: 640 }];
 
 (async () => {
   const browser = await chromium.launch({ headless: true });
@@ -412,6 +412,8 @@ const viewports = [{ width: 1920, height: 1080 }, { width: 1366, height: 768 }, 
     for (const viewport of viewports) {
       await settleLayout(viewport);
       await assertFits(`normal ${viewport.width}x${viewport.height}`);
+      const nameField = dashboard().getByRole('textbox', { name: '내 일정 기준 이름' }).or(dashboard().getByRole('combobox', { name: '내 일정 기준 이름' }));
+      assert.ok((await nameField.boundingBox()).width >= 56, 'the personal schedule filter has room for a name');
       assert.ok(await legend().getByText('내부일정', { exact: true }).evaluate((element) => parseFloat(getComputedStyle(element).fontSize) >= 12));
       await screenshot(`${viewport.width}x${viewport.height}`);
     }
@@ -496,7 +498,10 @@ const viewports = [{ width: 1920, height: 1080 }, { width: 1366, height: 768 }, 
     assert.equal(await peek().locator('[data-schedule-id="7"]').count(), 1, 'hover reveals the selected date contents');
     const sourceBounds = await hoveredDate.boundingBox();
     const previewBounds = await peek().boundingBox();
-    await page.mouse.move(sourceBounds.x + sourceBounds.width / 2, (sourceBounds.y + sourceBounds.height + previewBounds.y) / 2);
+    const gapY = previewBounds.y < sourceBounds.y
+      ? (previewBounds.y + previewBounds.height + sourceBounds.y) / 2
+      : (sourceBounds.y + sourceBounds.height + previewBounds.y) / 2;
+    await page.mouse.move(sourceBounds.x + sourceBounds.width / 2, gapY);
     await page.waitForTimeout(500);
     assert.equal(await peek().count(), 1, 'slowly crossing the visual gap does not dismiss the preview');
     await peek().hover(); await page.waitForTimeout(500);
