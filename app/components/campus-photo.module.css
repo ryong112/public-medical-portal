@@ -32,20 +32,18 @@
 
 .motion {
   position: absolute;
-  right: 10px;
-  bottom: 10px;
-  display: grid;
-  place-items: center;
-  width: 30px;
-  height: 30px;
-  border: 1px solid #fff9;
-  background: #ffffffdb;
-  color: #244852;
-  box-shadow: 0 1px 6px #30484b33;
-  border-radius: 50%;
+  inset: 0 0 0 28%;
+  border: 0;
+  background: transparent;
+  cursor: pointer;
   pointer-events: auto;
 }
-.motion:hover, .motion:focus-visible { color: #00594f; background: white; }
+.motion:focus-visible {
+  outline: 2px solid #103c4c;
+  outline-offset: -5px;
+  box-shadow: inset 0 0 0 3px white;
+  border-radius: 14px;
+}
 @media (max-height: 820px) {
   .scene { width: min(57%, 410px, calc(100% - 355px)); }
 }
@@ -55,8 +53,6 @@
 @container dashboard (max-width: 710px) {
   .scene { width: min(60%, 265px, calc(100% - 166px)); height: 74px; }
   .photo { mask-image: linear-gradient(to right, transparent 12%, #000 53%); }
-  .motion { right: 5px; bottom: 5px; width: 26px; height: 26px; }
-  .motion svg { width: 12px; }
 }
 @media (max-height: 720px) {
   @container dashboard (max-width: 710px) {

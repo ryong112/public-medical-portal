@@ -38,10 +38,10 @@ export interface PortalDesktopActionsProps {
   notificationControl?: ReactNode;
 }
 
-const focusClass = 'focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-teal-600';
-const utilityClass = `flex size-9 shrink-0 items-center justify-center rounded-lg text-slate-600 transition-colors hover:bg-slate-100 hover:text-teal-800 ${focusClass}`;
-const externalClass = `flex h-9 items-center gap-1 whitespace-nowrap rounded-lg px-2 text-sm font-medium text-slate-600 transition-colors hover:bg-slate-100 hover:text-slate-950 ${focusClass}`;
-const adminActionClass = `flex min-h-10 w-full items-center gap-2.5 rounded-lg px-3 py-2 text-left text-sm font-semibold text-slate-700 transition-colors hover:bg-slate-100 ${focusClass}`;
+const focusClass = 'focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-teal-200';
+const utilityClass = `flex size-9 shrink-0 items-center justify-center rounded-lg text-slate-200 transition-colors hover:bg-white/10 hover:text-white ${focusClass}`;
+const externalClass = `flex h-9 items-center gap-1 whitespace-nowrap rounded-lg px-2 text-sm font-medium text-slate-200 transition-colors hover:bg-white/10 hover:text-white ${focusClass}`;
+const adminActionClass = `flex min-h-10 w-full items-center gap-2.5 rounded-lg px-3 py-2 text-left text-sm font-semibold text-slate-700 transition-colors hover:bg-slate-100 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-teal-700`;
 export default function PortalDesktopActions(props: PortalDesktopActionsProps) {
   const adminMenu = useRef<HTMLDetailsElement>(null);
 
@@ -71,8 +71,8 @@ export default function PortalDesktopActions(props: PortalDesktopActionsProps) {
   };
   const navigationClass = (selected: boolean) =>
     `relative flex h-10 shrink-0 items-center gap-2 whitespace-nowrap rounded-lg px-2.5 text-[15px] font-semibold transition-colors 2xl:px-3 ${focusClass} ${selected
-      ? 'bg-teal-50 text-teal-800'
-      : 'text-slate-800 hover:bg-slate-100 hover:text-teal-800'}`;
+      ? 'bg-teal-100 text-teal-950'
+      : 'text-slate-50 hover:bg-white/10 hover:text-white'}`;
   const calendarSelected = props.currentView === 'calendar';
   const externalCalendarSelected = props.currentView === 'external_calendar';
 
@@ -113,14 +113,14 @@ export default function PortalDesktopActions(props: PortalDesktopActionsProps) {
           <MessageCircle size={17} aria-hidden="true" />
           <span>정보공유방</span>
           {props.hasUnread && !props.isChatOpen && (
-            <span className="absolute right-0 top-1 h-1.5 w-1.5 rounded-full bg-amber-300 ring-2 ring-white">
+            <span className="absolute right-0 top-1 h-1.5 w-1.5 rounded-full bg-amber-300 ring-2 ring-[#1c3449]">
               <span className="sr-only">읽지 않은 메시지 있음</span>
             </span>
           )}
         </button>
       </nav>
 
-      <nav className="flex items-center gap-0.5 border-x border-slate-200 px-3" aria-label="외부 업무 링크">
+      <nav className="flex items-center gap-0.5 border-x border-white/25 px-3" aria-label="외부 업무 링크">
         <a
           href="https://docs.google.com/spreadsheets/d/1yz_fMbsVe0__VJWe6F0ObbrV2jvnRotqi03-mrnnZUc/edit?usp=sharing"
           target="_blank"
@@ -130,7 +130,7 @@ export default function PortalDesktopActions(props: PortalDesktopActionsProps) {
           className={externalClass}
         >
           <span>홍보물품 반출대장</span>
-          <ArrowUpRight size={12} className="text-slate-500" aria-hidden="true" />
+          <ArrowUpRight size={12} className="text-slate-300" aria-hidden="true" />
         </a>
         <a
           href="https://docs.google.com/spreadsheets/d/1lDD-otVP5s7h-94deku3hLRF4buztn0lO0MBqzNN17M/edit?usp=sharing"
@@ -141,7 +141,7 @@ export default function PortalDesktopActions(props: PortalDesktopActionsProps) {
           className={externalClass}
         >
           <span>실적공유</span>
-          <ArrowUpRight size={12} className="text-slate-500" aria-hidden="true" />
+          <ArrowUpRight size={12} className="text-slate-300" aria-hidden="true" />
         </a>
       </nav>
 
@@ -169,7 +169,7 @@ export default function PortalDesktopActions(props: PortalDesktopActionsProps) {
             </div>
           </details>
         )}
-        <span className="mx-0.5 h-3.5 w-px bg-slate-200" aria-hidden="true" />
+        <span className="mx-0.5 h-3.5 w-px bg-white/25" aria-hidden="true" />
         <button type="button" onClick={props.onExit} aria-label="화면 나가기 (기기 승인 유지)" title="화면 나가기 · 기기 승인은 유지됩니다" className={utilityClass}>
           <X size={18} aria-hidden="true" />
         </button>

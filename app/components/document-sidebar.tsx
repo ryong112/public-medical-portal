@@ -1,7 +1,7 @@
 'use client';
 
-import { useEffect, useMemo, useRef, useState, type FormEvent, type KeyboardEvent } from 'react';
-import { CalendarDays, ChevronDown, Files, Folder, FolderOpen, GripVertical, LayoutDashboard, LoaderCircle, Plus, RefreshCw, Search, X } from 'lucide-react';
+import { useEffect, useRef, useState, type FormEvent, type KeyboardEvent } from 'react';
+import { CalendarDays, ChevronDown, Files, Folder, FolderOpen, Folders, GripVertical, LayoutDashboard, LoaderCircle, Plus, RefreshCw, Search, UsersRound, X } from 'lucide-react';
 import { useDisplayToggle } from './use-display-toggle';
 import styles from './document-sidebar.module.css';
 import CategoryActions from './category-actions';
@@ -14,7 +14,7 @@ interface DocumentSidebarProps {
   view: 'files' | 'calendar' | 'external_calendar' | 'dashboard';
   selectedCategory: string;
   categories: { id: number; name: string; order_index: number }[];
-  files: { category?: string | null }[];
+  fileCount: number;
   meetingDate: (name: string) => string | null;
   onRename: (id: number, name: string) => Promise<void>;
   onDelete: (id: number, name: string) => void;
@@ -67,7 +67,7 @@ function FolderLabel({ label }: { label: string }) {
 const iconStyle = 'grid size-9 shrink-0 place-items-center rounded-lg text-slate-600 hover:bg-slate-200 hover:text-slate-950 disabled:opacity-50';
 
 export default function DocumentSidebar({
-  open, onClose, onHome, onFolder, view, selectedCategory, categories, files, meetingDate,
+  open, onClose, onHome, onFolder, view, selectedCategory, categories, fileCount, meetingDate,
   onRename, onDelete, onCreate, onReorder, loadError, loading, onRefresh,
 }: DocumentSidebarProps) {
   const closeButton = useRef<HTMLButtonElement>(null);
@@ -85,13 +85,6 @@ export default function DocumentSidebar({
   const [dragId, setDragId] = useState<number | null>(null);
   const [dropId, setDropId] = useState<number | null>(null);
 
-  const counts = useMemo(() => {
-    const map = new Map<string, number>();
-    for (const { category } of files) {
-      if (category) map.set(category, (map.get(category) ?? 0) + 1);
-    }
-    return map;
-  }, [files]);
   const needle = normalize(filter);
   const shown = needle ? categories.filter(({ name }) => normalize(name).includes(needle)) : categories;
   const sections = folderSections(shown, Boolean(needle)).map(section => ({
@@ -101,7 +94,7 @@ export default function DocumentSidebar({
   const visible = sections.flatMap(({ closed, items }) => closed ? [] : items);
   const allSelected = view === 'files' && selectedCategory === '전체';
   const busy = saving || reordering || loading;
-  const showCounts = files.length > 0 || (!loading && !loadError);
+  const showTotal = fileCount > 0 || (!loading && !loadError);
 
   useEffect(() => {
     if (!open) return;
@@ -161,7 +154,7 @@ export default function DocumentSidebar({
     <aside
       aria-label="문서 분류"
       onKeyDown={drawerKeys}
-      className={`absolute inset-y-0 left-0 z-50 flex w-[min(23rem,95vw)] shrink-0 flex-col overflow-x-hidden border-r border-[#e1e7e6] bg-white text-slate-900 shadow-xl transition-transform duration-200 motion-reduce:transition-none xl:visible xl:relative xl:inset-auto xl:z-auto xl:w-[clamp(20rem,22vw,23rem)] xl:translate-x-0 xl:shadow-none ${open ? 'translate-x-0' : 'invisible -translate-x-full'}`}
+      className={`absolute inset-y-0 left-0 z-50 flex w-[min(23rem,95vw)] shrink-0 flex-col overflow-x-hidden border-r border-[#bfccd6] bg-[#e9eff4] text-slate-900 shadow-xl transition-transform duration-200 motion-reduce:transition-none xl:visible xl:relative xl:inset-auto xl:z-auto xl:w-[clamp(20rem,22vw,23rem)] xl:translate-x-0 xl:shadow-none ${open ? 'translate-x-0' : 'invisible -translate-x-full'}`}
     >
       <nav aria-label="주요 화면" className={styles.nav}>
         <button type="button" onClick={() => { onHome(); onClose(); }} aria-current={view === 'dashboard' ? 'page' : undefined}>
@@ -170,7 +163,7 @@ export default function DocumentSidebar({
         <button type="button" aria-label="🏠 전체 문서 보기" aria-current={allSelected ? 'page' : undefined}
           onClick={() => { setFilter(''); onFolder('전체'); onClose(); }}>
           <Files size={17} aria-hidden="true" />전체 문서
-          {showCounts && <span>{files.length.toLocaleString('ko-KR')}</span>}
+          {showTotal && <span>{fileCount.toLocaleString('ko-KR')}</span>}
         </button>
         <button ref={closeButton} type="button" aria-label="분류 메뉴 닫기" onClick={onClose} className="xl:hidden!"><X size={20} /></button>
       </nav>
@@ -195,9 +188,10 @@ export default function DocumentSidebar({
           {sections.map(({ heading, items, closed }) => {
             if (!items.length) return null;
             const key = items[0].id;
-            const SectionIcon = closed ? Folder : FolderOpen;
-            return <div key={key} className={styles.section}>
-              {heading && <h3 className={styles.sectionTitle} data-shared={heading === '공유 자료' || undefined}>
+            const shared = heading === '공유 자료';
+            const SectionIcon = shared ? Folders : UsersRound;
+            return <div key={key} className={styles.section} data-shared={shared || undefined}>
+              {heading && <h3 className={styles.sectionTitle}>
                 <button type="button" aria-expanded={!closed} aria-controls={`folders-${key}`} disabled={Boolean(needle)}
                   onClick={() => setCollapsed(previous => {
                     const next = new Set(previous);
@@ -213,7 +207,7 @@ export default function DocumentSidebar({
               <div id={`folders-${key}`} hidden={closed}>
                 {items.map(({ id, name, label }) => {
                   const active = view === 'files' && selectedCategory === name;
-                  const count = counts.get(name) ?? 0;
+                  const FolderIcon = active ? FolderOpen : Folder;
                   const date = meetingDate(name);
                   const canOrder = !busy && !needle && !loadError && visible.length > 1;
                   return (
@@ -241,7 +235,7 @@ export default function DocumentSidebar({
                       className={`group ${styles.entry} ${dragId === id ? 'opacity-40' : dropId === id ? 'ring-2 ring-teal-600' : ''}`}
                     >
                       <button type="button" aria-label={`📁 ${name}`} title={name} aria-current={active ? 'page' : undefined}
-                        aria-describedby={`folder-detail-${id}`}
+                        aria-describedby={date ? `folder-detail-${id}` : undefined}
                         aria-keyshortcuts={canOrder ? 'Alt+ArrowUp Alt+ArrowDown' : undefined}
                         onClick={() => { onFolder(name); onClose(); }}
                         onKeyDown={(event) => {
@@ -253,13 +247,12 @@ export default function DocumentSidebar({
                         }}
                         className={styles.folder}
                       >
-                        <span id={`folder-detail-${id}`} className="sr-only">{[showCounts && `문서 ${count}개`, date].filter(Boolean).join(' · ')}</span>
-                        {canOrder && <GripVertical className={styles.grip} size={15} aria-hidden="true" />}
+                        <FolderIcon className={styles.folderIcon} size={17} aria-hidden="true" />
+                        {canOrder && <GripVertical className={styles.grip} size={17} aria-hidden="true" />}
                         <span className={styles.description}>
                           <FolderLabel label={label} />
-                          {date && <span className={styles.date}><CalendarDays size={13} aria-hidden="true" />{date}</span>}
+                          {date && <span id={`folder-detail-${id}`} className={styles.date}><CalendarDays size={13} aria-hidden="true" />{date}</span>}
                         </span>
-                        {showCounts && <span className={styles.count}>{count.toLocaleString('ko-KR')}</span>}
                       </button>
                       <CategoryActions name={name} onRename={(nextName) => onRename(id, nextName)} onDelete={() => onDelete(id, name)} />
                     </div>
@@ -274,14 +267,14 @@ export default function DocumentSidebar({
         </div>
       </div>
 
-      <form aria-label="새 분류 추가" className="shrink-0 border-t border-[#e6ebea] bg-white px-3 py-2.5 2xl:p-4" onSubmit={(event) => void create(event)}>
+      <form aria-label="새 분류 추가" className="shrink-0 border-t border-[#bfccd6] bg-[#dfe8ef] px-3 py-2.5 2xl:p-4" onSubmit={(event) => void create(event)}>
         <div className="flex items-center gap-2">
           <input ref={createInput} aria-label="새 분류 이름" placeholder="새 분류 이름" maxLength={200} autoComplete="off" value={draft} readOnly={saving}
             onKeyDown={(event) => {
               if (event.key === 'Enter' && (event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229)) event.preventDefault();
             }}
             onChange={(event) => { setDraft(event.target.value); setCreateError(''); }}
-            className="h-10 min-w-0 flex-1 rounded-lg border border-slate-200 bg-white px-3 text-base font-medium text-slate-900 outline-none placeholder:text-slate-500 focus:border-teal-600 focus:ring-2 focus:ring-teal-50 xl:text-[15px]" />
+            className="h-10 min-w-0 flex-1 rounded-lg border border-[#adbfcc] bg-slate-50 px-3 text-base font-medium text-slate-900 outline-none placeholder:text-slate-600 focus:border-teal-600 focus:ring-2 focus:ring-teal-50 xl:text-[15px]" />
           <button type="submit" disabled={busy || Boolean(loadError)} aria-label="분류 추가" className="flex h-10 shrink-0 items-center gap-1 rounded-lg bg-[#087466] px-3 text-sm font-semibold text-white hover:bg-teal-800 disabled:opacity-50">
             {saving ? <LoaderCircle size={16} className="animate-spin motion-reduce:animate-none" /> : <Plus size={16} />}추가
           </button>

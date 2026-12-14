@@ -11,7 +11,7 @@ type Item = NewScheduleInput & { id: number };
 export function ScheduleCount({ count, id }: { count: number; id: string }) {
   if (count === 0) return null;
   return (
-    <span data-new-schedule-count={count} className="absolute -right-1 -top-1.5 flex h-[18px] min-w-[18px] items-center justify-center rounded-full bg-amber-300 px-1 text-[11px] font-extrabold leading-none tabular-nums text-amber-950 ring-2 ring-white">
+    <span data-new-schedule-count={count} className="absolute -right-1 -top-1.5 flex h-[18px] min-w-[18px] items-center justify-center rounded-full bg-amber-300 px-1 text-[11px] font-extrabold leading-none tabular-nums text-amber-950 ring-2 ring-[#1c3449]">
       <span className="sr-only" id={id}><span>새 일정 있음</span> · {count}건</span>
       <span aria-hidden="true">{count > 99 ? '99+' : count}</span>
     </span>

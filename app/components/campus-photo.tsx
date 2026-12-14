@@ -1,7 +1,6 @@
 'use client';
 
 import Image from 'next/image';
-import { Pause, Play } from 'lucide-react';
 import { useDisplayToggle } from './use-display-toggle';
 import styles from './campus-photo.module.css';
 
@@ -23,8 +22,6 @@ export default function CampusPhoto() {
       <Image {...photo} alt="" />
       <Image {...photo} alt="" className={styles.sky} data-paused={paused || undefined} />
     </div>
-    <button type="button" className={styles.motion} aria-label={label} title={label} onClick={togglePause}>
-      {paused ? <Play size={14} fill="currentColor" /> : <Pause size={14} fill="currentColor" />}
-    </button>
+    <button type="button" className={styles.motion} aria-label={label} onClick={togglePause} />
   </div>;
 }

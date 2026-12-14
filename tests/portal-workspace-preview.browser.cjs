@@ -22,7 +22,7 @@ const createSchedule = (id, date, title, schedule_type, values = {}) => ({
 const schedules = [
   createSchedule(10, today, '지역 연계 간담회', 'internal', { start_time: '14:00', end_time: '15:00', location: '본관 2층 회의실', linked_file_ids: [21] }),
   createSchedule(11, today, '내년도 운영계획 초안 확인', 'general', { start_time: '16:00', end_time: '17:00', is_todo: true }),
-  createSchedule(12, today, '연차 · 이서현', 'leave', { owner_name: teammate.display_name, owner_member_id: teammate.id, attendee_member_ids: [teammate.id], start_time: null, end_time: null, absence_type: 'meetings' }),
+  createSchedule(12, today, '연차 · 이서현', 'leave', { owner_name: teammate.display_name, owner_member_id: teammate.id, attendee_member_ids: [teammate.id], start_time: null, end_time: null, absence_type: 'annual' }),
   createSchedule(13, '2026-11-26', '방문재활 사례 회의', 'meeting', { owner_name: teammate.display_name, owner_member_id: teammate.id, is_notice: true, location: '재활센터 교육실', start_time: '13:30', end_time: '14:30' }),
   createSchedule(14, '2026-11-27', '지역 협력기관 현장 방문', 'business_trip', { start_time: '09:30', end_time: null, location: '협력기관' }),
   createSchedule(15, '2026-11-30', '월간 실적 취합', 'internal'),
@@ -73,6 +73,9 @@ const capture = async (page, name) => {
 async function previewHome(page, label, size) {
   const sidebar = page.getByRole('complementary', { name: '문서 분류', exact: true });
   const banner = page.locator('[data-dashboard-root] > header');
+  const dayHeadings = page.locator('[data-dashboard-day] > header');
+  const colors = await dayHeadings.evaluateAll(nodes => nodes.map(node => getComputedStyle(node).backgroundColor));
+  assert.equal(new Set(colors).size, 2, 'today and tomorrow have distinct header colors');
   const photo = banner.locator('img').first();
   const sky = banner.locator('img').last();
   const motion = banner.getByRole('button', { name: /구름 애니메이션/ });
@@ -86,6 +89,8 @@ async function previewHome(page, label, size) {
   assert.equal(await motion.isVisible(), false);
   await page.emulateMedia({ reducedMotion: 'no-preference' });
   await motion.waitFor();
+  assert.equal(await motion.locator('svg').count(), 0, 'no pause icon covers the photograph');
+  assert.equal(await motion.evaluate(button => getComputedStyle(button).backgroundColor), 'rgba(0, 0, 0, 0)');
   const frame = () => sky.evaluate(async (image) => {
     await image.decode();
     const [animation] = image.getAnimations();
@@ -106,12 +111,14 @@ async function previewHome(page, label, size) {
   await waitForDrift();
   await page.mouse.move(1, 1);
   if (label === 'pc') {
-    const firstCount = sidebar.getByRole('button', { name: '📁 26년 팀회의', exact: true }).getByText('12', { exact: true });
-    await firstCount.hover();
-    assert.ok(await firstCount.isVisible(), 'counts remain readable on hover');
+    const firstFolder = sidebar.getByRole('button', { name: '📁 26년 팀회의', exact: true });
+    await firstFolder.hover();
+    assert.equal(await firstFolder.getByText('12', { exact: true }).count(), 0);
+    assert.ok(await sidebar.getByRole('button', { name: '🏠 전체 문서 보기' }).getByText(String(documents.length)).isVisible());
     await page.mouse.move(1, 1);
     const foldersShown = sidebar.getByRole('button', { name: /^📁 /u });
     assert.equal(await foldersShown.count(), folders.length);
+    assert.equal(await foldersShown.getByText(/^\d+$/u).count(), 0, 'no per-folder document totals');
     assert.deepEqual(await sidebar.getByRole('heading', { level: 3 }).allTextContents(), ['회의·운영 자료', '공유 자료']);
     const visibleNames = () => foldersShown.evaluateAll((rows) => rows.map((row) => row.title));
     const names = folders.map(([name]) => name);
@@ -125,7 +132,7 @@ async function previewHome(page, label, size) {
     assert.equal(await foldersShown.first().getAttribute('aria-keyshortcuts'), null);
     assert.ok((await foldersShown.first().innerText()).includes('26년 정책결정회의'));
     await search.clear();
-    assert.equal(await firstCount.isVisible(), false, 'clearing search restores collapsed sections');
+    assert.equal(await firstFolder.isVisible(), false, 'clearing search restores collapsed sections');
     await meetings.click();
     const shared = sidebar.getByRole('button', { name: '공유 자료', exact: true });
     await shared.click();
@@ -137,8 +144,12 @@ async function previewHome(page, label, size) {
     await page.evaluate(() => document.fonts.ready);
     assert.equal(await foldersShown.evaluateAll((rows) => rows.every((row) =>
       row.scrollWidth <= row.clientWidth + 1 && row.getBoundingClientRect().height >= 44
-    )), true, 'long folder names wrap and leave room for document counts');
+    )), true, 'long folder names wrap without clipping');
   } else {
+    for (const day of ['today', 'tomorrow']) {
+      assert.equal(await page.locator(`[data-dashboard-day="${day}"] [data-schedule-id]`).count(), 3,
+        'all three sample rows fit on a 390×844 phone');
+    }
     const tiles = page.locator('[data-dashboard-week-date]');
     assert.equal(await tiles.count(), 7);
     assert.equal(await tiles.evaluateAll((days) => days.every((day) => {

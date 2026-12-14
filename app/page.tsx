@@ -1280,9 +1280,9 @@ export default function IntegratedPortal() {
 
   const scheduleScope = (
     <div className="flex min-w-0 shrink-0 items-center justify-between gap-2 sm:gap-4" data-schedule-scope>
-      <div className="flex shrink-0 items-center gap-0.5 rounded-[10px] bg-[#e7eceb] p-[3px]" aria-label="일정 표시 범위">
-        <button aria-pressed={!showMySchedules} onClick={() => setShowMySchedules(false)} className={`min-h-8 whitespace-nowrap rounded-[7px] px-2.5 text-[13px] font-semibold sm:px-4 sm:text-sm ${!showMySchedules ? 'bg-white text-[#046757] shadow-sm' : 'text-slate-600 hover:bg-slate-200'}`}>전체 일정</button>
-        <button aria-pressed={showMySchedules} disabled={!metadataAvailable || !effectiveScheduleName.trim()} onClick={() => setShowMySchedules(true)} className={`min-h-8 whitespace-nowrap rounded-[7px] px-2.5 text-[13px] font-semibold sm:px-4 sm:text-sm disabled:cursor-not-allowed disabled:opacity-50 ${showMySchedules ? 'bg-white text-[#046757] shadow-sm' : 'text-slate-600 hover:bg-slate-200'}`}>내 일정만</button>
+      <div className="flex shrink-0 items-center gap-0.5 rounded-[10px] bg-[#c4d2de] p-[3px]" aria-label="일정 표시 범위">
+        <button aria-pressed={!showMySchedules} onClick={() => setShowMySchedules(false)} className={`min-h-8 whitespace-nowrap rounded-[7px] px-2.5 text-[13px] font-semibold sm:px-4 sm:text-sm ${!showMySchedules ? 'bg-[#25455c] text-white shadow-sm' : 'text-slate-800 hover:bg-slate-200'}`}>전체 일정</button>
+        <button aria-pressed={showMySchedules} disabled={!metadataAvailable || !effectiveScheduleName.trim()} onClick={() => setShowMySchedules(true)} className={`min-h-8 whitespace-nowrap rounded-[7px] px-2.5 text-[13px] font-semibold sm:px-4 sm:text-sm disabled:cursor-not-allowed disabled:opacity-50 ${showMySchedules ? 'bg-[#25455c] text-white shadow-sm' : 'text-slate-800 hover:bg-slate-200'}`}>내 일정만</button>
       </div>
       {team.available && team.member ? <span aria-label="내 팀원 프로필" title={`@${team.member.handle}`} className="min-w-0 truncate text-sm font-medium text-slate-600">{team.member.display_name}<span className="ml-1 hidden text-xs text-slate-500 xl:inline">@{team.member.handle}</span></span> : <label className="flex min-w-0 items-center gap-1 whitespace-nowrap text-xs font-bold text-slate-600"><span className="hidden sm:inline">내 이름</span>
         <input aria-label="내 일정 기준 이름" title="담당자 또는 참석자에 이 이름이 있는 일정만 표시합니다. 접근 권한 설정이 아닙니다." list="portal-schedule-people" maxLength={100} disabled={!metadataAvailable} value={myScheduleName} onChange={(event) => { setMyScheduleName(event.target.value); if (!event.target.value.trim()) setShowMySchedules(false); try { localStorage.setItem('portal-schedule-person', event.target.value); } catch { /* Optional preference only. */ } }} placeholder="이름" className="min-h-8 min-w-0 w-20 rounded-lg border border-slate-300 bg-white px-1.5 text-sm text-slate-900 disabled:bg-slate-100 sm:w-28 sm:px-2" />
@@ -1293,13 +1293,13 @@ export default function IntegratedPortal() {
 
   return (
     <div className="flex h-dvh flex-col overflow-hidden bg-[#F0F2F5] font-sans text-[#2C3E50]">
-      <header className="z-[60] flex shrink-0 items-center justify-between gap-2 border-b border-[#e1e7e6] bg-white px-3 py-2 text-[#182827] sm:px-5 xl:h-[66px] xl:px-6">
+      <header className="z-[60] flex shrink-0 items-center justify-between gap-2 border-b border-[#11283c] bg-[#1c3449] px-3 py-2 text-slate-50 shadow-sm sm:px-5 xl:h-[66px] xl:px-6">
         <div className="flex min-w-0 items-center gap-1.5 overflow-hidden sm:gap-3">
-          <button aria-label="분류 메뉴" aria-expanded={isMobileSidebarOpen} onClick={() => setIsMobileSidebarOpen(!isMobileSidebarOpen)} className="shrink-0 rounded-lg p-1.5 text-slate-700 hover:bg-slate-100 xl:hidden"><Menu size={22}/></button>
+          <button aria-label="분류 메뉴" aria-expanded={isMobileSidebarOpen} onClick={() => setIsMobileSidebarOpen(!isMobileSidebarOpen)} className="shrink-0 rounded-lg p-1.5 text-slate-100 hover:bg-white/10 xl:hidden"><Menu size={22}/></button>
           <svg aria-hidden="true" viewBox="0 0 36 36" className="hidden size-9 shrink-0 sm:block">
-            <path fill="#086d5f" d="M11 3h8c3 0 5 2 5 5v4h9v8a5 5 0 0 1-5 5H16a5 5 0 0 1-5-5Z"/>
-            <path fill="#37ad92" d="M25 33h-8a5 5 0 0 1-5-5v-4H3v-8a5 5 0 0 1 5-5h12a5 5 0 0 1 5 5Z"/>
-            <path fill="#064d45" d="M11 11h9a5 5 0 0 1 5 5v9h-9a5 5 0 0 1-5-5Z"/>
+            <path fill="#21ab98" d="M11 3h8c3 0 5 2 5 5v4h9v8a5 5 0 0 1-5 5H16a5 5 0 0 1-5-5Z"/>
+            <path fill="#68debf" d="M25 33h-8a5 5 0 0 1-5-5v-4H3v-8a5 5 0 0 1 5-5h12a5 5 0 0 1 5 5Z"/>
+            <path fill="#077466" d="M11 11h9a5 5 0 0 1 5 5v9h-9a5 5 0 0 1-5-5Z"/>
             <path stroke="white" strokeWidth="2.4" strokeLinecap="round" d="M18 14.5v7m-3.5-3.5h7"/>
           </svg>
           <h1 className="truncate text-[15px] font-bold tracking-[-0.04em] sm:text-[19px]" aria-label="공공의료지원과 문서함">
@@ -1316,13 +1316,13 @@ export default function IntegratedPortal() {
           {activeNotices[displayedNotice] ? (
             <>
               <button type="button" onFocus={() => setIsNoticeHovered(true)} onClick={() => openListedSchedule(activeNotices[displayedNotice])}
-                className="flex w-full min-w-0 items-center gap-2 rounded-lg bg-[#f5f8f7] px-3 py-2 text-left hover:bg-[#edf4f2]">
-                <span className="shrink-0 text-xs font-bold text-teal-800">공지사항</span>
-                <span className="min-w-0 flex-1 truncate text-slate-700">{formatScheduleTitle(activeNotices[displayedNotice])}</span>
-                <span className="shrink-0 text-xs font-semibold text-teal-800">{getScheduleDDay(activeNotices[displayedNotice])}</span>
+                className="flex w-full min-w-0 items-center gap-2 rounded-lg bg-white/10 px-3 py-2 text-left hover:bg-white/15">
+                <span className="shrink-0 text-xs font-bold text-teal-200">공지사항</span>
+                <span className="min-w-0 flex-1 truncate text-slate-100">{formatScheduleTitle(activeNotices[displayedNotice])}</span>
+                <span className="shrink-0 text-xs font-semibold text-teal-200">{getScheduleDDay(activeNotices[displayedNotice])}</span>
               </button>
               {isNoticeHovered && (
-                <div className="absolute left-0 top-full z-[100] w-full rounded-xl border border-slate-200 bg-white p-3 shadow-xl">
+                <div className="absolute left-0 top-full z-[100] w-full rounded-xl border border-slate-200 bg-white p-3 text-slate-800 shadow-xl">
                   <p className="mb-2 text-xs font-semibold text-slate-500">진행 중인 모든 부서 공지 ({activeNotices.length}건)</p>
                   <div className="max-h-52 space-y-1 overflow-y-auto">
                     {activeNotices.map((notice) => (
@@ -1368,7 +1368,7 @@ export default function IntegratedPortal() {
           view={viewMode}
           selectedCategory={selectedCategory}
           categories={categories}
-          files={files}
+          fileCount={files.length}
           meetingDate={(name) => {
             if (name.includes('회의록') || !/팀회의|정책결정회의|월례회의|확대간부회의/u.test(name)) return null;
             const date = getNextCategoryScheduleDate(name);
@@ -1387,7 +1387,7 @@ export default function IntegratedPortal() {
         <section
           onDragOver={(event) => { if (event.dataTransfer.types.includes('Files')) event.preventDefault(); }}
           onDrop={(event) => event.preventDefault()}
-          className={`relative flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden ${viewMode === 'dashboard' ? 'bg-[#f5f7f7]' : viewMode === 'files' ? 'bg-[#f5f8fc]' : 'bg-white'}`}
+          className={`relative flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden ${viewMode === 'dashboard' ? 'bg-[#d9e3ea]' : viewMode === 'files' ? 'bg-[#f5f8fc]' : 'bg-white'}`}
         >
           <div className={`flex w-full min-h-0 min-w-0 flex-1 flex-col overflow-hidden ${viewMode === 'calendar' ? 'mr-auto max-w-[1600px] p-2 sm:p-3 lg:p-4' : viewMode === 'external_calendar' ? 'mx-auto max-w-[1600px] p-0 sm:p-3 lg:p-4' : viewMode === 'dashboard' ? 'mx-auto max-w-[1840px] px-3 pb-3 pt-1 sm:px-5 sm:py-4 xl:px-6 2xl:px-8 [@media(min-width:1280px)_and_(min-height:900px)]:py-6' : 'mx-auto max-w-[1560px] p-3 sm:p-5 lg:px-8 lg:py-6'}`}>
 
