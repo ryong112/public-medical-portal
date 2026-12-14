@@ -41,6 +41,7 @@ let fixtures = [...examples];
     const reply = (body) => route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(body) });
     if (url.pathname.startsWith('/auth/v1/')) return reply({ access_token: token, refresh_token: 'local-refresh', token_type: 'bearer', expires_in: 3600, expires_at: 2100000000, user: { id: userId, aud: 'authenticated', role: 'authenticated', is_anonymous: true, created_at: '2026-11-01T00:00:00Z' } });
     if (url.pathname.endsWith('/get_device_access_status')) return reply({ status: 'approved', user_id: userId, is_admin: false });
+    if (request.method() === 'POST' && url.pathname === '/rest/v1/rpc/list_team_members') return reply([]);
     if (url.pathname.startsWith('/rest/v1/')) { if (request.method() !== 'GET') writes.push(`${request.method()} ${url.pathname}`); return reply(url.pathname.endsWith('/schedules') ? fixtures : []); }
     if (url.pathname === '/api/korean-holidays') return reply({ holidays: [] });
     if (['127.0.0.1', 'localhost'].includes(url.hostname)) return route.continue();

@@ -1,6 +1,6 @@
 'use client';
 
-import { useCallback, useEffect, useState, useRef } from 'react';
+import { useCallback, useEffect, useMemo, useState, useRef } from 'react';
 import { supabase } from '@/lib/supabase';
 import SharedDashboard from '@/app/components/shared-dashboard';
 import DeviceAccessGate from '@/app/components/device-access-gate';
@@ -20,11 +20,16 @@ import { findDuplicateSchedules, getSchedulePeople, scheduleMatchesPerson, type 
 import PortalMobileActions from '@/app/components/portal-mobile-actions';
 import PortalDesktopActions from '@/app/components/portal-desktop-actions';
 import WeeklySchedulePrint from '@/app/components/weekly-schedule-print';
-import DocumentLibrary, { type DocumentFile, type DocumentUpdateValues } from '@/app/components/document-library';
+import type { DocumentFile, DocumentUpdateValues } from '@/app/components/document-library';
+import DocumentWorkspace from '@/app/components/document-workspace';
 import DocumentPreviewModal from '@/app/components/document-preview-modal';
-import CategoryActions from '@/app/components/category-actions';
+import DocumentSidebar from '@/app/components/document-sidebar';
+import { createDocumentArchive, documentSnapshot } from '@/lib/document-archive';
+import { folderDocuments, saveDocumentBlob, validateCategoryName, type DocumentCategory } from '@/lib/document-folder';
+import { readPortalPages } from '@/lib/portal-pages';
+import { usePortalList } from '@/lib/use-portal-list';
 import PortalNotifications, { type PortalNotification } from '@/app/components/portal-notifications';
-import TeamChatPanel from '@/app/components/team-chat-panel';
+import TeamChatPanel, { type TeamChatMessage } from '@/app/components/team-chat-panel';
 import { createTeamChatReconciler, upsertTeamChatMessages } from '@/lib/team-chat-feed';
 import useTeamIdentity from '@/lib/use-team-identity';
 import useTeamChatNotice from '@/lib/use-team-chat-notice';
@@ -34,15 +39,14 @@ import { useImportantSchedules } from '@/lib/use-important-schedules';
 import { getAbsenceTypeLabel } from '@/lib/dashboard-schedules';
 import { ANNUAL_LEAVE_PRESETS, getHalfDayPart, stripHalfDayPrefix } from '@/lib/annual-leave-part';
 import { getRequiredHolidayYears, mergeHolidayYear, type KoreanHoliday } from '@/lib/korean-holidays';
-import JSZip from 'jszip';
 import { 
-  FilePlus,
   Trash2,
-  GripVertical, LayoutDashboard, Plus,
-  ChevronLeft, ChevronRight, X, Clock, CalendarDays, Archive, Menu, Siren, Pencil, ScanLine, Copy, ExternalLink, Pin
+  FolderOpen, Plus,
+  ChevronLeft, ChevronRight, Clock, CalendarDays, Menu, Siren, Pencil, ScanLine, Copy, ExternalLink, Pin
 } from 'lucide-react';
 
-type PortalSchedule = NewScheduleInput & Partial<RecurrenceOccurrenceFields> & { id: number };
+type PortalSchedule = NewScheduleInput & Partial<RecurrenceOccurrenceFields> & { id: number; [key: string]: unknown };
+type PortalMessage = TeamChatMessage & { [key: string]: unknown };
 
 const EXTERNAL_CALENDAR_URL = 'https://my-calendar-eta.vercel.app';
 const EXTERNAL_CALENDAR_EMBED_URL = `${EXTERNAL_CALENDAR_URL}/?embed=1`;
@@ -56,43 +60,82 @@ type ManagedScreen = Screen & {
   availTop?: number;
 };
 
-const normalizeCategoryLinkName = (name: string) => name
-  .replace(/\s*\([^)]*\)\s*$/u, '')
-  .replace(/^\s*\d{2,4}년(?:도)?\s*/u, '')
-  .trim()
-  .toLocaleLowerCase('ko-KR');
-
-const isSameCategory = (firstName: string, secondName: string) => firstName === secondName
-  || normalizeCategoryLinkName(firstName) === normalizeCategoryLinkName(secondName);
-
-const getCategoryMeetingTone = (categoryName: string) => {
-  if (categoryName.includes('회의록')) return null;
-  if (categoryName.includes('확대간부회의')) return {
-    text: 'text-slate-500',
-    badge: 'bg-white text-slate-700 ring-slate-300',
-    active: 'bg-white text-slate-700 ring-slate-200 shadow-sm',
-    hover: 'hover:bg-slate-200/60',
-  };
-  if (categoryName.includes('정책결정회의')) return {
-    text: 'text-indigo-700',
-    badge: 'bg-indigo-50 text-indigo-700 ring-indigo-200',
-    active: 'bg-indigo-50/90 ring-indigo-200 shadow-sm',
-    hover: 'hover:bg-indigo-50/60',
-  };
-  if (categoryName.includes('월례회의')) return {
-    text: 'text-amber-700',
-    badge: 'bg-amber-50 text-amber-800 ring-amber-200',
-    active: 'bg-amber-50/90 ring-amber-200 shadow-sm',
-    hover: 'hover:bg-amber-50/60',
-  };
-  if (categoryName.includes('팀회의')) return {
-    text: 'text-teal-700',
-    badge: 'bg-teal-50 text-teal-700 ring-teal-200',
-    active: 'bg-teal-50/90 ring-teal-200 shadow-sm',
-    hover: 'hover:bg-teal-50/60',
-  };
-  return null;
+const readSeenId = (key: string) => {
+  try { return Number(localStorage.getItem(key)) || 0; } catch { return 0; }
 };
+
+const readFiles = (signal?: AbortSignal) => readPortalPages<DocumentFile>((from, to) => {
+  const page = supabase.from('files').select('*', { count: 'exact' }).order('created_at', { ascending: false }).order('id', { ascending: false }).range(from, to);
+  return signal ? page.abortSignal(signal) : page;
+});
+
+const readCategories = (signal?: AbortSignal) => readPortalPages<DocumentCategory>((from, to) => {
+  const page = supabase.from('categories').select('*', { count: 'exact' }).order('order_index').order('id').range(from, to);
+  return signal ? page.abortSignal(signal) : page;
+});
+
+function verifyFolder(
+  files: DocumentFile[], categories: DocumentCategory[], category: YearlyCleanupCategory, expected: YearlyCleanupFile[],
+) {
+  const matching = categories.filter((item) => item.name === category.name);
+  if (category.name === '전체' || matching.length !== 1 || matching[0].id !== category.id
+    || documentSnapshot(folderDocuments(files, category.name)) !== documentSnapshot(expected)) {
+    throw new Error(`‘${category.name}’의 내용이 바뀌었습니다. 새 목록을 확인한 뒤 다시 시도해 주세요.`);
+  }
+  if (expected.some((file) => !getDocumentStoragePath(file.url))) throw new Error('저장 위치를 확인할 수 없는 문서가 있습니다. 목록을 확인해 주세요.');
+}
+
+async function removeUnreferencedStorage(paths: string[], files: DocumentFile[]) {
+  const remaining = new Set(files.map((file) => getDocumentStoragePath(file.url)));
+  const removable = [...new Set(paths)].filter((path) => !remaining.has(path));
+  for (let offset = 0; offset < removable.length; offset += 100) {
+    const { error } = await supabase.storage.from('files').remove(removable.slice(offset, offset + 100));
+    if (error) throw new Error('목록에서 삭제했지만 일부 파일의 저장 공간을 정리하지 못했습니다.');
+  }
+}
+
+async function removeFolderDocuments(
+  files: DocumentFile[], categories: DocumentCategory[], category: YearlyCleanupCategory, expected: YearlyCleanupFile[],
+) {
+  verifyFolder(files, categories, category, expected);
+  for (let offset = 0; offset < expected.length; offset += 100) {
+    const ids = expected.slice(offset, offset + 100).map((file) => file.id);
+    const { data, error } = await supabase.from('files').delete().in('id', ids).eq('category', category.name).select('id');
+    if (error || data?.length !== ids.length) throw new Error(`‘${category.name}’의 문서 정리를 중단했습니다. 목록을 다시 확인해 주세요.`);
+  }
+  const remaining = await readFiles();
+  const targetIds = new Set(expected.map((file) => file.id));
+  if (remaining.some((file) => file.category === category.name || targetIds.has(file.id))) {
+    throw new Error('분류에 남은 문서 또는 변경된 문서가 있어 정리를 중단했습니다.');
+  }
+  if (expected.length) await removeUnreferencedStorage(expected.map((file) => getDocumentStoragePath(file.url)!), remaining);
+}
+
+function createPortalUploadRunner() {
+  let metadataReady = false;
+  const runner = createDocumentUploadRunner({
+    upload: async (item) => {
+      const { error } = await supabase.storage.from('files').upload(item.storagePath, item.file, { upsert: true });
+      if (error) throw new Error(`파일 전송 실패: ${error.message}`);
+      return { url: getNewDocumentReference(item.storagePath) };
+    },
+    ensureMetadata: async (item) => {
+      if (metadataReady) {
+        const { error } = await supabase.rpc('register_uploaded_document', { p_name: item.file.name, p_url: item.url, p_size: item.file.size, p_category: item.targetCategory });
+        if (error) throw new Error(`목록 등록 실패: ${error.message}`);
+        return;
+      }
+      // The URL belongs to this upload's stable UUID path. Recheck before retrying
+      // a metadata request whose response may have been lost after committing.
+      const { data, error: lookupError } = await supabase.from('files').select('id').eq('url', item.url).limit(1);
+      if (lookupError) throw new Error(`등록 결과 확인 실패: ${lookupError.message}`);
+      if (data?.length) return;
+      const { error } = await supabase.from('files').insert({ name: item.file.name, url: item.url, size: item.file.size, category: item.targetCategory });
+      if (error) throw new Error(`목록 등록 실패: ${error.message}`);
+    },
+  });
+  return { ...runner, setMetadataReady(ready: boolean) { metadataReady = ready; } };
+}
 
 export default function IntegratedPortal() {
   const [isAuthenticated, setIsAuthenticated] = useState(false);
@@ -104,8 +147,8 @@ export default function IntegratedPortal() {
 
   const [viewMode, setViewMode] = useState<'files' | 'calendar' | 'external_calendar' | 'dashboard'>('dashboard');
   
-  const [messages, setMessages] = useState<any[]>([]);
-  const [chatReconciler] = useState(() => createTeamChatReconciler<{ id: number; [key: string]: unknown }>());
+  const [messages, setMessages] = useState<PortalMessage[]>([]);
+  const [chatReconciler] = useState(() => createTeamChatReconciler<PortalMessage>());
   const remoteDeletedMessageIdsRef = useRef(new Set<string>());
   const [myId, setMyId] = useState<string | null>(null);
   const [isChatOpen, setIsChatOpen] = useState(false);
@@ -115,69 +158,34 @@ export default function IntegratedPortal() {
   const [focusedMessageRequestId, setFocusedMessageRequestId] = useState(0);
   const chatNotice = useTeamChatNotice(isAuthenticated && isChatOpen, team.member ? `member:${team.member.id}` : myId ? `user:${myId}` : '');
   
-  // 알림 상태
-  const [hasUnread, setHasUnread] = useState(false);
-  const [hasNewSchedule, setHasNewSchedule] = useState(false); 
+  const [lastReadChat, setLastReadChat] = useState(() => readSeenId('last_seen_chat_id'));
+  const [lastReadSchedule, setLastReadSchedule] = useState(() => readSeenId('last_seen_schedule_id'));
 
   // [신규 추가] 공지사항 관련 상태 관리
   const [noticeIndex, setNoticeIndex] = useState(0);
   const [isNoticeHovered, setIsNoticeHovered] = useState(false);
 
-  const [files, setFiles] = useState<any[]>([]);
-  const [categories, setCategories] = useState<any[]>([]);
-  const [newCatName, setNewCatName] = useState('');
-  const [searchQuery, setSearchQuery] = useState('');
-  const [selectedCategory, setSelectedCategory] = useState('전체');
+  const [selectedCategoryId, setSelectedCategoryId] = useState<number | null>(null);
   const [uploading, setUploading] = useState(false);
   const [uploadItems, setUploadItems] = useState<UploadItem[]>([]);
   const uploadBusyRef = useRef(false);
   const [previewFile, setPreviewFile] = useState<DocumentFile | null>(null);
   const [metadataAvailable, setMetadataAvailable] = useState(false);
   const [responsibilityAvailable, setResponsibilityAvailable] = useState(false);
-  const metadataAvailableRef = useRef(false);
   const [myScheduleName, setMyScheduleName] = useState('');
   const [showMySchedules, setShowMySchedules] = useState(false);
   const [isWeeklyPrintOpen, setIsWeeklyPrintOpen] = useState(false);
-  const [scheduleLoadError, setScheduleLoadError] = useState('');
-  const [uploadRunner] = useState(() => createDocumentUploadRunner({
-    upload: async (item) => {
-      const { error } = await supabase.storage.from('files').upload(item.storagePath, item.file, { upsert: true });
-      if (error) throw new Error(`파일 전송 실패: ${error.message}`);
-      return { url: getNewDocumentReference(item.storagePath) };
-    },
-    ensureMetadata: async (item) => {
-      if (metadataAvailableRef.current) {
-        const { error } = await supabase.rpc('register_uploaded_document', { p_name: item.file.name, p_url: item.url, p_size: item.file.size, p_category: item.targetCategory });
-        if (error) throw new Error(`목록 등록 실패: ${error.message}`);
-        await fetchFiles();
-        return;
-      }
-      // The URL belongs to this upload's stable UUID path. Recheck before retrying
-      // a metadata request whose response may have been lost after committing.
-      const { data, error: lookupError } = await supabase.from('files').select('id').eq('url', item.url).limit(1);
-      if (lookupError) throw new Error(`등록 결과 확인 실패: ${lookupError.message}`);
-      if (data?.length) { await fetchFiles(); return; }
-      const { error } = await supabase.from('files').insert({ name: item.file.name, url: item.url, size: item.file.size, category: item.targetCategory });
-      if (error) throw new Error(`목록 등록 실패: ${error.message}`);
-      await fetchFiles();
-    },
-  }));
-  const [isDownloadingAll, setIsDownloadingAll] = useState(false); 
-  const [draggedItemIndex, setDraggedItemIndex] = useState<number | null>(null);
-  const [isEditingTitle, setIsEditingTitle] = useState(false);
-  const [editTitleValue, setEditTitleValue] = useState('');
-  const [isDragOver, setIsDragOver] = useState(false);
+  const [uploadRunner] = useState(createPortalUploadRunner);
   const [isMobileSidebarOpen, setIsMobileSidebarOpen] = useState(false);
 
-  const [schedules, setSchedules] = useState<any[]>([]);
   const [currentMonth, setCurrentMonth] = useState(new Date());
   const [selectedCalendarDate, setSelectedCalendarDate] = useState(() => getLocalDateKey());
   const [koreanHolidays, setKoreanHolidays] = useState<Record<string, string[]>>({});
-  const [selectedSchedule, setSelectedSchedule] = useState<any | null>(null);
+  const [selectedSchedule, setSelectedSchedule] = useState<PortalSchedule | null>(null);
   const [scheduleShare, setScheduleShare] = useState<{ id: number; busy: boolean; error: string } | null>(null);
   const [draggedScheduleId, setDraggedScheduleId] = useState<number | null>(null);
   const [scheduleFormDate, setScheduleFormDate] = useState<string | null>(null);
-  const [editingSchedule, setEditingSchedule] = useState<any | null>(null);
+  const [editingSchedule, setEditingSchedule] = useState<PortalSchedule | null>(null);
   const [isCopyingSchedule, setIsCopyingSchedule] = useState(false);
   const [isWhiteboardImportOpen, setIsWhiteboardImportOpen] = useState(false);
   const [isCommandPaletteOpen, setIsCommandPaletteOpen] = useState(false);
@@ -199,8 +207,11 @@ export default function IntegratedPortal() {
   const undoActionsRef = useRef(new Map<string, { keys: string[]; restore: () => void }>());
 
   useEffect(() => {
-    setIsMounted(true);
-    try { setMyScheduleName(localStorage.getItem('portal-schedule-person') ?? ''); } catch { /* Storage may be disabled. */ }
+    const frame = window.requestAnimationFrame(() => {
+      setIsMounted(true);
+      try { setMyScheduleName(localStorage.getItem('portal-schedule-person') ?? ''); } catch { /* Optional preference. */ }
+    });
+    return () => window.cancelAnimationFrame(frame);
   }, []);
 
   useEffect(() => {
@@ -278,71 +289,108 @@ export default function IntegratedPortal() {
     return () => controller.abort();
   }, [holidayYearsKey]);
 
-  // 1. 정보공유방(채팅) 영구 읽음 처리
-  useEffect(() => {
-    if (messages.length > 0) {
-      const maxId = Math.max(...messages.map(m => m.id));
-      const lastSeenId = parseInt(localStorage.getItem('last_seen_chat_id') || '0', 10);
-      
-      if (isChatOpen && shareRoomTab === 'chat') {
-        localStorage.setItem('last_seen_chat_id', maxId.toString());
-        setHasUnread(false);
-      } else if (maxId > lastSeenId) {
-        setHasUnread(true);
-      }
+  const loadDocuments = useCallback(async (signal: AbortSignal) =>
+    (await readFiles(signal)).filter((file) => !pendingDeleteKeysRef.current.has(`file:${file.id}`)), []);
+  const loadCategories = useCallback(async (signal: AbortSignal) =>
+    (await readCategories(signal)).filter((category) => !pendingDeleteKeysRef.current.has(`category:${category.id}`)), []);
+  const loadSchedules = useCallback(async (signal: AbortSignal) => {
+    const data = await readPortalPages<PortalSchedule>((from, to) => supabase.from('schedules')
+      .select('*', { count: 'exact' }).order('start_time').order('id').range(from, to).abortSignal(signal));
+    return data.filter((entry) => entry.recurrence_status !== 'cancelled' && !pendingDeleteKeysRef.current.has(`schedule:${entry.id}`));
+  }, []);
+  const { rows: files, setRows: setFiles, refresh: fetchFiles, cancel: cancelFiles, error: fileError, loading: filesLoading } =
+    usePortalList(loadDocuments, '문서 목록을 갱신하지 못했습니다.');
+  const { rows: categories, setRows: setCategories, refresh: fetchCategories, cancel: cancelCategories, error: folderError, loading: categoriesLoading } =
+    usePortalList(loadCategories, '분류 목록을 갱신하지 못했습니다.');
+  const { rows: schedules, setRows: setSchedules, refresh: fetchSchedules, cancel: cancelSchedules, error: scheduleLoadError } =
+    usePortalList(loadSchedules, '일정을 새로 불러오지 못했습니다. 연결 상태를 확인한 뒤 다시 시도해 주세요.');
+  const selectedCategory = categories.find((category) => category.id === selectedCategoryId)?.name ?? '전체';
+  const documentError = [fileError, folderError].filter(Boolean).join(' ');
+  const documentsLoading = filesLoading || categoriesLoading;
+  const refreshDocuments = useCallback(async () => { await Promise.all([fetchCategories(), fetchFiles()]); }, [fetchCategories, fetchFiles]);
+  const [messageError, setMessageError] = useState(false);
+  const messageRequest = useRef<AbortController | null>(null);
+  const fetchMessages = useCallback(async () => {
+    messageRequest.current?.abort();
+    const request = new AbortController();
+    messageRequest.current = request;
+    const token = chatReconciler.beginSnapshot();
+    try {
+      const data = await readPortalPages<PortalMessage>((from, to) => supabase.from('messages')
+        .select('*', { count: 'exact' }).order('created_at').order('id').range(from, to).abortSignal(request.signal));
+      if (request.signal.aborted) return;
+      const snapshot = chatReconciler.finishSnapshot(token, data);
+      if (!snapshot) return;
+      setMessages(snapshot.filter((message) => !pendingDeleteKeysRef.current.has(`message:${message.id}`)));
+      setMessageError(false);
+    } catch {
+      if (!request.signal.aborted) setMessageError(true);
     }
-  }, [messages, isChatOpen, shareRoomTab]);
+  }, [chatReconciler]);
 
-  // 2. 부서 공유 달력 영구 읽음 처리
+  const latestChat = useMemo(() => messages.reduce((max, item) => Math.max(max, item.id), 0), [messages]);
+  const latestSchedule = useMemo(() => schedules.reduce((max, item) => Math.max(max, item.id), 0), [schedules]);
+  const viewingChat = isChatOpen && shareRoomTab === 'chat';
+  const hasUnread = !viewingChat && latestChat > lastReadChat;
+  const hasNewSchedule = viewMode !== 'calendar' && latestSchedule > lastReadSchedule;
   useEffect(() => {
-    if (schedules.length > 0) {
-      const maxId = Math.max(...schedules.map(s => s.id));
-      const lastSeenId = parseInt(localStorage.getItem('last_seen_schedule_id') || '0', 10);
-      
-      if (viewMode === 'calendar') {
-        localStorage.setItem('last_seen_schedule_id', maxId.toString());
-        setHasNewSchedule(false);
-      } else if (maxId > lastSeenId) {
-        setHasNewSchedule(true);
-      }
-    }
-  }, [schedules, viewMode]);
+    if (!viewingChat || latestChat <= lastReadChat) return;
+    const frame = window.requestAnimationFrame(() => {
+      setLastReadChat(latestChat);
+      try { localStorage.setItem('last_seen_chat_id', String(latestChat)); } catch { /* Session only. */ }
+    });
+    return () => window.cancelAnimationFrame(frame);
+  }, [latestChat, lastReadChat, viewingChat]);
+  useEffect(() => {
+    if (viewMode !== 'calendar' || latestSchedule <= lastReadSchedule) return;
+    const frame = window.requestAnimationFrame(() => {
+      setLastReadSchedule(latestSchedule);
+      try { localStorage.setItem('last_seen_schedule_id', String(latestSchedule)); } catch { /* Session only. */ }
+    });
+    return () => window.cancelAnimationFrame(frame);
+  }, [latestSchedule, lastReadSchedule, viewMode]);
 
-  // [신규 추가] 공지사항 실적 전광판 롤링 타이머 로직 (4초마다 회전)
+  const activeNotices = useMemo(() => schedules
+    .filter(s => s.is_notice && (s.end_date && s.end_date >= s.date ? s.end_date : s.date) >= todayStr)
+    .sort((a, b) => a.date.localeCompare(b.date)), [schedules, todayStr]);
+  const displayedNotice = noticeIndex < activeNotices.length ? noticeIndex : 0;
   useEffect(() => {
     if (activeNotices.length <= 1 || isNoticeHovered) return;
-    const interval = setInterval(() => {
-      setNoticeIndex(prev => (prev + 1) % activeNotices.length);
-    }, 4000);
+    const interval = setInterval(() => setNoticeIndex(prev => ((prev < activeNotices.length ? prev : 0) + 1) % activeNotices.length), 4000);
     return () => clearInterval(interval);
-  }, [schedules, isNoticeHovered]);
-
-  // [신규 추가] 데이터 삭제 등으로 인덱스 범위 초과 방지 롤백 방어
-  useEffect(() => {
-    if (activeNotices.length > 0 && noticeIndex >= activeNotices.length) {
-      setNoticeIndex(0);
-    }
-  }, [schedules]);
+  }, [activeNotices.length, isNoticeHovered]);
 
   useEffect(() => {
     if (isAuthenticated) {
       chatReconciler.reset();
       remoteDeletedMessageIdsRef.current.clear();
       let chatActive = true;
-      fetchMessages(); fetchFiles(); fetchCategories(); fetchSchedules();
+      const reload = () => { void fetchMessages(); void refreshDocuments(); void fetchSchedules(); };
+      const initial = window.setTimeout(reload, 0);
+      window.addEventListener('online', reload);
+      const timers = new Map<string, number>();
+      const onChange = (table: string, refresh: () => Promise<void>) => () => {
+        if (!chatActive) return;
+        window.clearTimeout(timers.get(table));
+        timers.set(table, window.setTimeout(() => void refresh(), 150));
+      };
       void supabase.from('schedules').select('owner_name,attendee_names,location,linked_file_ids').limit(1)
-        .then(({ error }) => { metadataAvailableRef.current = !error; setMetadataAvailable(!error); });
+        .then(({ error }) => {
+          if (!chatActive) return;
+          uploadRunner.setMetadataReady(!error);
+          setMetadataAvailable(!error);
+        });
 
-      const receiveChatMessage = (message: { id: number; [key: string]: unknown }) => {
+      const receiveChatMessage = (message: PortalMessage) => {
         if (!chatActive) return;
         chatReconciler.upsert(message);
         remoteDeletedMessageIdsRef.current.delete(String(message.id));
         if (!pendingDeleteKeysRef.current.has(`message:${message.id}`)) setMessages((current) => upsertTeamChatMessages(current, [message]));
       };
       const chatChannel = supabase.channel('chat_main').on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'messages' }, (payload) => {
-        receiveChatMessage(payload.new as { id: number; [key: string]: unknown });
+        receiveChatMessage(payload.new as PortalMessage);
       }).on('postgres_changes', { event: 'UPDATE', schema: 'public', table: 'messages' }, (payload) => {
-        receiveChatMessage(payload.new as { id: number; [key: string]: unknown });
+        receiveChatMessage(payload.new as PortalMessage);
       }).on('postgres_changes', { event: 'DELETE', schema: 'public', table: 'messages' }, (payload) => {
         if (!chatActive) return;
         chatReconciler.remove(payload.old.id);
@@ -350,13 +398,29 @@ export default function IntegratedPortal() {
         setMessages((current) => current.filter((message) => String(message.id) !== String(payload.old.id)));
       }).subscribe((status) => { if (chatActive && status === 'SUBSCRIBED') void fetchMessages(); });
       
-      const fileChannel = supabase.channel('file_main').on('postgres_changes', { event: '*', schema: 'public', table: 'files' }, () => fetchFiles()).subscribe();
-      const catChannel = supabase.channel('cat_main').on('postgres_changes', { event: '*', schema: 'public', table: 'categories' }, () => fetchCategories()).subscribe();
-      const scheChannel = supabase.channel('sche_main').on('postgres_changes', { event: '*', schema: 'public', table: 'schedules' }, () => fetchSchedules()).subscribe();
-
-      return () => { chatActive = false; chatReconciler.reset(); supabase.removeChannel(chatChannel); supabase.removeChannel(fileChannel); supabase.removeChannel(catChannel); supabase.removeChannel(scheChannel); };
+      const subscribe = (table: string, channel: string, refresh: () => Promise<void>) => {
+        const update = onChange(table, refresh);
+        return supabase.channel(channel).on('postgres_changes', { event: '*', schema: 'public', table }, update)
+          .subscribe((status) => { if (status === 'SUBSCRIBED') update(); });
+      };
+      const channels = [
+        chatChannel,
+        subscribe('files', 'file_main', fetchFiles),
+        subscribe('categories', 'cat_main', fetchCategories),
+        subscribe('schedules', 'sche_main', fetchSchedules),
+      ];
+      return () => {
+        chatActive = false;
+        window.clearTimeout(initial);
+        window.removeEventListener('online', reload);
+        for (const timer of timers.values()) window.clearTimeout(timer);
+        cancelFiles(); cancelCategories(); cancelSchedules();
+        messageRequest.current?.abort();
+        chatReconciler.reset();
+        for (const channel of channels) void supabase.removeChannel(channel);
+      };
     }
-  }, [chatReconciler, isAuthenticated, myId]);
+  }, [chatReconciler, uploadRunner, isAuthenticated, myId, fetchCategories, fetchFiles, fetchSchedules, fetchMessages, refreshDocuments, cancelFiles, cancelCategories, cancelSchedules]);
 
   useEffect(() => {
     if (!isAuthenticated || !team.available) return;
@@ -380,11 +444,6 @@ export default function IntegratedPortal() {
     return () => window.clearTimeout(timer);
   }, [files, uploadItems, uploadRunner]);
 
-  // 데이터 필터링 계산 자동 처리 (오늘 날짜 기준 진행 중인 공지만 정렬 노출)
-  const activeNotices = schedules
-    .filter(s => s.is_notice && (s.end_date && s.end_date >= s.date ? s.end_date : s.date) >= todayStr)
-    .sort((a, b) => a.date.localeCompare(b.date));
-
   // [신규 추가] 정밀 디데이 계산기 함수
   const getDDay = (dateStr: string) => {
     const today = new Date(); today.setHours(0, 0, 0, 0);
@@ -395,27 +454,27 @@ export default function IntegratedPortal() {
     return `D-${diffDays}`;
   };
 
-  const getScheduleDDay = (schedule: any) => {
+  const getScheduleDDay = (schedule: PortalSchedule) => {
     const endDate = schedule.end_date && schedule.end_date >= schedule.date ? schedule.end_date : schedule.date;
     if (schedule.date <= todayStr && endDate >= todayStr) return schedule.date === todayStr ? 'D-Day' : '진행 중';
     return getDDay(schedule.date);
   };
 
-  const formatScheduleTime = (schedule: any) => {
+  const formatScheduleTime = (schedule: PortalSchedule) => {
     if (schedule.start_time && schedule.end_time) return `${schedule.start_time} - ${schedule.end_time}`;
     if (schedule.start_time) return `${schedule.start_time}부터`;
     if (schedule.end_time) return `${schedule.end_time}까지`;
     return '시간 미정';
   };
 
-  const getScheduleEndDate = (schedule: any) => schedule.end_date && schedule.end_date >= schedule.date ? schedule.end_date : schedule.date;
+  const getScheduleEndDate = (schedule: PortalSchedule) => schedule.end_date && schedule.end_date >= schedule.date ? schedule.end_date : schedule.date;
 
-  const formatScheduleDateRange = (schedule: any) => {
+  const formatScheduleDateRange = (schedule: PortalSchedule) => {
     const endDate = getScheduleEndDate(schedule);
     return endDate === schedule.date ? schedule.date : `${schedule.date} ~ ${endDate}`;
   };
 
-  const formatCalendarScheduleTime = (schedule: any, dateStr: string) => {
+  const formatCalendarScheduleTime = (schedule: PortalSchedule, dateStr: string) => {
     const endDate = getScheduleEndDate(schedule);
     if (endDate === schedule.date) return formatScheduleTime(schedule);
     if (dateStr === schedule.date) return schedule.start_time ? `${schedule.start_time}부터` : '일정 시작';
@@ -474,7 +533,7 @@ export default function IntegratedPortal() {
     return Math.round((Date.UTC(endYear, endMonth - 1, endDay) - Date.UTC(startYear, startMonth - 1, startDay)) / 86_400_000);
   };
 
-  const formatScheduleTitle = (schedule: any) => {
+  const formatScheduleTitle = (schedule: PortalSchedule) => {
     if (getScheduleCategory(schedule) === 'leave' && (!schedule.absence_type || schedule.absence_type === 'annual')) {
       const titleBody = schedule.title.replace(/^\s*(?:휴가|연차)\s*[)）]\s*/u, '');
       const halfDay = getHalfDayPart(titleBody);
@@ -563,12 +622,14 @@ export default function IntegratedPortal() {
       try {
         await commit();
       } catch (error) {
-        restore();
+        if (!keys.some((key) => /^(file|category):/.test(key))) restore();
         alert(error instanceof Error ? error.message : '삭제 중 오류가 발생했습니다.');
       } finally {
         keys.forEach((key) => pendingDeleteKeysRef.current.delete(key));
         undoActionsRef.current.delete(token);
         undoTimersRef.current.delete(token);
+        // A storage failure can follow a committed DB change. Re-read instead of restoring phantom rows.
+        if (keys.some((key) => /^(file|category):/.test(key))) await refreshDocuments();
       }
     }, 8000);
 
@@ -610,7 +671,11 @@ export default function IntegratedPortal() {
   };
 
   const onDeleteCategoryWithFiles = (id: number, catName: string) => {
-    const targetFiles = files.filter(f => isSameCategory(f.category, catName));
+    if (documentError || documentsLoading) return alert('문서 목록을 새로고침한 후 다시 시도해 주세요.');
+    if (catName === '전체' || categories.filter((entry) => entry.name === catName).length !== 1) return alert('분류 이름이 중복되어 문서를 구분할 수 없습니다.');
+    if (uploadItems.some((item) => item.targetCategory === catName)) return alert('이 분류의 업로드를 먼저 마무리해 주세요.');
+    const targetFiles = folderDocuments(files, catName);
+    const ids = new Set(targetFiles.map((file) => file.id));
     const targetCategory = categories.find((category) => category.id === id);
     if (!targetCategory) return;
     const confirmMsg = targetFiles.length > 0 ? `'${catName}' 분류와 파일 ${targetFiles.length}개를 삭제하시겠습니까?\n8초 동안 삭제를 되돌릴 수 있습니다.` : `'${catName}' 분류를 삭제하시겠습니까?`;
@@ -621,8 +686,7 @@ export default function IntegratedPortal() {
       keys: [`category:${id}`, ...targetFiles.map((file) => `file:${file.id}`)],
       hide: () => {
         setCategories((current) => current.filter((category) => category.id !== id));
-        setFiles((current) => current.filter((file) => !isSameCategory(file.category, catName)));
-        setSelectedCategory('전체');
+        setFiles((current) => current.filter((file) => !ids.has(file.id)));
       },
       restore: () => {
         setCategories((current) => current.some((category) => category.id === id) ? current : [...current, targetCategory].sort((a, b) => a.order_index - b.order_index));
@@ -630,22 +694,12 @@ export default function IntegratedPortal() {
           const existingIds = new Set(current.map((file) => file.id));
           return [...current, ...targetFiles.filter((file) => !existingIds.has(file.id))].sort((a, b) => (b.created_at || '').localeCompare(a.created_at || ''));
         });
-        setSelectedCategory(catName);
       },
       commit: async () => {
-        if (targetFiles.length > 0) {
-          const { error: fileError } = await supabase.from('files').delete().in('id', targetFiles.map((file) => file.id));
-          if (fileError) throw new Error(`분류의 파일을 삭제하지 못했습니다: ${fileError.message}`);
-        }
-        const { error: categoryError } = await supabase.from('categories').delete().eq('id', id);
-        if (categoryError) throw new Error(`분류를 삭제하지 못했습니다: ${categoryError.message}`);
-        if (targetFiles.length > 0) {
-          const filePaths = [...new Set(targetFiles.map((file) => getDocumentStoragePath(file.url)).filter((path): path is string => path !== null))];
-          if (filePaths.length) {
-            const { error: storageError } = await supabase.storage.from('files').remove(filePaths);
-            if (storageError) throw new Error(`파일 저장소를 정리하지 못했습니다: ${storageError.message}`);
-          }
-        }
+        const [currentFiles, currentCategories] = await Promise.all([readFiles(), readCategories()]);
+        await removeFolderDocuments(currentFiles, currentCategories, targetCategory, targetFiles);
+        const { data, error } = await supabase.from('categories').delete().eq('id', id).eq('name', catName).select('id');
+        if (error || data?.length !== 1) throw new Error('분류가 변경되었거나 삭제할 수 없습니다. 목록을 확인해 주세요.');
       },
     });
   };
@@ -667,8 +721,8 @@ export default function IntegratedPortal() {
     });
   };
 
-  const onDeleteFile = (file: any) => {
-    if (!confirm('파일을 삭제하시겠습니까?')) return;
+  const onDeleteFile = (file: DocumentFile) => {
+    if (!confirm(`‘${file.name}’ 파일을 삭제하시겠습니까?\n8초 동안 삭제를 되돌릴 수 있습니다.`)) return;
     const path = getDocumentStoragePath(file.url);
     queueUndoableDeletion({
       label: `'${file.name}' 파일이 삭제 대기 중입니다.`,
@@ -676,30 +730,12 @@ export default function IntegratedPortal() {
       hide: () => setFiles((current) => current.filter((item) => item.id !== file.id)),
       restore: () => setFiles((current) => current.some((item) => item.id === file.id) ? current : [file, ...current]),
       commit: async () => {
-        const { error: fileError } = await supabase.from('files').delete().eq('id', file.id);
-        if (fileError) throw new Error(`파일 정보를 삭제하지 못했습니다: ${fileError.message}`);
-        if (path) {
-          const { error: storageError } = await supabase.storage.from('files').remove([path]);
-          if (storageError) throw new Error(`파일 저장소를 정리하지 못했습니다: ${storageError.message}`);
-        }
+        const query = supabase.from('files').delete().eq('id', file.id).eq('url', file.url).eq('name', file.name);
+        const { data, error } = await (file.category == null ? query.is('category', null) : query.eq('category', file.category)).select('id');
+        if (error || !data?.length) throw new Error('문서가 변경되었거나 삭제할 수 없습니다. 목록을 확인해 주세요.');
+        if (path) await removeUnreferencedStorage([path], await readFiles());
       },
     });
-  };
-
-  const fetchMessages = async () => {
-    const token = chatReconciler.beginSnapshot();
-    const { data, error } = await supabase.from('messages').select('*').order('created_at', { ascending: true });
-    if (error || !data) return;
-    const snapshot = chatReconciler.finishSnapshot(token, data);
-    if (snapshot) setMessages(snapshot.filter((message) => !pendingDeleteKeysRef.current.has(`message:${message.id}`)));
-  };
-  const fetchFiles = async () => { const { data } = await supabase.from('files').select('*').order('created_at', { ascending: false }); if (data) setFiles(data.filter((file) => !pendingDeleteKeysRef.current.has(`file:${file.id}`))); };
-  const fetchCategories = async () => { const { data } = await supabase.from('categories').select('*').order('order_index', { ascending: true }); if (data) setCategories(data.filter((category) => !pendingDeleteKeysRef.current.has(`category:${category.id}`))); };
-  const fetchSchedules = async () => {
-    const { data, error } = await supabase.from('schedules').select('*').order('start_time', { ascending: true });
-    if (error) { setScheduleLoadError('일정을 새로 불러오지 못했습니다. 연결 상태를 확인한 뒤 다시 시도해 주세요.'); return; }
-    setScheduleLoadError('');
-    if (data) setSchedules(data.filter((schedule) => schedule.recurrence_status !== 'cancelled' && !pendingDeleteKeysRef.current.has(`schedule:${schedule.id}`)));
   };
 
   const openActivityHistory = async () => {
@@ -822,70 +858,44 @@ export default function IntegratedPortal() {
       await team.markRead([notification.id]);
     } catch (failure) { alert(failure instanceof Error ? failure.message : '알림 내용을 열지 못했습니다.'); }
   };
-  const handleDownloadCategoryZip = async () => {
-    const targetFiles = files.filter(f => selectedCategory === '전체' || isSameCategory(f.category, selectedCategory));
-    if (targetFiles.length === 0) return alert("파일이 없습니다.");
-    setIsDownloadingAll(true); const zip = new JSZip();
-    try {
-      const usedNames = new Set<string>();
-      const promises = targetFiles.map(async (file) => {
-        let name = String(file.name).replace(/[\\/]/gu, '_');
-        while (usedNames.has(name)) name = `${file.id}_${name}`;
-        usedNames.add(name);
-        zip.file(name, await downloadDocumentBlob(file.url));
-      });
-      await Promise.all(promises); const content = await zip.generateAsync({ type: "blob" });
-      const link = document.createElement('a'); const url = window.URL.createObjectURL(content); link.href = url; link.download = `${selectedCategory}_백업_${new Date().toLocaleDateString()}.zip`; link.click(); window.setTimeout(() => URL.revokeObjectURL(url), 1000);
-    } catch (e) { alert("압축 오류"); } finally { setIsDownloadingAll(false); }
-  };
-  const downloadCleanupCategoryZip = async (category: YearlyCleanupCategory, targetFiles: YearlyCleanupFile[]) => {
-    if (targetFiles.length === 0) return;
-    const zip = new JSZip();
-    for (const [index, file] of targetFiles.entries()) {
-      const duplicateSafeName = index === 0 ? file.name : `${String(index + 1).padStart(3, '0')}_${file.name}`;
-      zip.file(duplicateSafeName, await downloadDocumentBlob(file.url));
-    }
-    const content = await zip.generateAsync({ type: 'blob' });
-    const downloadUrl = window.URL.createObjectURL(content);
-    const link = document.createElement('a');
-    link.href = downloadUrl;
-    link.download = `${category.name}_전체문서.zip`;
-    document.body.appendChild(link);
-    link.click();
-    link.remove();
-    window.setTimeout(() => window.URL.revokeObjectURL(downloadUrl), 1000);
+  const downloadCleanupCategoryZip = async (category: YearlyCleanupCategory, targetFiles: YearlyCleanupFile[], signal?: AbortSignal) => {
+    const blob = await createDocumentArchive(targetFiles, downloadDocumentBlob, { signal });
+    signal?.throwIfAborted();
+    saveDocumentBlob(blob, `${category.name}_전체문서.zip`);
   };
 
   const executeYearlyDocumentCleanup = async (targets: YearlyDocumentCleanupTarget[]) => {
     if (!isDeviceAdmin) throw new Error('관리자 기기에서만 연도 문서를 정리할 수 있습니다.');
-    const conflictingTarget = targets.find((target) => categories.some((category) => category.id !== target.category.id && category.name.trim().toLocaleLowerCase('ko-KR') === target.nextCategoryName.trim().toLocaleLowerCase('ko-KR')));
-    if (conflictingTarget) throw new Error(`이미 '${conflictingTarget.nextCategoryName}' 분류가 있습니다. 기존 분류 이름을 먼저 정리해 주십시오.`);
-
-    const targetFiles = targets.flatMap((target) => target.files);
-    const fileIds = targetFiles.map((file) => file.id);
-    if (fileIds.length > 0) {
-      const filesWithPaths = targetFiles.map((file) => ({ file, path: getDocumentStoragePath(file.url) }));
-      const missingPathFile = filesWithPaths.find((item) => !item.path);
-      if (missingPathFile) throw new Error(`${missingPathFile.file.name} 문서의 Storage 경로를 확인하지 못했습니다.`);
-      const storagePaths = [...new Set(filesWithPaths.map((item) => item.path).filter((path): path is string => path !== null))];
-      for (let index = 0; index < storagePaths.length; index += 100) {
-        const { error: storageError } = await supabase.storage.from('files').remove(storagePaths.slice(index, index + 100));
-        if (storageError) throw new Error(`문서 저장공간을 정리하지 못했습니다: ${storageError.message}`);
-      }
-      for (let index = 0; index < fileIds.length; index += 100) {
-        const { error: databaseError } = await supabase.from('files').delete().in('id', fileIds.slice(index, index + 100));
-        if (databaseError) throw new Error(`문서 목록을 정리하지 못했습니다: ${databaseError.message}`);
-      }
+    if (documentsLoading || documentError || uploadItems.length || [...pendingDeleteKeysRef.current].some((key) => /^(category|file):/.test(key))) {
+      throw new Error('문서 작업이 끝나면 목록을 확인한 후 다시 시도해 주세요.');
     }
-
-    for (const target of targets) {
-      const { error } = await supabase.from('categories').update({ name: target.nextCategoryName }).eq('id', target.category.id);
-      if (error) throw new Error(`${target.category.name} 분류를 다음 연도로 변경하지 못했습니다: ${error.message}`);
-    }
-    await Promise.all([fetchFiles(), fetchCategories()]);
+    try {
+      const [currentFiles, currentCategories] = await Promise.all([readFiles(), readCategories()]);
+      const nextNames = new Set<string>();
+      for (const target of targets) {
+        verifyFolder(currentFiles, currentCategories, target.category, target.files);
+        const name = validateCategoryName(target.nextCategoryName, currentCategories).toLocaleLowerCase('ko-KR');
+        if (nextNames.has(name)) throw new Error('정리 후 분류 이름이 중복됩니다.');
+        nextNames.add(name);
+      }
+      for (const [index, target] of targets.entries()) {
+        // Earlier folders can take long enough for another person to change the next one.
+        const [latestFiles, latestCategories] = index === 0
+          ? [currentFiles, currentCategories] as const
+          : await Promise.all([readFiles(), readCategories()]);
+        validateCategoryName(target.nextCategoryName, latestCategories);
+        await removeFolderDocuments(latestFiles, latestCategories, target.category, target.files);
+        const { data, error } = await supabase.from('categories').update({ name: target.nextCategoryName })
+          .eq('id', target.category.id).eq('name', target.category.name).select('id');
+        if (error || !data?.length) throw new Error(`${target.category.name} 분류를 다음 연도로 변경하지 못했습니다.`);
+      }
+    } finally { await refreshDocuments(); }
   };
-  const handleDownload = async (url: string, originalName: string) => { try { const blob = await downloadDocumentBlob(url); const downloadUrl = window.URL.createObjectURL(blob); const link = document.createElement('a'); link.href = downloadUrl; link.download = originalName; document.body.appendChild(link); link.click(); link.remove(); window.setTimeout(() => window.URL.revokeObjectURL(downloadUrl), 1000); } catch { alert('파일을 내려받지 못했습니다. 접근 권한과 연결 상태를 확인해 주세요.'); } };
-  
+  const handleDownload = async (url: string, name: string) => {
+    try { saveDocumentBlob(await downloadDocumentBlob(url), name); }
+    catch { alert('파일을 내려받지 못했습니다. 접근 권한과 연결 상태를 확인해 주세요.'); }
+  };
+
   const runUploads = async (items: UploadItem[]) => {
     if (uploadBusyRef.current || items.length === 0) return;
     uploadBusyRef.current = true;
@@ -895,39 +905,63 @@ export default function IntegratedPortal() {
       await fetchFiles();
     } finally { uploadBusyRef.current = false; setUploading(false); }
   };
-  const handleUpload = async (fileList: FileList | File[]) => {
+  const handleUpload = async (fileList: File[]) => {
+    if (documentError || documentsLoading && !categories.length) return alert('문서 목록을 확인한 뒤 업로드해 주세요.');
     if (uploadBusyRef.current) return alert('현재 파일 전송이 끝난 뒤 추가해 주세요.');
-    const items = createDocumentUploads(Array.from(fileList), selectedCategory === '전체' ? '일반' : selectedCategory);
+    const items = createDocumentUploads(fileList, selectedCategory === '전체' ? '일반' : selectedCategory);
     setUploadItems((current) => [...current, ...items]);
     await runUploads(items);
   };
   const updateDocument = async (file: DocumentFile, values: DocumentUpdateValues) => {
     if (values.owner_member_id !== undefined && !responsibilityAvailable) throw new Error('담당자 지정 기능을 준비 중입니다. 다시 열어 시도해 주세요.');
-    const { data, error } = await supabase.from('files').update(values).eq('id', file.id).select('id');
+    if (values.category !== (file.category ?? '') && !categories.some((item) => item.name === values.category)) {
+      throw new Error('이동할 분류가 변경되었습니다. 목록을 확인해 주세요.');
+    }
+    const query = supabase.from('files').update(values).eq('id', file.id).eq('name', file.name).eq('url', file.url);
+    const { data, error } = await (file.category == null ? query.is('category', null) : query.eq('category', file.category)).select('id');
     if (error || !data?.length) throw new Error(error?.message ?? '문서가 삭제되었거나 수정할 수 없습니다.');
     await fetchFiles();
   };
   const renameCategory = async (id: number, value: string) => {
     const targetCat = categories.find((category) => category.id === id);
     if (!targetCat) throw new Error('분류가 삭제되었거나 더 이상 존재하지 않습니다.');
-    const nextName = value.trim();
-    if (!nextName || nextName.length > 200 || /[\x00-\x1f]/u.test(nextName)) throw new Error('분류 이름은 1~200자로 입력해 주세요.');
-    if (nextName === '전체') throw new Error('‘전체’는 전체 문서 보기에서 사용하는 이름입니다. 다른 이름을 입력해 주세요.');
+    const nextName = validateCategoryName(value, categories, id);
     if (targetCat.name === nextName) return;
-    if (categories.some((category) => category.id !== id && category.name.trim().toLocaleLowerCase('ko-KR') === nextName.toLocaleLowerCase('ko-KR'))) throw new Error('같은 이름의 분류가 이미 있습니다.');
+    if (uploadItems.some((item) => item.targetCategory === targetCat.name)) throw new Error('이 분류의 업로드를 먼저 마무리해 주세요.');
+    if (categories.some((entry) => entry.id !== id && entry.name === targetCat.name)) throw new Error('같은 이름의 분류가 여러 개 있어 구분할 수 없습니다.');
     const { error } = await supabase.rpc('rename_category_with_files', { p_old_name: targetCat.name, p_new_name: nextName });
     if (error) throw new Error(`분류 이름을 변경하지 못했습니다: ${error.message}`);
-    setSelectedCategory((current) => current === targetCat.name ? nextName : current);
     setCategories((current) => current.map((category) => category.id === id ? { ...category, name: nextName } : category));
     setFiles((current) => current.map((file) => file.category === targetCat.name ? { ...file, category: nextName } : file));
     await Promise.all([fetchCategories(), fetchFiles()]);
   };
 
-  const onUpdateCategoryName = async () => {
-    const targetCat = categories.find((category) => category.name === selectedCategory);
-    if (!targetCat) return;
-    try { await renameCategory(targetCat.id, editTitleValue); setIsEditingTitle(false); }
-    catch (error) { alert(error instanceof Error ? error.message : '분류 이름을 변경하지 못했습니다.'); }
+  const createCategory = async (value: string) => {
+    const name = validateCategoryName(value, categories);
+    const order_index = categories.reduce((max, entry) => Math.max(max, entry.order_index ?? 0), -1) + 1;
+    const { error } = await supabase.from('categories').insert([{ name, order_index }]);
+    if (error) throw new Error('분류를 추가하지 못했습니다. 이름과 연결 상태를 확인해 주세요.');
+    await fetchCategories();
+  };
+  const reorderCategory = async (fromId: number, toId: number) => {
+    const from = categories.findIndex((cat) => cat.id === fromId);
+    const to = categories.findIndex((cat) => cat.id === toId);
+    if (from < 0 || to < 0 || from === to) return;
+    const next = [...categories];
+    next.splice(to, 0, ...next.splice(from, 1));
+    setCategories(next);
+    try {
+      for (const [index, item] of next.entries()) {
+        if (item.order_index === index) continue;
+        const { error } = await supabase.from('categories').update({ order_index: index }).eq('id', item.id);
+        if (error) throw new Error('분류 순서를 모두 저장하지 못했습니다. 새로고침 후 다시 시도해 주세요.');
+      }
+    } finally { await fetchCategories(); }
+  };
+  const openFolder = (name: string) => {
+    setSelectedCategoryId(name === '전체' ? null : categories.find((category) => category.name === name)?.id ?? null);
+    setViewMode('files');
+    setIsMobileSidebarOpen(false);
   };
 
   const onAddSchedule = (dateStr: string) => {
@@ -940,18 +974,14 @@ export default function IntegratedPortal() {
     if (entries.length === 0) return;
     const firstDate = entries.map((entry) => entry.date).sort()[0];
     const lastDate = entries.map((entry) => entry.end_date && entry.end_date > entry.date ? entry.end_date : entry.date).sort().at(-1)!;
-    const existing: WorkflowSchedule[] = [];
-    // Read the overlapping dates in pages: Supabase's row limit must not hide
-    // a duplicate once the shared calendar has accumulated many schedules.
-    const pageSize = 500;
-    for (let offset = 0; ; offset += pageSize) {
-      const { data, error } = await supabase.from('schedules')
-        .select('id,title,date,end_date,recurrence_status').lte('date', lastDate)
+    let existing: WorkflowSchedule[];
+    try {
+      existing = await readPortalPages<WorkflowSchedule>((from, to) => supabase.from('schedules')
+        .select('id,title,date,end_date,recurrence_status', { count: 'exact' }).lte('date', lastDate)
         .or(`end_date.gte.${firstDate},date.gte.${firstDate}`)
-        .order('id', { ascending: true }).range(offset, offset + pageSize - 1);
-      if (error) throw new Error('기존 일정과 중복 여부를 확인하지 못했습니다. 연결 상태를 확인하고 다시 저장해 주세요.');
-      existing.push(...(data ?? []));
-      if (!data || data.length < pageSize) break;
+        .order('id', { ascending: true }).range(from, to));
+    } catch {
+      throw new Error('기존 일정과 중복 여부를 확인하지 못했습니다. 연결 상태를 확인하고 다시 저장해 주세요.');
     }
     const matches = findDuplicateSchedules(entries, existing, excludedIds);
     if (matches.length === 0) return;
@@ -968,7 +998,7 @@ export default function IntegratedPortal() {
     const editingScheduleDate = editingSchedule ? String(editingSchedule.date) : '';
     const editingGroup = editingSchedule && !isCopyingSchedule && isRecurringSchedule(editingSchedule) && recurrenceScope !== 'this';
     const affected = editingGroup ? schedules.filter((item) => item.recurrence_group_id === editingSchedule.recurrence_group_id
-      && item.recurrence_status === 'active' && (recurrenceScope === 'all' || item.recurrence_index >= editingSchedule.recurrence_index)) : [];
+      && item.recurrence_status === 'active' && (recurrenceScope === 'all' || (item.recurrence_index != null && item.recurrence_index >= editingSchedule.recurrence_index))) : [];
     const shiftedDays = editingGroup && recurrenceScope === 'all' ? getDateDifference(editingScheduleDate, schedule.date) : 0;
     const candidates = editingGroup ? affected.map((item) => ({ ...schedule, date: addDaysToDateKey(item.date, shiftedDays), end_date: item.end_date ? addDaysToDateKey(item.end_date, shiftedDays) : null })) : scheduleEntries;
     await confirmScheduleDuplicates(candidates, editingGroup ? affected.map((item) => item.id) : editingSchedule && !isCopyingSchedule ? [editingSchedule.id] : []);
@@ -1047,14 +1077,14 @@ export default function IntegratedPortal() {
     setRecurrenceScope('this');
   };
 
-  const onEditSchedule = (schedule: any) => {
+  const onEditSchedule = (schedule: PortalSchedule) => {
     setEditingSchedule(schedule);
     setIsCopyingSchedule(false);
     setScheduleFormDate(schedule.date);
     setSelectedSchedule(null);
   };
 
-  const onCopySchedule = (schedule: any) => {
+  const onCopySchedule = (schedule: PortalSchedule) => {
     setEditingSchedule(schedule);
     setIsCopyingSchedule(true);
     setScheduleFormDate(schedule.date);
@@ -1062,11 +1092,11 @@ export default function IntegratedPortal() {
     setRecurrenceScope('this');
   };
 
-  const onCancelRecurringSchedule = (schedule: any) => {
+  const onCancelRecurringSchedule = (schedule: PortalSchedule) => {
     const targets = schedules.filter((candidate) => {
       if (recurrenceScope === 'this') return candidate.id === schedule.id;
       if (candidate.recurrence_group_id !== schedule.recurrence_group_id) return false;
-      return recurrenceScope === 'all' || candidate.recurrence_index >= schedule.recurrence_index;
+      return recurrenceScope === 'all' || (isRecurringSchedule(candidate) && isRecurringSchedule(schedule) && candidate.recurrence_index >= schedule.recurrence_index);
     });
     if (targets.length === 0 || !confirm(`${targets.length}개의 반복 일정을 취소하시겠습니까?`)) return;
 
@@ -1107,7 +1137,14 @@ export default function IntegratedPortal() {
     await fetchSchedules();
   };
 
-  const onToggleScheduleComplete = async (schedule: any) => {
+  const openListedSchedule = ({ id }: { id: number | string }) => {
+    const schedule = schedules.find((entry) => String(entry.id) === String(id));
+    if (schedule) setSelectedSchedule(schedule);
+  };
+
+  const onToggleScheduleComplete = async ({ id }: { id: number }) => {
+    const schedule = schedules.find((entry) => entry.id === id);
+    if (!schedule) return;
     const nextCompleted = !schedule.is_completed;
     setSchedules((current) => current.map((item) => item.id === schedule.id ? { ...item, is_completed: nextCompleted } : item));
     const { error } = await supabase.from('schedules').update({ is_completed: nextCompleted }).eq('id', schedule.id);
@@ -1248,11 +1285,11 @@ export default function IntegratedPortal() {
 
   return (
     <div className="flex h-dvh flex-col overflow-hidden bg-[#F0F2F5] font-sans text-[#2C3E50]">
-      <header className={`z-[60] flex items-center justify-between gap-2 border-b border-white/5 bg-[#1A1C1E] text-white shadow-md sm:px-4 lg:px-6 xl:px-8 xl:py-4 ${viewMode === 'external_calendar' ? 'px-2 py-2 sm:py-3' : viewMode === 'dashboard' ? 'px-3 py-2' : 'px-3 py-3'}`}>
+      <header className={`z-[60] flex items-center justify-between gap-2 border-b border-white/5 bg-[#10213b] text-white shadow-sm sm:px-4 lg:px-6 xl:px-8 xl:py-4 ${viewMode === 'external_calendar' ? 'px-2 py-2 sm:py-3' : viewMode === 'dashboard' ? 'px-3 py-2' : 'px-3 py-3'}`}>
         <div className="flex min-w-0 items-center gap-2 md:gap-3 overflow-hidden">
           <button aria-label="분류 메뉴" aria-expanded={isMobileSidebarOpen} onClick={() => setIsMobileSidebarOpen(!isMobileSidebarOpen)} className="shrink-0 rounded-lg p-1.5 transition-colors hover:bg-white/10 xl:hidden"><Menu size={22}/></button>
-          <span className="text-lg md:text-2xl hidden sm:inline shrink-0">📂</span>
-          <h1 className="font-extrabold text-xs sm:text-sm md:text-lg tracking-tight uppercase truncate">공공의료지원과 문서함</h1>
+          <span className="hidden size-9 shrink-0 items-center justify-center rounded-xl bg-blue-600 text-white sm:flex"><FolderOpen size={21} /></span>
+          <h1 className="truncate text-sm font-bold tracking-tight sm:text-base md:text-lg" aria-label="공공의료지원과 문서함"><span className="hidden sm:inline">공공의료지원과 문서함</span><span className="sm:hidden">NAS</span></h1>
         </div>
 
         {/* ===================================================================== */}
@@ -1267,8 +1304,8 @@ export default function IntegratedPortal() {
             <>
               <div className="flex items-center justify-between w-full h-full gap-2 animate-in fade-in duration-300">
                 <span className="bg-red-500/15 text-red-300 px-2 py-0.5 rounded text-[10px] font-bold shrink-0">공지사항</span>
-                <span className="truncate flex-1 text-slate-200">{formatScheduleTitle(activeNotices[noticeIndex])}</span>
-                <span className="text-yellow-400 font-black shrink-0 ml-2">{getScheduleDDay(activeNotices[noticeIndex])}</span>
+                <span className="truncate flex-1 text-slate-200">{formatScheduleTitle(activeNotices[displayedNotice])}</span>
+                <span className="text-yellow-400 font-black shrink-0 ml-2">{getScheduleDDay(activeNotices[displayedNotice])}</span>
               </div>
 
               {/* 마우스 호버 시 아래로 미끄러지듯 대형 전광판 팝업 펼쳐짐 */}
@@ -1279,7 +1316,7 @@ export default function IntegratedPortal() {
                   </div>
                   <div className="max-h-48 overflow-y-auto custom-scrollbar space-y-1.5 pr-1">
                     {activeNotices.map((notice, idx) => (
-                      <div key={notice.id} className={`flex items-center justify-between p-2 rounded-lg transition-colors ${idx === noticeIndex ? 'bg-white/10 text-white ring-1 ring-white/10' : 'text-slate-300 hover:bg-white/5'}`}>
+                      <div key={notice.id} className={`flex items-center justify-between p-2 rounded-lg transition-colors ${idx === displayedNotice ? 'bg-white/10 text-white ring-1 ring-white/10' : 'text-slate-300 hover:bg-white/5'}`}>
                         <span className="truncate flex-1 mr-4">{formatScheduleTitle(notice)}</span>
                         <div className="flex items-center gap-3 shrink-0 text-[11px]">
                           <span className="text-slate-500 font-medium text-[10px]">{notice.date}</span>
@@ -1318,98 +1355,36 @@ export default function IntegratedPortal() {
       </header>
 
       <main className="flex-1 flex overflow-hidden relative">
-        <aside className={`
-          fixed bottom-0 left-0 top-14 z-50 flex w-[min(20rem,88vw)] flex-col border-r border-slate-300 bg-[#EBEEF2] shadow-2xl transition-transform duration-300 transform xl:relative xl:inset-auto xl:w-[clamp(18rem,20vw,23.5rem)] xl:shrink-0 xl:shadow-none
-          ${isMobileSidebarOpen ? 'translate-x-0' : '-translate-x-full xl:translate-x-0'}
-        `}>
-          <div className="flex justify-end px-4 pt-3 text-slate-400 xl:hidden">
-            <button aria-label="분류 메뉴 닫기" onClick={() => setIsMobileSidebarOpen(false)} className="p-2 text-slate-600 xl:hidden"><X size={20}/></button>
-          </div>
-          <div className="flex-1 overflow-y-auto px-6 py-2 custom-scrollbar">
-            <div className="space-y-1.5 mb-4">
-              <button onClick={() => { setViewMode('dashboard'); setIsMobileSidebarOpen(false); }} aria-current={viewMode === 'dashboard' ? 'page' : undefined} className={`w-full flex items-center gap-3 px-4 py-3.5 rounded-xl text-sm font-bold transition-all ${viewMode === 'dashboard' ? 'bg-slate-900 shadow-lg text-white' : 'text-slate-500 hover:bg-slate-200/60'}`}><LayoutDashboard size={17} /> 홈</button>
-              <div className="h-px bg-slate-300/70 my-3" />
-              <button onClick={() => { setViewMode('files'); setSelectedCategory('전체'); setIsMobileSidebarOpen(false); }} className={`w-full text-left px-4 py-3.5 rounded-xl text-sm font-bold transition-all ${selectedCategory === '전체' && viewMode === 'files' ? 'bg-white shadow-md text-blue-600 ring-1 ring-slate-200' : 'text-slate-500 hover:bg-slate-200/60'}`}>🏠 전체 문서 보기</button>
-              {categories.map((cat, idx) => {
-                const nextScheduleDate = getNextCategoryScheduleDate(cat.name);
-                const meetingTone = getCategoryMeetingTone(cat.name);
-                const isSelected = selectedCategory === cat.name && viewMode === 'files';
-                return (
-                <div key={cat.id} draggable onDragStart={() => setDraggedItemIndex(idx)} onDragOver={(e) => e.preventDefault()} onDrop={async() => {
-                   if (draggedItemIndex === null || draggedItemIndex === idx) return;
-                   const newCats = [...categories]; const item = newCats.splice(draggedItemIndex, 1)[0]; newCats.splice(idx, 0, item);
-                   setCategories(newCats); for(let i=0; i<newCats.length; i++) await supabase.from('categories').update({order_index: i}).eq('id', newCats[i].id);
-                  setDraggedItemIndex(null);
-                }} className={`group relative flex items-center gap-1 cursor-grab active:cursor-grabbing transition-transform ${draggedItemIndex === idx ? 'opacity-30' : 'opacity-100'}`}>
-                  <div className="absolute left-1 opacity-0 group-hover:opacity-40"><GripVertical size={14}/></div>
-                  <button onClick={() => { setViewMode('files'); setSelectedCategory(cat.name); setIsMobileSidebarOpen(false); }} title={cat.name} className={`min-w-0 flex-1 rounded-xl py-3.5 pl-6 pr-1 text-left text-sm font-bold ring-1 ring-transparent transition-all ${isSelected ? (meetingTone?.active ?? 'bg-white text-blue-600 ring-slate-200 shadow-md') : `${meetingTone?.hover ?? 'text-slate-500 hover:bg-slate-200/60'}`}`}>
-                    <span className="flex min-w-0 items-center justify-between gap-2">
-                      <span className={`min-w-0 truncate text-[13px] font-extrabold 2xl:text-sm ${meetingTone?.text ?? (isSelected ? 'text-blue-600' : 'text-slate-500')}`}>📁 {cat.name}</span>
-                      {nextScheduleDate && meetingTone && (
-                        <span className={`shrink-0 whitespace-nowrap rounded-lg px-2.5 py-1.5 text-[11px] font-black leading-none tracking-tight ring-1 ring-inset 2xl:px-3 2xl:text-xs ${meetingTone.badge}`}>
-                          {formatUpcomingCategoryDate(nextScheduleDate)}
-                        </span>
-                      )}
-                    </span>
-                  </button>
-                  <CategoryActions name={cat.name} onRename={(name) => renameCategory(cat.id, name)} onDelete={() => onDeleteCategoryWithFiles(cat.id, cat.name)} />
-                </div>
-                );
-              })}
-            </div>
-          </div>
-          <div className="p-6 border-t border-slate-300 bg-[#EBEEF2]">
-            <div className="flex gap-2 bg-white p-2.5 rounded-2xl border border-slate-200 focus-within:ring-2 focus-within:ring-blue-100 shadow-sm transition-all"><input className="flex-1 bg-transparent border-none text-xs font-bold outline-none px-2 text-slate-900" placeholder="분류 추가..." value={newCatName} onChange={(e) => setNewCatName(e.target.value)} onKeyDown={async(e) => { if(e.key === 'Enter' && newCatName.trim()) { await supabase.from('categories').insert([{ name: newCatName.trim(), order_index: categories.length }]); setNewCatName(''); } }} /><button onClick={async() => { if(newCatName.trim()) { await supabase.from('categories').insert([{ name: newCatName.trim(), order_index: categories.length }]); setNewCatName(''); } }} className="bg-slate-900 text-white w-8 h-8 rounded-xl shadow-sm font-black text-sm">+</button></div>
-          </div>
-        </aside>
+        <DocumentSidebar
+          open={isMobileSidebarOpen}
+          onClose={() => setIsMobileSidebarOpen(false)}
+          onHome={() => setViewMode('dashboard')}
+          onFolder={openFolder}
+          view={viewMode}
+          selectedCategory={selectedCategory}
+          categories={categories}
+          files={files}
+          meetingDate={(name) => {
+            if (name.includes('회의록') || !/팀회의|정책결정회의|월례회의|확대간부회의/u.test(name)) return null;
+            const date = getNextCategoryScheduleDate(name);
+            const year = name.match(/^(\d{2}|\d{4})년/u)?.[1];
+            return date && (!year || date.slice(0, 4).endsWith(year)) ? formatUpcomingCategoryDate(date) : null;
+          }}
+          onRename={renameCategory}
+          onDelete={onDeleteCategoryWithFiles}
+          onCreate={createCategory}
+          onReorder={reorderCategory}
+          loadError={documentError}
+          loading={documentsLoading}
+          onRefresh={refreshDocuments}
+        />
 
-        {isMobileSidebarOpen && <div onClick={() => setIsMobileSidebarOpen(false)} className="fixed inset-0 z-40 bg-black/20 backdrop-blur-sm animate-in fade-in xl:hidden" />}
-
-        <section 
-          onDragOver={(e) => { e.preventDefault(); if(viewMode==='files') setIsDragOver(true); }} 
-          onDragLeave={() => setIsDragOver(false)} 
-          onDrop={(e) => { e.preventDefault(); setIsDragOver(false); if(viewMode==='files') handleUpload(e.dataTransfer.files); }} 
-          className={`flex-1 flex flex-col bg-white overflow-hidden relative shadow-inner transition-all duration-300 min-h-0 min-w-0 ${isDragOver ? 'bg-blue-50/50' : 'bg-white'}`}
+        <section
+          onDragOver={(event) => { if (event.dataTransfer.types.includes('Files')) event.preventDefault(); }}
+          onDrop={(event) => event.preventDefault()}
+          className={`relative flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden ${viewMode === 'files' ? 'bg-[#f5f8fc]' : 'bg-white'}`}
         >
-          {isDragOver && (
-            <div className="absolute inset-0 z-20 flex items-center justify-center pointer-events-none animate-in fade-in duration-200">
-              <div className="bg-blue-600/90 text-white px-10 py-6 rounded-[40px] shadow-2xl font-black flex flex-col items-center gap-4 animate-bounce">
-                <FilePlus size={48} /> <p className="text-xl">파일을 이곳에 놓아 주십시오.</p>
-              </div>
-            </div>
-          )}
-
-          <div className={`flex w-full flex-1 flex-col overflow-hidden min-h-0 min-w-0 ${viewMode === 'calendar' ? 'mr-auto max-w-[1600px]' : viewMode === 'dashboard' ? 'mx-auto max-w-none' : viewMode === 'external_calendar' ? 'mx-auto max-w-[1600px]' : 'mx-auto max-w-6xl'} ${viewMode === 'external_calendar' ? 'p-0 sm:p-3 lg:p-4' : viewMode === 'calendar' ? 'p-2 sm:p-3 lg:p-4' : viewMode === 'dashboard' ? 'p-2 sm:p-3' : 'p-4 sm:p-6 lg:p-10 2xl:p-12'}`}>
-            
-            {viewMode === 'files' && <div className="mb-10 flex shrink-0 flex-col items-start justify-between gap-4 md:flex-row">
-              <div className="flex-1 w-full overflow-hidden">
-                <div className="group flex items-center gap-4 mb-1">
-                  {isEditingTitle && viewMode === 'files' ? (
-                    <div className="flex items-center gap-3 w-full">
-                      <input className="text-2xl md:text-4xl font-black text-slate-900 tracking-tighter bg-white border-b-4 border-blue-600 outline-none w-full max-w-2xl py-1" value={editTitleValue} onChange={(e)=>setEditTitleValue(e.target.value)} autoFocus onKeyDown={(e) => e.key === 'Enter' && onUpdateCategoryName()} />
-                      <button onClick={onUpdateCategoryName} className="bg-blue-600 text-white px-5 py-2 rounded-2xl text-xs font-black shadow-lg">저장</button>
-                    </div>
-                  ) : (
-                    <>
-                      <h2 className={`truncate text-2xl font-black uppercase tracking-tighter md:text-4xl ${getCategoryMeetingTone(selectedCategory)?.text ?? 'text-slate-800'}`}>
-                        {selectedCategory}
-                      </h2>
-                      {viewMode === 'files' && selectedCategory !== '전체' && <button onClick={() => { setEditTitleValue(selectedCategory); setIsEditingTitle(true); }} className="opacity-100 md:opacity-0 group-hover:opacity-100 bg-slate-100 text-slate-400 p-2 rounded-xl hover:text-blue-500 text-xs font-bold transition-all">✎ 수정</button>}
-                      {viewMode === 'files' && <button onClick={handleDownloadCategoryZip} disabled={isDownloadingAll} className="flex items-center gap-2 bg-blue-50 text-blue-600 px-4 py-2 rounded-xl text-xs font-black hover:bg-blue-600 hover:text-white transition-all ml-2 shadow-sm"><Archive size={14} /> <span className="hidden sm:inline">전체 다운로드(ZIP)</span></button>}
-                    </>
-                  )}
-                </div>
-                <p className="text-[10px] md:text-xs text-slate-400 font-medium tracking-tight italic truncate">
-                  부서 자료를 분류별로 확인할 수 있습니다.
-                </p>
-              </div>
-              {viewMode === 'files' && (
-                <label className={`w-full md:w-auto bg-blue-600 text-white px-8 py-3.5 rounded-3xl font-black shadow-lg flex items-center justify-center gap-2 shrink-0 ${uploading ? 'cursor-wait opacity-60' : 'cursor-pointer active:scale-95'}`}>
-                  <Plus size={18} /><span>{uploading ? '파일 전송 중...' : '파일 업로드'}</span>
-                  <input aria-label="파일 업로드" disabled={uploading} type="file" className="sr-only" multiple onChange={(e) => { if (e.target.files) void handleUpload(e.target.files); e.target.value = ''; }} />
-                </label>
-              )}
-            </div>}
+          <div className={`flex w-full min-h-0 min-w-0 flex-1 flex-col overflow-hidden ${viewMode === 'calendar' ? 'mr-auto max-w-[1600px] p-2 sm:p-3 lg:p-4' : viewMode === 'external_calendar' ? 'mx-auto max-w-[1600px] p-0 sm:p-3 lg:p-4' : viewMode === 'dashboard' ? 'p-2 sm:p-3' : 'mx-auto max-w-[1560px] p-3 sm:p-5 lg:px-8 lg:py-6'}`}>
 
             {(viewMode === 'dashboard' || viewMode === 'calendar') && <div className="mb-2 flex shrink-0 items-center justify-between gap-1 rounded-xl border border-slate-200 bg-slate-50 px-2 py-1" data-schedule-scope>
               <div className="flex items-center gap-1" aria-label="일정 표시 범위">
@@ -1422,7 +1397,7 @@ export default function IntegratedPortal() {
               <datalist id="portal-schedule-people">{schedulePeople.map((name) => <option key={name} value={name} />)}</datalist>
             </div>}
             {scheduleLoadError && <div role="alert" className="mb-2 flex shrink-0 items-center justify-between gap-2 rounded-xl bg-amber-50 p-3 text-xs text-amber-900"><span>{scheduleLoadError}</span><button onClick={() => void fetchSchedules()} className="shrink-0 rounded-lg bg-white px-3 py-2 font-bold">다시 시도</button></div>}
-            <div className={`flex-1 flex flex-col min-h-0 ${viewMode === 'calendar' ? 'overflow-y-auto xl:overflow-hidden' : viewMode === 'external_calendar' || viewMode === 'dashboard' ? 'overflow-hidden' : 'overflow-auto custom-scrollbar'}`}>
+            <div className={`flex-1 flex flex-col min-h-0 ${viewMode === 'calendar' ? 'overflow-y-auto xl:overflow-hidden' : 'overflow-hidden'}`}>
               
               {viewMode === 'dashboard' ? (
                 <SharedDashboard
@@ -1439,7 +1414,7 @@ export default function IntegratedPortal() {
                     setViewMode('calendar');
                   }}
                   onOpenChat={() => openShareRoom(shareRoomTab)}
-                  onOpenSchedule={setSelectedSchedule}
+                  onOpenSchedule={openListedSchedule}
                   onToggleScheduleComplete={onToggleScheduleComplete}
                   onOpenAbsenceBoard={() => setIsAbsenceBoardOpen(true)}
                   onPrintWeek={() => setIsWeeklyPrintOpen(true)}
@@ -1672,7 +1647,7 @@ export default function IntegratedPortal() {
                               <p className={`mt-2 break-keep text-sm font-extrabold leading-5 text-slate-900 ${schedule.is_completed ? 'text-slate-400 line-through opacity-70' : ''}`}>{formatScheduleTitle(schedule)}</p>
                               <p className="mt-1.5 text-xs font-medium text-slate-600">{formatScheduleDateRange(schedule)}</p>
                               {(schedule.owner_name || schedule.location) && <p className="mt-1.5 text-xs font-medium text-slate-700">{[schedule.owner_name && `담당 ${schedule.owner_name}`, schedule.location].filter(Boolean).join(' · ')}</p>}
-                              {schedule.linked_file_ids?.length > 0 && <p className="mt-1 text-xs font-bold text-blue-700">관련 문서 {schedule.linked_file_ids.length}개</p>}
+                              {!!schedule.linked_file_ids?.length && <p className="mt-1 text-xs font-bold text-blue-700">관련 문서 {schedule.linked_file_ids.length}개</p>}
                             </button>
                           );
                         })}
@@ -1682,37 +1657,38 @@ export default function IntegratedPortal() {
                 </div>
 
               ) : (
-                <div className="min-w-0 pb-10">
-                  <label className="mb-4 block text-sm font-bold text-slate-700">문서 검색<input aria-label="파일명 검색" className="mt-2 w-full rounded-2xl border border-slate-200 bg-slate-50 p-3 text-sm font-medium text-slate-900 outline-none focus:ring-2 focus:ring-blue-500" placeholder="파일명 검색..." value={searchQuery} onChange={(e) => setSearchQuery(e.target.value)} /></label>
-                  <DocumentLibrary
-                    files={files.filter((file) => file.name.toLowerCase().includes(searchQuery.toLowerCase()) && (selectedCategory === '전체' || isSameCategory(file.category ?? '', selectedCategory)))}
-                    allFiles={files}
-                    categories={categories.map((category) => category.name)}
-                    selectedCategory={selectedCategory}
-                    searchQuery={searchQuery}
-                    uploadItems={uploadItems}
-                    uploading={uploading}
-                    teamMembers={team.members}
-                    teamMembersLoading={team.loading}
-                    teamMembersError={team.error}
-                    ownerAssignmentAvailable={team.available && responsibilityAvailable}
-                    onRetryUpload={(id) => {
-                      const item = uploadItems.find((entry) => entry.id === id);
-                      if (item?.status === 'failed') void runUploads([item]);
-                      else if (item?.status === 'succeeded') void fetchFiles();
-                    }}
-                    onDismissUpload={(id) => {
-                      const item = uploadItems.find((entry) => entry.id === id);
-                      if (item?.status !== 'failed') return;
-                      uploadRunner.forget([id]);
-                      setUploadItems((current) => current.filter((entry) => entry.id !== id));
-                    }}
-                    onDownload={(file) => void handleDownload(file.url, file.name)}
-                    onDelete={onDeleteFile}
-                    onUpdate={updateDocument}
-                    onPreview={setPreviewFile}
-                  />
-                </div>
+                <DocumentWorkspace
+                  key={selectedCategoryId ?? 'all'}
+                  files={files}
+                  categories={categories.map((category) => category.name)}
+                  selectedCategory={selectedCategory}
+                  loading={documentsLoading}
+                  error={documentError}
+                  onRefresh={refreshDocuments}
+                  onUpload={handleUpload}
+                  onRename={selectedCategoryId !== null && selectedCategory !== '전체' ? (name) => renameCategory(selectedCategoryId, name) : undefined}
+                  uploadItems={uploadItems}
+                  uploading={uploading}
+                  teamMembers={team.members}
+                  teamMembersLoading={team.loading}
+                  teamMembersError={team.error}
+                  ownerAssignmentAvailable={team.available && responsibilityAvailable}
+                  onRetryUpload={(id) => {
+                    const item = uploadItems.find((entry) => entry.id === id);
+                    if (item?.status === 'failed') void runUploads([item]);
+                    else if (item?.status === 'succeeded') void fetchFiles();
+                  }}
+                  onDismissUpload={(id) => {
+                    const item = uploadItems.find((entry) => entry.id === id);
+                    if (item?.status !== 'failed') return;
+                    uploadRunner.forget([id]);
+                    setUploadItems((current) => current.filter((entry) => entry.id !== id));
+                  }}
+                  onDownload={(file) => void handleDownload(file.url, file.name)}
+                  onDelete={onDeleteFile}
+                  onUpdate={updateDocument}
+                  onPreview={setPreviewFile}
+                />
               )}
             </div>
           </div>
@@ -1762,8 +1738,8 @@ export default function IntegratedPortal() {
           const file = files.find((entry) => String(entry.id) === String(result.id));
           if (file) setPreviewFile(file);
         }}
-        onSelectCategory={(category) => { setViewMode('files'); setSelectedCategory(category.name); setIsMobileSidebarOpen(false); }}
-        onSelectSchedule={(schedule) => setSelectedSchedule(schedule)}
+        onSelectCategory={(category) => openFolder(category.name)}
+        onSelectSchedule={openListedSchedule}
         onSelectMessage={(message) => focusSharedMessage(Number(message.id))}
       />
 
@@ -1787,7 +1763,7 @@ export default function IntegratedPortal() {
         onClose={() => setIsAbsenceBoardOpen(false)}
         schedules={schedules}
         currentDate={todayStr}
-        onOpenSchedule={(schedule) => { setIsAbsenceBoardOpen(false); setSelectedSchedule(schedule); }}
+        onOpenSchedule={(schedule) => { setIsAbsenceBoardOpen(false); openListedSchedule(schedule); }}
       />
 
       <QuickScheduleInput
@@ -1805,7 +1781,8 @@ export default function IntegratedPortal() {
         currentYear={Number(todayStr.slice(0, 4))}
         onDownloadCategoryZip={downloadCleanupCategoryZip}
         onExecuteCleanup={executeYearlyDocumentCleanup}
-        onRefresh={() => Promise.all([fetchCategories(), fetchFiles()]).then(() => undefined)}
+        onRefresh={refreshDocuments}
+        unavailableReason={documentError || (documentsLoading ? '문서 목록을 확인하고 있습니다.' : uploadItems.length ? '업로드 대기 또는 실패 항목을 먼저 정리해 주세요.' : '')}
       />
 
       {scheduleFormDate && (
@@ -1843,9 +1820,9 @@ export default function IntegratedPortal() {
             <p className="mb-5 text-center text-sm font-bold text-slate-600">{formatScheduleDateRange(selectedSchedule)} | {formatScheduleTime(selectedSchedule)}</p>
             {(selectedSchedule.owner_name || selectedSchedule.attendee_names?.length || selectedSchedule.location || selectedSchedule.linked_file_ids?.length) ? <div className="mb-5 w-full space-y-3 rounded-2xl border border-slate-200 bg-slate-50 p-4 text-sm text-slate-800">
               {selectedSchedule.owner_name && <p><span className="mr-2 font-bold text-slate-600">담당자</span>{selectedSchedule.owner_name}</p>}
-              {selectedSchedule.attendee_names?.length > 0 && <p className="break-words"><span className="mr-2 font-bold text-slate-600">참석자</span>{selectedSchedule.attendee_names.join(', ')}</p>}
+              {!!selectedSchedule.attendee_names?.length && <p className="break-words"><span className="mr-2 font-bold text-slate-600">참석자</span>{selectedSchedule.attendee_names.join(', ')}</p>}
               {selectedSchedule.location && <p className="break-words"><span className="mr-2 font-bold text-slate-600">장소</span>{selectedSchedule.location}</p>}
-              {selectedSchedule.linked_file_ids?.length > 0 && <div><p className="mb-2 font-bold text-slate-600">관련 문서</p><ul className="space-y-1">{selectedSchedule.linked_file_ids.map((id: number) => {
+              {!!selectedSchedule.linked_file_ids?.length && <div><p className="mb-2 font-bold text-slate-600">관련 문서</p><ul className="space-y-1">{selectedSchedule.linked_file_ids.map((id: number) => {
                 const file = files.find((candidate) => Number(candidate.id) === Number(id));
                 return <li key={id}>{file ? <button onClick={() => setPreviewFile(file)} className="min-h-10 w-full break-words rounded-lg border border-blue-200 bg-white px-3 py-2 text-left text-sm font-bold text-blue-700 hover:bg-blue-50">{file.name}</button> : <span className="text-xs text-slate-500">삭제되었거나 접근할 수 없는 문서</span>}</li>;
               })}</ul></div>}
@@ -1916,6 +1893,8 @@ export default function IntegratedPortal() {
 
       {isChatOpen && <div inert={Boolean(selectedSchedule || previewFile || scheduleFormDate)}><TeamChatPanel
         messages={messages}
+        loadFailed={messageError}
+        onRetryLoad={fetchMessages}
         members={team.members}
         currentUserId={myId}
         currentMemberId={team.member?.id}

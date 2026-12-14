@@ -3,10 +3,11 @@
 import { useEffect, useId, useRef, useState } from 'react';
 import { CircleAlert, Download, Eye, FileImage, FileText, FolderOpen, LoaderCircle, Pencil, RotateCcw, Trash2, X } from 'lucide-react';
 import { getDocumentListRows, type UploadItem } from '@/lib/document-upload';
+import { documentType } from '@/lib/document-folder';
 import { getDocumentStoragePath } from '@/lib/document-access';
 import TeamMemberPicker, { type TeamMember } from '@/app/components/team-member-picker';
 
-export interface DocumentFile {
+export type DocumentFile = {
   id: number;
   name: string;
   url: string;
@@ -22,9 +23,10 @@ export interface DocumentUpdateValues {
   owner_member_id?: string | null;
 }
 
-interface DocumentLibraryProps {
+export interface DocumentLibraryProps {
   files: DocumentFile[];
   allFiles?: DocumentFile[];
+  selection?: { checked: Set<number>; toggle: (id: number) => void };
   categories: string[];
   uploadItems?: UploadItem[];
   uploading?: boolean;
@@ -53,6 +55,7 @@ export function formatDocumentSize(size?: number | null): string {
   if (size === undefined || size === null || !Number.isFinite(size) || size < 0) return '크기 정보 없음';
   if (size < 1024) return `${size} B`;
   if (size < 1024 * 1024) return `${(size / 1024).toFixed(1)} KB`;
+  if (size >= 1024 ** 3) return `${(size / 1024 ** 3).toFixed(1)} GB`;
   return `${(size / (1024 * 1024)).toFixed(1)} MB`;
 }
 
@@ -150,7 +153,7 @@ function DocumentEditor({ file, categories, teamMembers, teamMembersLoading, tea
 
   return (
     <div className="fixed inset-0 z-[310] flex items-center justify-center bg-slate-950/60 p-4 backdrop-blur-sm" onMouseDown={(event) => { if (event.target === event.currentTarget && !busy) onClose(); }}>
-      <section ref={dialog} tabIndex={-1} role="dialog" aria-modal="true" aria-labelledby={`${id}-title`} aria-describedby={`${id}-description`} aria-busy={busy} className="w-full max-w-lg rounded-3xl bg-white p-5 shadow-2xl outline-none sm:p-7">
+      <section ref={dialog} tabIndex={-1} role="dialog" aria-modal="true" aria-labelledby={`${id}-title`} aria-describedby={`${id}-description`} aria-busy={busy} className="max-h-[calc(100dvh-2rem)] w-full max-w-lg overflow-y-auto rounded-3xl bg-white p-5 shadow-2xl outline-none sm:p-7">
         <header className="mb-5 flex items-center justify-between gap-3"><h2 id={`${id}-title`} className="text-lg font-black text-slate-900">문서 정보 수정</h2><button type="button" disabled={busy} onClick={onClose} aria-label="문서 변경 창 닫기" className="rounded-xl bg-slate-100 p-2 text-slate-500 disabled:opacity-40"><X size={18} /></button></header>
         <p id={`${id}-description`} className="mb-5 text-xs leading-relaxed text-slate-500">파일 내용과 다운로드 주소는 유지됩니다. 확장자는 변경되지 않습니다.</p>
         <form onSubmit={(event) => void submit(event)} className="space-y-5">
@@ -165,23 +168,35 @@ function DocumentEditor({ file, categories, teamMembers, teamMembersLoading, tea
   );
 }
 
-export default function DocumentLibrary({ files, allFiles = files, categories, uploadItems = [], uploading = false, selectedCategory = '전체', searchQuery = '', onRetryUpload, onDismissUpload, teamMembers = [], teamMembersLoading = false, teamMembersError, ownerAssignmentAvailable = false, onDownload, onDelete, onUpdate, onPreview }: DocumentLibraryProps) {
+export default function DocumentLibrary({ files, selection, allFiles = files, categories, uploadItems = [], uploading = false, selectedCategory = '전체', searchQuery = '', onRetryUpload, onDismissUpload, teamMembers = [], teamMembersLoading = false, teamMembersError, ownerAssignmentAvailable = false, onDownload, onDelete, onUpdate, onPreview }: DocumentLibraryProps) {
   const [editing, setEditing] = useState<DocumentFile | null>(null);
   const rows = getDocumentListRows(files, uploadItems, selectedCategory, searchQuery, allFiles);
-  const actions = (file: DocumentFile) => <div className="flex items-center justify-end gap-1">
+  const actions = (file: DocumentFile) => <div className="flex items-center justify-end gap-0.5">
     {getDocumentPreviewKind(file) && <button type="button" onClick={() => onPreview(file)} title="미리보기" aria-label={`${file.name} 미리보기`} className="rounded-xl p-2.5 text-slate-500 transition-colors hover:bg-blue-50 hover:text-blue-600 focus-visible:ring-2 focus-visible:ring-blue-500"><Eye size={17} /></button>}
     <button type="button" onClick={() => onDownload(file)} title="다운로드" aria-label={`${file.name} 다운로드`} className="rounded-xl p-2.5 text-blue-500 transition-colors hover:bg-blue-50 hover:text-blue-700 focus-visible:ring-2 focus-visible:ring-blue-500"><Download size={17} /></button>
     <button type="button" onClick={() => setEditing(file)} title="문서 정보 수정" aria-label={`${file.name} 문서 정보 수정`} className="rounded-xl p-2.5 text-slate-500 transition-colors hover:bg-slate-100 hover:text-blue-600 focus-visible:ring-2 focus-visible:ring-blue-500"><Pencil size={16} /></button>
     <button type="button" onClick={() => onDelete(file)} title="삭제" aria-label={`${file.name} 삭제`} className="rounded-xl p-2.5 text-red-400 transition-colors hover:bg-red-50 hover:text-red-600 focus-visible:ring-2 focus-visible:ring-red-500"><Trash2 size={17} /></button>
   </div>;
+  const owners = new Map(teamMembers.map((member) => [member.id, member]));
   const title = (file: DocumentFile) => {
     const kind = getDocumentPreviewKind(file);
-    const owner = teamMembers.find((member) => member.id === file.owner_member_id);
-    const extension = file.name.includes('.') ? file.name.split('.').pop()?.toUpperCase() : 'FILE';
-    return <button type="button" onClick={() => onPreview(file)} className="flex min-w-0 items-center gap-3 text-left focus-visible:rounded-xl focus-visible:ring-2 focus-visible:ring-blue-500" title={kind ? '미리보기' : '문서 열기'}>
-      <span className={`flex h-11 w-11 shrink-0 flex-col items-center justify-center rounded-xl ${kind === 'image' ? 'bg-emerald-50 text-emerald-600' : kind === 'pdf' ? 'bg-red-50 text-red-500' : 'bg-blue-50 text-blue-500'}`}>{kind === 'image' ? <FileImage size={19} /> : <FileText size={19} />}<span className="mt-0.5 max-w-9 truncate text-[8px] font-black">{extension}</span></span>
-      <span className="min-w-0"><span className="block break-all text-sm font-bold text-slate-900 transition-colors hover:text-blue-600">{file.name}</span>{file.owner_member_id && <span data-document-owner={file.owner_member_id} className="mt-1 block text-xs font-medium text-slate-500" title={owner ? `@${owner.handle}` : '현재 팀원 목록에 없는 기존 담당자입니다.'}>담당 {owner?.display_name ?? '기존 담당자'}</span>}</span>
-    </button>;
+    const owner = file.owner_member_id ? owners.get(file.owner_member_id) : null;
+    const extension = file.name.match(/\.([a-z0-9]+)$/i)?.[1]?.toUpperCase() || 'FILE';
+    const tone = {
+      '한글': 'bg-blue-50 text-blue-700', PDF: 'bg-red-50 text-red-700', '엑셀': 'bg-emerald-50 text-emerald-800',
+      '이미지': 'bg-violet-50 text-violet-700', '기타': 'bg-slate-100 text-slate-700',
+    }[documentType(file.name)];
+    return <div className="flex min-w-0 items-center gap-2 sm:gap-3">
+      {selection && <input type="checkbox" className="size-4 shrink-0 cursor-pointer accent-blue-600" checked={selection.checked.has(file.id)}
+        aria-label={`${file.name} 선택`} onChange={() => selection.toggle(file.id)} />}
+      <button type="button" onClick={() => onPreview(file)} className="flex min-w-0 items-center gap-3 text-left focus-visible:rounded-xl focus-visible:ring-2 focus-visible:ring-blue-500" title={kind ? '미리보기' : '문서 열기'}>
+        <span className={`flex size-11 shrink-0 flex-col items-center justify-center rounded-xl ${tone}`}>{kind === 'image' ? <FileImage size={18} /> : <FileText size={18} />}<span className="mt-0.5 max-w-9 truncate text-[10px] font-bold leading-none">{extension}</span></span>
+        <span className="min-w-0">
+          <span className="block break-all text-sm font-bold text-slate-900 hover:text-blue-700 lg:text-[15px]">{file.name}</span>
+          {file.owner_member_id && <span data-document-owner={file.owner_member_id} className="mt-1 block text-xs font-medium text-slate-600" title={owner ? `@${owner.handle}` : '현재 팀원 목록에 없는 기존 담당자입니다.'}>담당 {owner?.display_name ?? '기존 담당자'}</span>}
+        </span>
+      </button>
+    </div>;
   };
   const uploadTitle = (item: UploadItem) => <div className="flex min-w-0 items-center gap-3">
     <span className={`flex h-11 w-11 shrink-0 items-center justify-center rounded-xl ${item.status === 'failed' ? 'bg-red-50 text-red-500' : 'bg-blue-50 text-blue-600'}`}>
@@ -204,12 +219,43 @@ export default function DocumentLibrary({ files, allFiles = files, categories, u
   return (
     <>
       {rows.length === 0 ? <div className="rounded-2xl border border-dashed border-slate-200 px-5 py-16 text-center"><FolderOpen className="mx-auto mb-3 text-slate-300" size={32} /><p className="text-sm font-bold text-slate-500">표시할 문서가 없습니다.</p><p className="mt-2 text-xs text-slate-400">검색어나 분류를 확인하거나 문서를 업로드해 주세요.</p></div> : <>
-        <div className="space-y-3 md:hidden">{rows.map((row) => row.type === 'upload' ? <article key={`upload-${row.item.id}`} data-document-upload-id={row.item.id} data-upload-state={row.item.status} aria-busy={row.item.status !== 'failed'} className={`rounded-2xl border p-4 ${row.item.status === 'failed' ? 'border-red-100 bg-red-50/30' : 'border-blue-100 bg-blue-50/30'}`}>
-          {uploadTitle(row.item)}<div className="mt-3 flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-500"><span>{row.item.targetCategory || '미분류'} · {formatDocumentSize(row.item.file.size)}</span>{uploadActions(row.item)}</div>
-        </article> : <article key={row.uploadId ? `upload-${row.uploadId}` : `file-${row.file.id}`} data-document-file-id={row.file.id} className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">{title(row.file)}<div className="mt-3 flex flex-wrap items-center gap-x-3 gap-y-2 text-[11px] text-slate-500"><span className="max-w-full break-words rounded-md bg-blue-50 px-2 py-1 font-bold text-blue-600">{row.file.category || '미분류'}</span><span>{formatDate(row.file.created_at)}</span><span>{formatDocumentSize(row.file.size)}</span></div><div className="mt-3 border-t border-slate-100 pt-2">{actions(row.file)}</div></article>)}</div>
-        <table className="hidden w-full table-fixed text-left md:table"><thead className="border-b border-slate-100"><tr className="text-[11px] font-black text-slate-400"><th className="w-[44%] px-3 pb-4">문서 이름</th><th className="w-[16%] px-2 pb-4">분류</th><th className="w-[19%] px-2 pb-4">등록일 · 크기</th><th className="w-[21%] px-3 pb-4 text-right">관리</th></tr></thead><tbody className="divide-y divide-slate-100">{rows.map((row) => row.type === 'upload' ? <tr key={`upload-${row.item.id}`} data-document-upload-id={row.item.id} data-upload-state={row.item.status} aria-busy={row.item.status !== 'failed'} className={row.item.status === 'failed' ? 'bg-red-50/30' : 'bg-blue-50/30'}>
-          <td className="px-3 py-5">{uploadTitle(row.item)}</td><td className="px-2 py-5"><span className="inline-block max-w-full break-words rounded-lg bg-blue-50 px-2.5 py-1.5 text-[10px] font-bold text-blue-600">{row.item.targetCategory || '미분류'}</span></td><td className="px-2 py-5 text-[11px] text-slate-500">{formatDocumentSize(row.item.file.size)}</td><td className="px-1 py-5">{uploadActions(row.item)}</td>
-        </tr> : <tr key={row.uploadId ? `upload-${row.uploadId}` : `file-${row.file.id}`} data-document-file-id={row.file.id} className="transition-colors hover:bg-slate-50/60"><td className="px-3 py-5">{title(row.file)}</td><td className="px-2 py-5"><span className="inline-block max-w-full break-words rounded-lg bg-blue-50 px-2.5 py-1.5 text-[10px] font-bold text-blue-600">{row.file.category || '미분류'}</span></td><td className="px-2 py-5 text-[11px] text-slate-500"><p>{formatDate(row.file.created_at)}</p><p className="mt-1 text-slate-400">{formatDocumentSize(row.file.size)}</p></td><td className="px-1 py-5">{actions(row.file)}</td></tr>)}</tbody></table>
+        <div className="divide-y divide-slate-200 md:hidden">
+          {rows.map((row) => row.type === 'upload' ?
+            <article key={`upload-${row.item.id}`} data-document-upload-id={row.item.id} data-upload-state={row.item.status} aria-busy={row.item.status !== 'failed'} className={`p-3 ${row.item.status === 'failed' ? 'bg-red-50/30' : 'bg-blue-50/30'}`}>
+              {uploadTitle(row.item)}
+              <div className="mt-3 flex flex-wrap items-center justify-between gap-2 break-all text-xs text-slate-600">
+                <span>{row.item.targetCategory || '미분류'} · {formatDocumentSize(row.item.file.size)}</span>{uploadActions(row.item)}
+              </div>
+            </article> :
+            <article key={row.uploadId ? `upload-${row.uploadId}` : `file-${row.file.id}`} data-document-file-id={row.file.id} className={`p-3 ${selection?.checked.has(row.file.id) ? 'bg-blue-50' : ''}`}>
+              {title(row.file)}
+              <div className="mt-2 flex flex-wrap items-center gap-2 text-xs text-slate-600">
+                <span className="max-w-full break-all rounded-md bg-slate-100 px-2 py-1 font-bold text-slate-700">{row.file.category || '미분류'}</span>
+                <span>{formatDate(row.file.created_at)}</span><span>{formatDocumentSize(row.file.size)}</span>
+              </div>
+              <div className="mt-1">{actions(row.file)}</div>
+            </article>)}
+        </div>
+        <table className="hidden w-full table-fixed text-left md:table">
+          <thead className="sticky top-0 z-10 bg-slate-50 text-[13px] font-bold text-slate-600 shadow-[0_1px_0_#e2e8f0]">
+            <tr><th className="px-5 py-3">문서 이름</th><th className="w-[18%] px-2">분류</th><th className="w-36 px-2">등록일 · 크기</th><th className="w-44 pr-6 text-right">관리</th></tr>
+          </thead>
+          <tbody className="divide-y divide-slate-200">
+            {rows.map((row) => row.type === 'upload' ?
+              <tr key={`upload-${row.item.id}`} data-document-upload-id={row.item.id} data-upload-state={row.item.status} aria-busy={row.item.status !== 'failed'} className={row.item.status === 'failed' ? 'bg-red-50/30' : 'bg-blue-50/30'}>
+                <td className="px-5 py-4">{uploadTitle(row.item)}</td>
+                <td className="break-all px-2 py-4 text-sm font-medium text-slate-600">{row.item.targetCategory || '미분류'}</td>
+                <td className="px-2 py-4 text-xs text-slate-600">{formatDocumentSize(row.item.file.size)}</td>
+                <td className="py-4 pr-3">{uploadActions(row.item)}</td>
+              </tr> :
+              <tr key={row.uploadId ? `upload-${row.uploadId}` : `file-${row.file.id}`} data-document-file-id={row.file.id} className={selection?.checked.has(row.file.id) ? 'bg-blue-50' : 'hover:bg-slate-50'}>
+                <td className="px-5 py-3">{title(row.file)}</td>
+                <td className="px-2 py-3"><span className="inline-block max-w-full break-all rounded-lg bg-slate-100 px-2.5 py-1.5 text-[13px] font-semibold text-slate-700">{row.file.category || '미분류'}</span></td>
+                <td className="px-2 py-3 text-[13px] text-slate-700"><p>{formatDate(row.file.created_at)}</p><p className="mt-0.5 text-xs text-slate-500">{formatDocumentSize(row.file.size)}</p></td>
+                <td className="py-3 pr-3">{actions(row.file)}</td>
+              </tr>)}
+          </tbody>
+        </table>
       </>}
       {editing && <DocumentEditor key={editing.id} file={editing} categories={categories} teamMembers={teamMembers} teamMembersLoading={teamMembersLoading} teamMembersError={teamMembersError} ownerAssignmentAvailable={ownerAssignmentAvailable} onUpdate={onUpdate} onClose={() => setEditing(null)} />}
     </>

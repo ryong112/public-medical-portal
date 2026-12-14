@@ -32,7 +32,7 @@ const token = `${Buffer.from('{"alg":"HS256","typ":"JWT"}').toString('base64url'
         const rpc = url.pathname.split('/').at(-1);
         if (rpc === 'list_team_members') return reply([memberA, memberB]);
         if (rpc === 'get_my_team_member') return reply(memberA);
-        if (rpc === 'list_my_team_notifications') return reply([]);
+        if (rpc === 'list_my_team_notifications' || rpc === 'list_important_schedules') return reply([]);
         if (rpc === 'team_responsibility_available') return capable ? reply(true) : reply({ code: 'PGRST202', message: 'Optional owner capability unavailable' }, 404);
         state.writes.push({ unexpectedRpc: rpc });
         return reply({ message: 'Unexpected RPC blocked' }, 403);

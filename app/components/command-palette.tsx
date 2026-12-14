@@ -1,8 +1,13 @@
 'use client';
 
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { getScheduleCategory, scheduleCategoryStyles } from '@/lib/schedule-category';
 import {
+  ArrowDown,
+  ArrowUp,
   CalendarDays,
+  ChevronDown,
+  CornerDownLeft,
   FileText,
   FolderOpen,
   MessageCircle,
@@ -30,7 +35,11 @@ export interface CommandPaletteSchedule {
   date?: string | null;
   end_date?: string | null;
   start_time?: string | null;
+  end_time?: string | null;
   schedule_type?: string | null;
+  owner_name?: string | null;
+  attendee_names?: string[] | null;
+  location?: string | null;
   is_notice?: boolean | null;
   created_at?: string | null;
   [key: string]: unknown;
@@ -39,6 +48,7 @@ export interface CommandPaletteSchedule {
 export interface CommandPaletteMessage {
   id: number | string;
   content: string;
+  sender_display_name?: string | null;
   created_at?: string | null;
   [key: string]: unknown;
 }
@@ -58,252 +68,255 @@ interface CommandPaletteProps {
 }
 
 type PaletteResult =
-  | { key: string; group: '문서'; title: string; description: string; searchable: string; item: CommandPaletteFile; onSelect: () => void }
-  | { key: string; group: '분류'; title: string; description: string; searchable: string; item: CommandPaletteCategory; onSelect: () => void }
-  | { key: string; group: '일정'; title: string; description: string; searchable: string; item: CommandPaletteSchedule; onSelect: () => void }
-  | { key: string; group: '공유방'; title: string; description: string; searchable: string; item: CommandPaletteMessage; onSelect: () => void };
+  | { group: '문서'; item: CommandPaletteFile }
+  | { group: '분류'; item: CommandPaletteCategory }
+  | { group: '일정'; item: CommandPaletteSchedule }
+  | { group: '공유방'; item: CommandPaletteMessage };
 
-const groupOrder: PaletteResult['group'][] = ['문서', '분류', '일정', '공유방'];
-
-const normalizeKoreanSearch = (value: string) => value
-  .normalize('NFKC')
-  .toLocaleLowerCase('ko-KR')
-  .replace(/[\s\p{P}\p{S}]+/gu, '');
-
-const matchesQuery = (searchable: string, query: string) => {
-  const normalizedQuery = normalizeKoreanSearch(query);
-  if (!normalizedQuery) return true;
-  const normalizedTarget = normalizeKoreanSearch(searchable);
-  const tokens = query.trim().split(/\s+/u).map(normalizeKoreanSearch).filter(Boolean);
-  return normalizedTarget.includes(normalizedQuery) || tokens.every((token) => normalizedTarget.includes(token));
-};
-
-const formatScheduleDescription = (schedule: CommandPaletteSchedule) => {
-  const date = schedule.end_date && schedule.end_date !== schedule.date
-    ? `${schedule.date ?? '날짜 미정'} ~ ${schedule.end_date}`
-    : schedule.date ?? '날짜 미정';
-  const time = schedule.start_time ? ` · ${schedule.start_time}` : '';
-  return `${date}${time}${schedule.is_notice ? ' · 공지사항' : ''}`;
-};
-
-const formatMessageDescription = (value?: string | null) => {
-  if (!value) return '공유방 메시지';
-  const date = new Date(value);
-  if (Number.isNaN(date.getTime())) return '공유방 메시지';
-  return new Intl.DateTimeFormat('ko-KR', {
-    month: 'short',
-    day: 'numeric',
-    hour: '2-digit',
-    minute: '2-digit',
-  }).format(date);
-};
-
+type Group = PaletteResult['group'];
+type SearchRow = { key: string; target: string; result: PaletteResult };
+const groupOrder: Group[] = ['문서', '분류', '일정', '공유방'];
 const groupStyle = {
-  문서: { icon: FileText, iconClass: 'bg-blue-50 text-blue-600' },
-  분류: { icon: FolderOpen, iconClass: 'bg-emerald-50 text-emerald-600' },
-  일정: { icon: CalendarDays, iconClass: 'bg-violet-50 text-violet-600' },
-  공유방: { icon: MessageCircle, iconClass: 'bg-amber-50 text-amber-600' },
-} satisfies Record<PaletteResult['group'], { icon: typeof Search; iconClass: string }>;
+  문서: { icon: FileText, iconClass: 'bg-blue-50 text-blue-700' },
+  분류: { icon: FolderOpen, iconClass: 'bg-emerald-50 text-emerald-700' },
+  일정: { icon: CalendarDays, iconClass: 'bg-violet-50 text-violet-700' },
+  공유방: { icon: MessageCircle, iconClass: 'bg-amber-50 text-amber-700' },
+};
 
-export default function CommandPalette({
-  open,
-  onOpen,
-  onClose,
-  files,
-  categories,
-  schedules,
-  messages,
-  onSelectFile,
-  onSelectCategory,
-  onSelectSchedule,
-  onSelectMessage,
-}: CommandPaletteProps) {
-  const [query, setQuery] = useState('');
-  const [activeIndex, setActiveIndex] = useState(0);
-  const inputRef = useRef<HTMLInputElement>(null);
-  const resultRefs = useRef(new Map<string, HTMLButtonElement>());
+const normalize = (value: string) => value.normalize('NFKC').toLowerCase().replace(/[\s\p{P}\p{S}]+/gu, '');
 
-  const results = useMemo<PaletteResult[]>(() => {
-    const candidates: PaletteResult[] = [
-      ...files.map((file): PaletteResult => ({
-        key: `file-${file.id}`,
-        group: '문서',
-        title: file.name,
-        description: file.category ? `${file.category} 문서함` : '문서',
-        searchable: `${file.name} ${file.category ?? ''}`,
-        item: file,
-        onSelect: () => onSelectFile(file),
-      })),
-      ...categories.map((category): PaletteResult => ({
-        key: `category-${category.id}`,
-        group: '분류',
-        title: category.name,
-        description: '문서함 분류로 이동',
-        searchable: category.name,
-        item: category,
-        onSelect: () => onSelectCategory(category),
-      })),
-      ...schedules.map((schedule): PaletteResult => ({
-        key: `schedule-${schedule.id}`,
-        group: '일정',
-        title: schedule.title,
-        description: formatScheduleDescription(schedule),
-        searchable: `${schedule.title} ${schedule.date ?? ''} ${schedule.end_date ?? ''} ${schedule.schedule_type ?? ''} ${schedule.is_notice ? '공지사항 공지' : ''}`,
-        item: schedule,
-        onSelect: () => onSelectSchedule(schedule),
-      })),
-      ...messages.map((message): PaletteResult => ({
-        key: `message-${message.id}`,
-        group: '공유방',
-        title: message.content,
-        description: formatMessageDescription(message.created_at),
-        searchable: message.content,
-        item: message,
-        onSelect: () => onSelectMessage(message),
-      })),
-    ];
+const scheduleLabel = (item: CommandPaletteSchedule) => scheduleCategoryStyles[getScheduleCategory(item)].label;
+const messageTime = new Intl.DateTimeFormat('ko-KR', {
+  timeZone: 'Asia/Seoul', year: 'numeric', month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit',
+});
 
-    const filtered = candidates.filter((result) => matchesQuery(result.searchable, query));
-    return groupOrder.flatMap((group) => filtered.filter((result) => result.group === group).slice(0, query.trim() ? 6 : 3));
-  }, [categories, files, messages, onSelectCategory, onSelectFile, onSelectMessage, onSelectSchedule, query, schedules]);
+// Only visible rows need formatted dates and descriptions.
+function describe(result: PaletteResult) {
+  switch (result.group) {
+    case '문서':
+      return { title: result.item.name, detail: result.item.category || '미분류' };
+    case '분류':
+      return { title: result.item.name, detail: '문서함 분류로 이동' };
+    case '일정': {
+      const item = result.item;
+      const date = item.end_date && item.end_date !== item.date
+        ? `${item.date ?? '날짜 미정'} ~ ${item.end_date}` : item.date ?? '날짜 미정';
+      const time = item.start_time?.slice(0, 5) || (item.end_time && `${item.end_time.slice(0, 5)}까지`);
+      const detail = [date, time, scheduleLabel(item), item.is_notice && '공지사항', item.owner_name, item.location];
+      return { title: item.title, detail: detail.filter(Boolean).join(' · ') };
+    }
+    case '공유방': {
+      const item = result.item;
+      const date = Date.parse(item.created_at ?? '');
+      const detail = [item.sender_display_name, Number.isFinite(date) && messageTime.format(date)];
+      return { title: item.content, detail: detail.filter(Boolean).join(' · ') || '공유방 메시지' };
+    }
+  }
+}
 
+export default function CommandPalette(props: CommandPaletteProps) {
+  const { open, onOpen } = props;
   useEffect(() => {
-    const handleGlobalKeyDown = (event: KeyboardEvent) => {
-      if ((event.ctrlKey || event.metaKey) && event.key.toLocaleLowerCase() === 'k') {
-        event.preventDefault();
-        if (open) inputRef.current?.focus();
-        else onOpen?.();
-        return;
-      }
-      if (!open) return;
-      if (event.key === 'Escape') {
-        event.preventDefault();
-        onClose();
-        return;
-      }
-      if (event.key === 'ArrowDown') {
-        event.preventDefault();
-        setActiveIndex((current) => results.length === 0 ? 0 : (current + 1) % results.length);
-        return;
-      }
-      if (event.key === 'ArrowUp') {
-        event.preventDefault();
-        setActiveIndex((current) => results.length === 0 ? 0 : (current - 1 + results.length) % results.length);
-        return;
-      }
-      if (event.key === 'Enter' && results[activeIndex]) {
-        event.preventDefault();
-        results[activeIndex].onSelect();
-        onClose();
-      }
+    if (open || !onOpen) return;
+    const shortcut = (event: KeyboardEvent) => {
+      if (event.defaultPrevented || event.isComposing || event.keyCode === 229) return;
+      if (!(event.ctrlKey || event.metaKey) || event.key.toLowerCase() !== 'k') return;
+      if (document.querySelector('dialog[open], [role="dialog"][aria-modal="true"]')) return;
+      event.preventDefault();
+      onOpen();
     };
+    window.addEventListener('keydown', shortcut);
+    return () => window.removeEventListener('keydown', shortcut);
+  }, [open, onOpen]);
 
-    window.addEventListener('keydown', handleGlobalKeyDown);
-    return () => window.removeEventListener('keydown', handleGlobalKeyDown);
-  }, [activeIndex, onClose, onOpen, open, results]);
+  // Keep the global shortcut, but no index, listeners for selection or query state while closed.
+  return open ? <SearchDialog {...props} /> : null;
+}
 
-  useEffect(() => {
-    if (!open) return;
-    const frame = window.requestAnimationFrame(() => inputRef.current?.focus());
-    return () => window.cancelAnimationFrame(frame);
-  }, [open]);
+function SearchDialog({ files, categories, schedules, messages, onSelectFile, onSelectCategory, onSelectSchedule, onSelectMessage, onClose }: CommandPaletteProps) {
+  const dialog = useRef<HTMLDialogElement>(null);
+  const input = useRef<HTMLInputElement>(null);
+  const list = useRef<HTMLDivElement>(null);
+  const listId = useId();
+  const [query, setQuery] = useState('');
+  const [activeKey, setActiveKey] = useState('');
+  const [limits, setLimits] = useState<Partial<Record<Group, number>>>({});
 
-  useEffect(() => {
-    const activeResult = results[activeIndex];
-    if (activeResult) resultRefs.current.get(activeResult.key)?.scrollIntoView({ block: 'nearest' });
-  }, [activeIndex, results]);
+  useLayoutEffect(() => {
+    const element = dialog.current!;
+    element.showModal();
+    input.current?.focus();
+    return () => element.close();
+  }, []);
 
-  if (!open) return null;
+  const index = useMemo(() => {
+    const groups: Record<Group, SearchRow[]> = { 문서: [], 분류: [], 일정: [], 공유방: [] };
+    const add = (result: PaletteResult, fields: (string | null | undefined)[]) => {
+      groups[result.group].push({
+        key: `${result.group}-${result.item.id}`,
+        target: normalize(fields.join(' ')),
+        result,
+      });
+    };
+    for (const item of files) add({ group: '문서', item }, [item.name, item.category]);
+    for (const item of categories) add({ group: '분류', item }, [item.name]);
+    for (const item of schedules) {
+      add({ group: '일정', item }, [
+        item.title, item.date, item.end_date, item.schedule_type, scheduleLabel(item),
+        item.is_notice ? '공지사항' : '', item.owner_name, item.attendee_names?.join(' '), item.location,
+      ]);
+    }
+    const recent = messages.map((item) => ({ item, time: Date.parse(item.created_at ?? '') || 0 }))
+      .sort((a, b) => b.time - a.time || Number(b.item.id) - Number(a.item.id));
+    for (const { item } of recent) add({ group: '공유방', item }, [item.content, item.sender_display_name]);
+    return groups;
+  }, [files, categories, schedules, messages]);
 
-  const groupedResults = groupOrder
-    .map((group) => ({ group, items: results.filter((result) => result.group === group) }))
-    .filter(({ items }) => items.length > 0);
+  const matches = useMemo(() => {
+    const tokens = query.trim().split(/\s+/u).map(normalize).filter(Boolean);
+    return groupOrder.map((group) => ({
+      group,
+      items: tokens.length ? index[group].filter(({ target }) => tokens.every((token) => target.includes(token))) : index[group],
+    })).filter(({ items }) => items.length);
+  }, [index, query]);
+
+  const initialLimit = query.trim() ? 6 : 3;
+  const groups = matches.map(({ group, items }) => ({
+    group, count: items.length, visible: items.slice(0, limits[group] ?? initialLimit),
+  }));
+  const total = groups.reduce((sum, section) => sum + section.count, 0);
+  const rows = groups.flatMap(({ visible }) => visible);
+  const activeIndex = Math.max(0, rows.findIndex(({ key }) => key === activeKey));
+  const active = rows[activeIndex];
+
+  const search = (value: string) => {
+    setQuery(value);
+    setActiveKey('');
+    setLimits({});
+    if (list.current) list.current.scrollTop = 0;
+  };
+  const select = (result: PaletteResult) => {
+    switch (result.group) {
+      case '문서': onSelectFile(result.item); break;
+      case '분류': onSelectCategory(result.item); break;
+      case '일정': onSelectSchedule(result.item); break;
+      case '공유방': onSelectMessage(result.item); break;
+    }
+    onClose();
+  };
+  const showMore = (group: Group, visible: number) => {
+    setLimits((current) => ({ ...current, [group]: visible + 20 }));
+    // The original button moves or disappears. Continue at the first new result.
+    requestAnimationFrame(() => {
+      const row = list.current?.querySelectorAll<HTMLButtonElement>(`[data-search-group="${group}"] [data-search-result]`)[visible];
+      row?.focus({ preventScroll: true });
+      row?.scrollIntoView({ block: 'nearest' });
+    });
+  };
 
   return (
-    <div
-      className="fixed inset-0 z-[350] flex items-start justify-center bg-slate-950/55 p-3 pt-[8vh] backdrop-blur-sm sm:p-6 sm:pt-[10vh]"
-      onMouseDown={(event) => event.target === event.currentTarget && onClose()}
-      role="presentation"
+    <dialog
+      ref={dialog}
+      aria-label="통합 검색"
+      aria-modal="true"
+      onCancel={(event) => { event.preventDefault(); onClose(); }}
+      onClick={(event) => { if (event.target === event.currentTarget) onClose(); }}
+      onKeyDown={(event) => {
+        if (event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229) return;
+        if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'k') {
+          event.preventDefault();
+          input.current?.select();
+          return;
+        }
+        if (event.target !== input.current || !active) return;
+        if (event.key === 'Enter') {
+          event.preventDefault();
+          select(active.result);
+        } else if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+          event.preventDefault();
+          const offset = event.key === 'ArrowDown' ? 1 : -1;
+          const next = rows[(activeIndex + offset + rows.length) % rows.length];
+          setActiveKey(next.key);
+          document.getElementById(`${listId}-${next.key}`)?.scrollIntoView({ block: 'nearest' });
+        }
+      }}
+      className="mx-auto mt-[3dvh] w-[calc(100%-1rem)] max-w-2xl overflow-hidden rounded-2xl bg-white text-slate-900 shadow-2xl backdrop:bg-slate-950/55 backdrop:backdrop-blur-sm sm:mt-[8dvh]"
     >
-      <section
-        role="dialog"
-        aria-modal="true"
-        aria-label="통합 검색"
-        className="flex max-h-[82vh] w-full max-w-2xl flex-col overflow-hidden rounded-[26px] border border-white/70 bg-white shadow-2xl sm:rounded-[32px]"
-      >
-        <header className="flex items-center gap-3 border-b border-slate-100 px-4 py-4 sm:px-6 sm:py-5">
-          <Search className="shrink-0 text-blue-600" size={21} strokeWidth={2.5} />
+      <div className="flex max-h-[90dvh] flex-col sm:max-h-[82dvh]">
+        <header className="flex shrink-0 items-center gap-2 border-b border-slate-200 px-3 py-2 sm:gap-3 sm:px-5 sm:py-3">
+          <Search className="shrink-0 text-blue-700" size={20} aria-hidden="true" />
           <input
-            ref={inputRef}
+            ref={input}
             value={query}
-            onChange={(event) => {
-              setQuery(event.target.value);
-              setActiveIndex(0);
-            }}
+            onChange={(event) => search(event.target.value)}
             placeholder="문서, 분류, 일정, 공유방 검색"
             aria-label="통합 검색어"
-            className="min-w-0 flex-1 bg-transparent text-sm font-bold text-slate-900 outline-none placeholder:text-slate-400 sm:text-base"
+            autoComplete="off"
+            enterKeyHint="go"
+            aria-controls={listId}
+            aria-activedescendant={active ? `${listId}-${active.key}` : undefined}
+            className="h-11 min-w-0 flex-1 text-base font-semibold outline-none placeholder:font-medium placeholder:text-slate-500"
           />
-          {query && (
-            <button onClick={() => { setQuery(''); setActiveIndex(0); }} aria-label="검색어 지우기" className="rounded-lg p-1.5 text-slate-400 transition-colors hover:bg-slate-100 hover:text-slate-700">
-              <X size={16} />
-            </button>
-          )}
-          <kbd className="hidden rounded-lg border border-slate-200 bg-slate-50 px-2 py-1 text-[10px] font-black text-slate-400 sm:inline">ESC</kbd>
+          {query && <button type="button" aria-label="검색어 지우기" onClick={() => { search(''); input.current?.focus(); }}
+            className="min-h-11 shrink-0 px-1 text-sm font-semibold text-blue-700 hover:underline">지우기</button>}
+          <button type="button" aria-label="통합 검색 닫기" onClick={onClose} className="grid size-11 shrink-0 place-items-center rounded-xl bg-slate-100 text-slate-700 hover:bg-slate-200">
+            <X size={20} aria-hidden="true" />
+          </button>
         </header>
 
-        <div className="custom-scrollbar flex-1 overflow-y-auto px-2 py-3 sm:px-4 sm:py-4">
-          {groupedResults.map(({ group, items }) => (
-            <div key={group} className="mb-4 last:mb-0">
-              <div className="mb-1.5 px-3 text-[10px] font-black uppercase tracking-[0.16em] text-slate-400">{group}</div>
-              <div className="space-y-1">
-                {items.map((result) => {
-                  const resultIndex = results.findIndex((candidate) => candidate.key === result.key);
-                  const style = groupStyle[result.group];
-                  const Icon = style.icon;
+        <div ref={list} id={listId} className="min-h-0 overflow-y-auto overscroll-contain px-2 pb-3 sm:px-4">
+          <p className="sr-only" role="status">검색 결과 {total}건</p>
+          {groups.map(({ group, count, visible }) => {
+            const { icon: Icon, iconClass } = groupStyle[group];
+            return (
+              <section key={group} data-search-group={group} aria-label={group} className="border-b border-slate-200 pb-2 last:border-none">
+                <h3 className="flex items-center gap-2 px-2 pb-1 pt-3 text-sm font-bold">
+                  {group}<span className="text-xs font-semibold tabular-nums text-slate-600">{count.toLocaleString('ko-KR')}건</span>
+                </h3>
+                {visible.map(({ key, result }) => {
+                  const { title, detail } = describe(result);
+                  const highlighted = active?.key === key;
                   return (
                     <button
-                      key={result.key}
-                      ref={(node) => {
-                        if (node) resultRefs.current.set(result.key, node);
-                        else resultRefs.current.delete(result.key);
-                      }}
-                      onMouseEnter={() => setActiveIndex(resultIndex)}
-                      onClick={() => {
-                        result.onSelect();
-                        onClose();
-                      }}
-                      className={`flex w-full items-center gap-3 rounded-2xl px-3 py-3 text-left transition-all sm:px-4 ${activeIndex === resultIndex ? 'bg-slate-900 text-white shadow-lg' : 'text-slate-900 hover:bg-slate-50'}`}
+                      type="button" key={key} id={`${listId}-${key}`} data-search-result={key}
+                      onMouseMove={() => setActiveKey(key)}
+                      onFocus={() => setActiveKey(key)}
+                      onClick={() => select(result)}
+                      className={`flex min-h-14 w-full items-center gap-3 rounded-xl px-2 py-2 text-left focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-blue-600 ${highlighted ? 'bg-blue-50 text-blue-950' : 'text-slate-900 hover:bg-slate-50'}`}
                     >
-                      <span className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-xl ${activeIndex === resultIndex ? 'bg-white/10 text-white' : style.iconClass}`}>
-                        <Icon size={18} />
+                      <span className={`grid size-9 shrink-0 place-items-center rounded-lg ${highlighted ? 'bg-blue-700 text-white' : iconClass}`}>
+                        <Icon size={18} aria-hidden="true" />
                       </span>
-                      <span className="min-w-0 flex-1">
-                        <span className="block truncate text-sm font-black">{result.title}</span>
-                        <span className={`mt-0.5 block truncate text-[10px] font-bold sm:text-[11px] ${activeIndex === resultIndex ? 'text-slate-300' : 'text-slate-400'}`}>{result.description}</span>
+                      <span className="min-w-0 flex-1" title={`${title} · ${detail}`}>
+                        <span className="block truncate text-sm font-bold sm:text-[15px]">{title}</span>
+                        <span className="mt-0.5 block truncate text-xs font-medium text-slate-600">{detail}</span>
                       </span>
-                      <span className={`hidden text-[9px] font-black sm:block ${activeIndex === resultIndex ? 'text-slate-400' : 'text-slate-300'}`}>ENTER</span>
+                      {highlighted && <CornerDownLeft className="hidden shrink-0 text-blue-700 sm:block" size={17} aria-hidden="true" />}
                     </button>
                   );
                 })}
-              </div>
-            </div>
-          ))}
-
-          {results.length === 0 && (
-            <div className="flex flex-col items-center justify-center px-6 py-16 text-center">
-              <div className="mb-4 flex h-14 w-14 items-center justify-center rounded-2xl bg-slate-100 text-slate-400"><Search size={23} /></div>
-              <p className="text-sm font-black text-slate-700">검색 결과가 없습니다.</p>
-              <p className="mt-1 text-xs font-bold text-slate-400">다른 이름이나 날짜로 검색해 보세요.</p>
+                {count > visible.length && (
+                  <button type="button" onClick={() => showMore(group, visible.length)} aria-label={`${group} 더 보기`}
+                    className="mt-1 flex min-h-11 w-full items-center justify-center gap-1 rounded-lg text-sm font-semibold text-blue-700 hover:bg-blue-50">
+                    {group} 더 보기 <span className="text-xs tabular-nums text-slate-600">({visible.length}/{count})</span><ChevronDown size={15} />
+                  </button>
+                )}
+              </section>
+            );
+          })}
+          {total === 0 && (
+            <div className="px-4 py-12 text-center">
+              <p className="font-bold text-slate-900">검색 결과가 없습니다.</p>
+              <p className="mt-1 text-sm text-slate-600">{query.trim() ? '다른 이름이나 날짜로 검색해 보세요.' : '표시할 항목이 없습니다.'}</p>
             </div>
           )}
         </div>
-
-        <footer className="hidden items-center justify-between border-t border-slate-100 bg-slate-50/80 px-6 py-3 text-[10px] font-bold text-slate-400 sm:flex">
-          <span>↑↓ 이동 · Enter 열기 · Esc 닫기</span>
-          <span>Ctrl/⌘ + K</span>
+        <footer className="hidden shrink-0 items-center gap-4 border-t border-slate-200 bg-slate-50 px-6 py-3 text-xs font-medium text-slate-600 sm:flex">
+          <span className="inline-flex items-center"><ArrowUp size={14} /><ArrowDown size={14} className="mr-1" />이동</span>
+          <span>Enter 열기</span><span>Esc 닫기</span>
+          <span className="ml-auto tabular-nums">전체 {total.toLocaleString('ko-KR')}건</span>
         </footer>
-      </section>
-    </div>
+      </div>
+    </dialog>
   );
 }

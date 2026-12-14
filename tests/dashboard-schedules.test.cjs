@@ -108,6 +108,9 @@ test('dashboard exposes a seven-day hub, noninteractive category legend and dire
   assert.doesNotMatch(html, /D-\d+/, 'calendar date tiles do not show event countdowns');
   assert.match(html, /data-week-schedule-id=/);
   assert.equal((html.match(/data-dashboard-context=/g) ?? []).length, 3);
+  assert.equal((html.match(/data-context-carousel-capacity=/g) ?? []).length, 3);
+  assert.match(html, /data-context-count[^>]*>예정 1명</);
+  assert.doesNotMatch(html, /data-week-autoplay-control|일시정지|일시중지/);
   assert.match(html, /주간 일정/);
   assert.match(html, /이번 달 휴가/);
   assert.match(html, /할 일/);

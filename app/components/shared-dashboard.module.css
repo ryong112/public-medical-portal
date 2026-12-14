@@ -39,7 +39,6 @@
 .weekHeading > span { font-size: 12px; color: #64748b; }
 .weekControls { display: flex; align-items: center; gap: 8px; margin-left: auto; }
 .weekControls > button { display: flex; align-items: center; justify-content: center; gap: 3px; min-height: 24px; padding: 0 3px; border-radius: 5px; font-size: 12px; font-weight: 700; color: #475569; }
-.weekAutoControl[aria-pressed='true'] { color: #1d4ed8; background: #eff6ff; }
 .weekGrid { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 6px; }
 .workspace { display: grid; grid-template-columns: minmax(0, 2.1fr) minmax(270px, 1fr); gap: 12px; min-height: 0; min-width: 0; }
 .days { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); grid-template-rows: minmax(0, 1fr); align-items: start; gap: 10px; min-height: 0; min-width: 0; }
@@ -88,15 +87,15 @@
 .dotPagination button:focus-visible { outline: 2px solid #2563eb; outline-offset: -2px; }
 .srOnly { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0, 0, 0, 0); white-space: nowrap; border: 0; }
 .context { display: flex; flex-direction: column; gap: 9px; min-height: 0; min-width: 0; overflow: hidden; }
-.contextPanel { flex-shrink: 0; min-width: 0; padding: 9px 11px; border: 1px solid #e2e8f0; border-radius: 11px; background: #fbfcfe; }
+.contextPanel { --context-preview-capacity: 2; flex-shrink: 0; min-width: 0; padding: 9px 11px; border: 1px solid #e2e8f0; border-radius: 11px; background: #fbfcfe; }
 .contextHeading { display: flex; align-items: center; gap: 6px; margin-bottom: 4px; height: 23px; }
 .contextHeading h3 { display: flex; align-items: center; gap: 5px; min-width: 0; font-size: 13px; font-weight: 800; white-space: nowrap; }
-.contextHeading h3 > span { color: #64748b; font-weight: 600; }
+.contextHeading h3 > span { color: #64748b; font-size: 12px; font-weight: 700; font-variant-numeric: tabular-nums; }
 .contextHeading > button { display: flex; align-items: center; gap: 2px; margin-left: auto; font-size: 12px; color: #64748b; white-space: nowrap; }
 .contextPanel[data-dashboard-context='notice'] .contextHeading h3 > svg { color: #e11d48; }
 .contextPanel[data-dashboard-context='todo'] .contextHeading h3 > svg { color: #2563eb; }
 .contextPanel[data-dashboard-context='absence'] .contextHeading h3 > svg { color: #ea580c; }
-.previewRows { min-width: 0; }
+.contextPanel[data-dashboard-context='absence'] [data-context-count] { padding: 1px 5px; border-radius: 5px; background: #fff2e4; color: #9a3412; }
 .previewRow { display: flex; align-items: center; gap: 6px; min-width: 0; height: 45px; border-top: 1px solid #edf0f5; }
 .previewButton { display: flex; flex-direction: column; justify-content: center; flex: 1; min-width: 0; height: 100%; text-align: left; }
 .previewTitle { display: flex; align-items: center; gap: 4px; min-width: 0; font-size: 14px; line-height: 18px; font-weight: 700; }
@@ -160,7 +159,6 @@
   .weekHeading { height: 24px; margin-bottom: 3px; }
   .weekHeading h3 { font-size: 12px; }
   .weekControls { gap: 4px; }
-  .weekAutoControl > span { display: none; }
   .weekGrid { gap: 3px; }
   .days { display: flex; flex-direction: column; gap: 6px; }
   .dayPanel { --dashboard-min-row: 58px; --dashboard-day-chrome: 39px; --dashboard-min-nav: 29px; align-self: stretch; min-height: calc(var(--dashboard-min-row) + var(--dashboard-day-chrome)); max-height: 100%; padding: 4px 7px 5px; border-radius: 10px; }
@@ -179,11 +177,10 @@
 }
 @media (max-height: 850px) {
   .context { gap: 8px; }
-  .contextPanel { padding-top: 6px; padding-bottom: 6px; }
+  .contextPanel { --context-preview-capacity: 1; padding-top: 6px; padding-bottom: 6px; }
   .previewRow { height: 38px; }
-  .previewRow:nth-child(n+2) { display: none; }
+  .contextPanel[data-dashboard-context='absence'] { --context-preview-capacity: 2; }
 }
-@media (min-height: 720px) { .contextPanel[data-dashboard-context='absence'] .previewRow:nth-child(2) { display: flex; } }
 @media (max-height: 720px) {
   .dashboard { gap: 6px; }
   .header { padding-top: 0; padding-bottom: 4px; }
@@ -206,4 +203,3 @@
   .pagination button { height: 25px; }
   .metadata { margin-top: 1px; }
 }
-@media (prefers-reduced-motion: reduce) { .weekControls > .weekAutoControl { display: none; } }

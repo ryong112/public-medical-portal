@@ -78,7 +78,7 @@ const buildContext = async (browser, isAdmin) => {
           state.posts.push(payload);
           if (state.failNextSend) {
             state.failNextSend = false;
-            await new Promise((resolve) => { state.releaseFirstSend = resolve; });
+            await new Promise((resolve) => { state.releaseFirstSend = resolve; state.firstSendStarted(); });
             return reply({ code: 'XX000', message: 'mock send failure' }, 503);
           }
           const message = { id: state.messages.length + 1, ...payload, sender_member_id: isAdmin ? null : member1, sender_display_name: isAdmin ? '관리자' : members[0].display_name, created_at: '2026-11-13T00:00:00Z' };
@@ -133,10 +133,13 @@ const buildContext = async (browser, isAdmin) => {
     await input.press('ArrowDown');
     await input.press('Enter');
     assert.equal(await input.inputValue(), '@김팀원_2222 ');
+    const firstSend = new Promise((resolve) => { state.firstSendStarted = resolve; });
     await input.fill('@김팀원_2222 일정 확인 부탁드립니다.');
     await send.click();
     await panel.getByRole('button', { name: '메시지 전송 중', exact: true }).waitFor();
     assert.equal(await input.getAttribute('readonly'), '');
+    // React can flag the composer as busy before the request reaches the mock.
+    await firstSend;
     await input.press('Enter');
     assert.equal(state.posts.length, 1, 'a second Enter while sending cannot insert a duplicate');
     assert.ok(state.releaseFirstSend);

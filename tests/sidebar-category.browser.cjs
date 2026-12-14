@@ -63,8 +63,9 @@ const files = [
           return reply(updated);
         }
         if (request.method() === 'DELETE') {
-          for (let index = rows.length - 1; index >= 0; index--) if (matches(rows[index], url)) rows.splice(index, 1);
-          return reply([]);
+          const removed = rows.filter((row) => matches(row, url));
+          for (const row of removed) rows.splice(rows.indexOf(row), 1);
+          return reply(removed.map(({ id }) => ({ id })));
         }
         return reply(rows.filter((row) => matches(row, url)));
       }
@@ -221,6 +222,21 @@ const files = [
     assert.equal(await page.getByRole('button', { name: '연결된 운영 문서.pdf 미리보기', exact: true }).count(), 1, 'undo restores files and the selected category');
     checks.push('deletion requires confirm; cancel is inert; undo restores category and linked files before any persistence');
 
+    await trigger(renamedName).click();
+    await deleteItem().click();
+    await trigger(renamedName).waitFor({ state: 'detached' });
+    const changedFile = { ...files[0], id: 104, name: '대기 중 추가된 파일.pdf', url: 'storage://files/added.pdf' };
+    files.push(changedFile);
+    const blocked = page.waitForEvent('dialog', (dialog) => dialog.type() === 'alert' && dialog.message().includes('내용이 바뀌었습니다'));
+    await page.clock.fastForward(8100);
+    await blocked;
+    await trigger(renamedName).waitFor();
+    assert.equal(writes.filter((entry) => entry.method === 'DELETE').length, 0, 'changed folder must block deletion before any write');
+    files.splice(files.indexOf(changedFile), 1);
+    await page.getByRole('button', { name: '문서 새로고침', exact: true }).click();
+    await page.getByRole('button', { name: '전체 1개 ZIP 다운로드', exact: true }).waitFor();
+    checks.push('changing a folder during its undo window cancels the pending delete before any write');
+
     for (const width of [390, 320]) {
       await page.setViewportSize({ width, height: 844 });
       await page.getByRole('button', { name: '분류 메뉴', exact: true }).click();
@@ -251,8 +267,9 @@ const files = [
     await page.getByRole('button', { name: '되돌리기', exact: true }).waitFor();
     assert.equal(writes.some((entry) => entry.method === 'DELETE'), false, 'accepted delete remains undoable before its timer');
     const storageDeleted = page.waitForResponse((response) => new URL(response.url()).pathname.startsWith('/storage/v1/') && response.request().method() === 'DELETE');
+    const categoryDeleted = page.waitForResponse((response) => new URL(response.url()).pathname === '/rest/v1/categories' && response.request().method() === 'DELETE');
     await page.clock.fastForward(8100);
-    await storageDeleted;
+    await Promise.all([storageDeleted, categoryDeleted]);
     await page.waitForFunction(() => !document.body.innerText.includes('8초 후 삭제가 확정됩니다.'));
     const deletions = writes.filter((entry) => entry.method === 'DELETE');
     assert.equal(deletions.filter((entry) => entry.pathname.endsWith('/files')).length, 2, 'commit deletes one metadata row set and one storage object set');

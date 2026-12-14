@@ -137,6 +137,13 @@ Check out our [Next.js deployment documentation](https://nextjs.org/docs/app/bui
 - `supabase/migrations/20261113_admin_team_participants.sql`은 기존 팀원 ID·고정 공지 SQL 뒤에 적용합니다. 승인된 관리자도 선택 가능한 고유 팀원 ID를 갖습니다. 관리자 권한과 기기 승인 상태는 기존 `device_access`에서 결정하며 참석자 연결 때문에 바뀌지 않습니다.
 - 기존 일반 팀원 ID·핸들은 유지하며 관리자 기기의 누락된 프로필만 등록합니다. 같은 이름·여러 기기는 자동으로 합치지 않고 관리자가 확인해 연결합니다. 전광판 전용 기기는 계속 제외합니다. 기존 관리자 공지 표시 설정은 새 ID에 연결하고 과거 알림을 자동 생성하지 않습니다.
 
+### NAS 문서함 사용법
+
+- **전체 문서 보기**에서는 모든 분류를 검색할 수 있습니다. 업로드 위치는 화면 상단에 표시됩니다. 분류를 먼저 선택하면 해당 분류로, 전체 화면에서 올리면 ‘일반’으로 등록됩니다.
+- 파일명, 분류명, 담당자 이름을 띄어쓰기로 조합해 검색합니다. 파일 형식별 숫자는 현재 검색 결과의 문서 수입니다. 왼쪽 분류 목록에서 이름으로 찾거나 드래그 또는 `Alt + ↑/↓`로 순서를 바꿀 수 있습니다.
+- ZIP은 선택한 문서가 있으면 해당 문서만, 선택하지 않았으면 현재 검색 결과 전체를 받습니다. ‘문서 더 보기’를 누르지 않은 문서도 포함합니다. ZIP 안에서 동일한 파일명은 번호를 붙여 구분합니다.
+- 문서 목록에 오류가 표시되면 ‘다시 시도’로 갱신합니다. 연도 문서 정리는 표시된 대상과 내려받은 ZIP의 내용을 직접 확인한 뒤 실행합니다. 백업 후 문서가 달라진 분류는 다시 백업해야 합니다.
+
 ### 로컬 검증
 
 ```powershell
@@ -157,6 +164,8 @@ npm run build
 node tests/schedule-form.browser.cjs
 node tests/dashboard-workflow.browser.cjs
 node tests/document-tools.browser.cjs
+node tests/document-workspace.browser.cjs
+node tests/command-palette.browser.cjs
 node tests/sidebar-category.browser.cjs
 node tests/portal-header.browser.cjs
 node tests/team-identity.browser.cjs

@@ -35,6 +35,9 @@ const isBlue = ([red, green, blue]) => blue >= 120 && blue - red >= 50 && blue >
         const reply = (body) => route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(body) });
         if (url.pathname.startsWith('/auth/v1/')) return reply({ access_token: token, refresh_token: 'local-refresh', token_type: 'bearer', expires_in: 3600, expires_at: 2100000000, user: { id: userId, aud: 'authenticated', role: 'authenticated', is_anonymous: true, created_at: '2026-11-01T00:00:00Z' } });
         if (url.pathname.endsWith('/get_device_access_status')) return reply({ status: 'approved', user_id: userId, is_admin: false });
+        if (url.pathname.endsWith('/rpc/get_my_team_member')) return reply(null);
+        if (url.pathname.endsWith('/rpc/team_responsibility_available')) return reply(false);
+        if (['list_my_team_notifications', 'list_team_members', 'list_important_schedules'].some((rpc) => url.pathname.endsWith('/rpc/' + rpc))) return reply([]);
         if (url.pathname.startsWith('/rest/v1/')) {
           if (request.method() !== 'GET') writes.push(`${request.method()} ${url.pathname}`);
           return reply([]);

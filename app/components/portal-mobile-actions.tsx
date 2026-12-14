@@ -32,10 +32,11 @@ export default function PortalMobileActions(props: Props) {
   }, []);
   const run = (action: () => void) => { if (menu.current) menu.current.open = false; action(); };
   const actionClass = 'min-h-11 w-full rounded-lg px-3 py-2 text-left text-sm font-bold text-slate-800 hover:bg-blue-50 focus-visible:outline-blue-500';
+  const tabClass = (active: boolean) => `flex min-h-11 items-center gap-1 rounded-xl px-2 text-xs font-bold ${active ? 'bg-white text-slate-900' : 'text-white hover:bg-white/10'}`;
   return <div className="flex shrink-0 items-center gap-1 xl:hidden">
     {props.notificationControl}
-    <button aria-label={props.view === 'calendar' ? '홈' : '일정 공유'} onClick={() => props.onView(props.view === 'calendar' ? 'dashboard' : 'calendar')} className="flex min-h-11 items-center gap-1 rounded-xl bg-white px-2 text-xs font-bold text-slate-900"><CalendarDays size={16} /><span>{props.view === 'calendar' ? '홈' : '일정'}</span></button>
-    <button aria-label="문서함" onClick={() => props.onView('files')} className="flex min-h-11 items-center gap-1 rounded-xl px-2 text-xs font-bold text-white hover:bg-white/10"><FolderOpen size={16} /><span>문서</span></button>
+    <button aria-label={props.view === 'calendar' ? '홈' : '일정 공유'} onClick={() => props.onView(props.view === 'calendar' ? 'dashboard' : 'calendar')} className={tabClass(props.view !== 'files')}><CalendarDays size={16} /><span>{props.view === 'calendar' ? '홈' : '일정'}</span></button>
+    <button aria-label="문서함" onClick={() => props.onView('files')} aria-current={props.view === 'files' ? 'page' : undefined} className={tabClass(props.view === 'files')}><FolderOpen size={16} /><span>문서</span></button>
     <details ref={menu} className="relative">
       <summary aria-label="더보기 메뉴" className="flex min-h-11 cursor-pointer list-none items-center rounded-xl px-2 text-white hover:bg-white/10 [&::-webkit-details-marker]:hidden"><MoreHorizontal size={22} /><span className="sr-only">더보기</span></summary>
       <div className="absolute right-0 top-full z-[100] mt-2 max-h-[75dvh] w-60 overflow-y-auto rounded-2xl border border-slate-200 bg-white p-2 text-slate-800 shadow-2xl">

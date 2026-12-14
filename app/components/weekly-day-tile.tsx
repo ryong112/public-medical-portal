@@ -15,7 +15,6 @@ interface WeeklyDayTileProps {
   dayLabel?: '오늘' | '내일';
   holidayNames?: string[];
   triggerProps: ButtonHTMLAttributes<HTMLButtonElement>;
-  autoPlay?: boolean;
   paused?: boolean;
 }
 
@@ -29,7 +28,7 @@ const motionAllowed = () => document.visibilityState === 'visible' && !window.ma
 const serverMotionAllowed = () => false;
 const cleanTitle = (title: string) => title.replace(/^(?:회의|출장|내부일정|휴가|연차|조퇴|외출)\s*[)）]\s*/u, '').trim();
 
-export default function WeeklyDayTile({ date, today, items, dayLabel, holidayNames = [], triggerProps, autoPlay = true, paused = false }: WeeklyDayTileProps) {
+export default function WeeklyDayTile({ date, today, items, dayLabel, holidayNames = [], triggerProps, paused = false }: WeeklyDayTileProps) {
   const button = useRef<HTMLButtonElement>(null);
   const [visibleRows, setVisibleRows] = useState(3);
   const [hovered, setHovered] = useState(false);
@@ -39,7 +38,7 @@ export default function WeeklyDayTile({ date, today, items, dayLabel, holidayNam
   const browserAllowsMotion = useSyncExternalStore(subscribeMotion, motionAllowed, serverMotionAllowed);
   const effectiveIndex = canRotateWeekCarousel(items.length, visibleRows) ? normalizeWeekCarouselIndex(motion.index, items.length) : 0;
   const visibleCount = Math.min(items.length, visibleRows);
-  const canRotate = autoPlay && !paused && !hovered && !focused && browserAllowsMotion && canRotateWeekCarousel(items.length, visibleRows);
+  const canRotate = !paused && !hovered && !focused && browserAllowsMotion && canRotateWeekCarousel(items.length, visibleRows);
   const signature = items.map((item) => item.id).join(':');
 
   const finishSlide = useCallback(() => {

@@ -11,7 +11,7 @@ interface CategoryActionsProps {
   onDelete: () => void;
 }
 
-function RenameCategoryDialog({ name, onRename, onClose }: Omit<CategoryActionsProps, 'onDelete'> & { onClose: () => void }) {
+export function RenameCategoryDialog({ name, onRename, onClose }: Omit<CategoryActionsProps, 'onDelete'> & { onClose: () => void }) {
   const [value, setValue] = useState(name);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');

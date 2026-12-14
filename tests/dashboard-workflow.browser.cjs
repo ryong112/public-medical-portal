@@ -34,6 +34,7 @@ const viewports = [{ width: 1920, height: 1080 }, { width: 1366, height: 768 }, 
 (async () => {
   const browser = await chromium.launch({ headless: true });
   const context = await browser.newContext({ viewport: viewports[0], timezoneId: 'Asia/Seoul' });
+  context.setDefaultNavigationTimeout(60000);
   const errors = [], writes = [], screenshots = [], measurements = [];
   const userId = '11111111-1111-4111-8111-111111111111';
   const token = `${Buffer.from('{"alg":"HS256","typ":"JWT"}').toString('base64url')}.${Buffer.from(JSON.stringify({ sub: userId, exp: 2100000000, role: 'authenticated' })).toString('base64url')}.local-test-only`;
@@ -44,7 +45,8 @@ const viewports = [{ width: 1920, height: 1080 }, { width: 1366, height: 768 }, 
     if (url.pathname.startsWith('/auth/v1/')) return reply({ access_token: token, refresh_token: 'local-refresh', token_type: 'bearer', expires_in: 3600, expires_at: 2100000000, user: { id: userId, aud: 'authenticated', role: 'authenticated', is_anonymous: true, created_at: '2026-11-01T00:00:00Z' } });
     if (url.pathname.endsWith('/get_device_access_status')) return reply({ status: 'approved', user_id: userId, is_admin: false });
     if (url.pathname.startsWith('/rest/v1/')) {
-      if (request.method() !== 'GET') writes.push(url.pathname);
+      const readOnlyRpc = request.method() === 'POST' && ['/rest/v1/rpc/list_team_members', '/rest/v1/rpc/get_my_team_member', '/rest/v1/rpc/list_important_schedules'].includes(url.pathname);
+      if (request.method() !== 'GET' && !readOnlyRpc) writes.push(url.pathname);
       if (url.pathname.endsWith('/categories')) return reply([{ id: 501, name: '26년 팀회의', order_index: 0 }, { id: 502, name: '26년 팀회의록', order_index: 1 }, { id: 503, name: '공유자료', order_index: 2 }]);
       if (url.pathname.endsWith('/schedules')) {
         if (request.method() === 'PATCH') {
@@ -183,6 +185,7 @@ const viewports = [{ width: 1920, height: 1080 }, { width: 1366, height: 768 }, 
   };
   const assertWeeklyCarousel = async () => {
     const carouselContext = await browser.newContext({ viewport: { width: 1366, height: 768 }, timezoneId: 'Asia/Seoul' });
+    carouselContext.setDefaultNavigationTimeout(60000);
     await carouselContext.route('**/*', mockRoute);
     await carouselContext.routeWebSocket((url) => !['127.0.0.1', 'localhost'].includes(url.hostname), (socket) => socket.close());
     const carouselPage = await carouselContext.newPage();
@@ -193,7 +196,7 @@ const viewports = [{ width: 1920, height: 1080 }, { width: 1366, height: 768 }, 
     await carouselPage.clock.pauseAt(new Date('2026-11-12T01:00:01Z'));
     try {
       await carouselPage.goto(baseUrl);
-      for (let attempt = 0; attempt < 8 && !await carouselPage.locator('[data-week-carousel-index]').count(); attempt += 1) {
+      for (let attempt = 0; attempt < 8 && !await carouselPage.locator('[data-dashboard-week-date="2026-11-12"] [data-week-schedule-id]').count(); attempt += 1) {
         await carouselPage.clock.runFor(500); await carouselPage.waitForTimeout(30);
       }
       const tile = carouselPage.locator('[data-dashboard-week-date="2026-11-12"]');
@@ -208,6 +211,7 @@ const viewports = [{ width: 1920, height: 1080 }, { width: 1366, height: 768 }, 
       });
       assert.equal(Number(await tile.getAttribute('data-week-visible-count')), 3, 'desktop tiles immediately expose three readable schedule slots');
       assert.equal(await tile.locator('button').count(), 0, 'the entire rotating day tile is a single button, including its event text');
+      assert.equal(await carouselPage.locator('[data-week-autoplay-control]').count(), 0, 'weekly schedules rotate without an unnecessary manual playback control');
       const initial = await index();
       const visited = new Set(await visibleIds());
       for (let turns = 0; turns < 5; turns += 1) {
@@ -226,18 +230,12 @@ const viewports = [{ width: 1920, height: 1080 }, { width: 1366, height: 768 }, 
       assert.equal(await index(), hovered, 'hover and the open preview keep the reading target still');
       await carouselPage.keyboard.press('Escape'); await carouselPage.clock.runFor(250);
       await carouselPage.mouse.move(5, 5); await carouselPage.clock.runFor(250);
-      const pause = carouselPage.locator('[data-week-autoplay-control]');
-      await pause.click();
-      assert.equal(await pause.getAttribute('aria-pressed'), 'true', 'a visible pause control disables automatic movement');
-      const paused = await index(); await carouselPage.clock.runFor(12000);
-      assert.equal(await index(), paused, 'manual pause does not silently resume after an interval');
-      await pause.click();
-      assert.equal(await pause.getAttribute('aria-pressed'), 'false');
       await tile.focus(); await carouselPage.clock.runFor(6500);
       const focused = await index(); await carouselPage.clock.runFor(6500);
       assert.equal(await index(), focused, 'keyboard focus pauses automatic rotation as well as the mini preview');
       await carouselPage.keyboard.press('Escape'); await carouselPage.clock.runFor(250);
-      await pause.focus(); await carouselPage.mouse.move(5, 5); await carouselPage.clock.runFor(500);
+      await carouselPage.evaluate(() => { if (document.activeElement instanceof HTMLElement) document.activeElement.blur(); });
+      await carouselPage.mouse.move(5, 5); await carouselPage.clock.runFor(500);
       await carouselPage.evaluate(() => {
         Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => 'hidden' });
         Object.defineProperty(document, 'hidden', { configurable: true, get: () => true });
@@ -259,7 +257,7 @@ const viewports = [{ width: 1920, height: 1080 }, { width: 1366, height: 768 }, 
       assert.equal(await tile.getAttribute('data-week-carousel-moving'), 'false', 'reduced-motion change settles an in-flight row before the stability window');
       const reduced = await index(); await carouselPage.clock.runFor(12000);
       assert.equal(await index(), reduced, 'reduced motion disables automatic content rotation');
-      assert.equal(await pause.isVisible(), false, 'a motion-disabled carousel does not advertise an ineffective playback control');
+      assert.equal(await carouselPage.locator('[data-week-autoplay-control]').count(), 0, 'reduced motion does not reintroduce a manual playback control');
       const file = path.join(os.tmpdir(), 'my-portal-hub-dashboard-week-carousel-1366x768.png');
       await carouselPage.addStyleTag({ content: 'nextjs-portal { display: none !important; }' });
       await carouselPage.screenshot({ path: file }); screenshots.push(file);
@@ -270,7 +268,121 @@ const viewports = [{ width: 1920, height: 1080 }, { width: 1366, height: 768 }, 
       await carouselPage.clock.runFor(12000);
     } finally { await carouselContext.close(); }
   };
+  const assertContextCarousels = async () => {
+    const savedFixtures = structuredClone(fixtures);
+    const contextFixtures = [
+      ...Array.from({ length: 7 }, (_, index) => event(500 + index, 'internal', `순환 공지 ${index}`, { is_notice: true })),
+      ...Array.from({ length: 7 }, (_, index) => event(600 + index, 'unclassified', `순환 할 일 ${index}`, { is_todo: true })),
+      ...Array.from({ length: 7 }, (_, index) => event(700 + index, 'leave', `${index === 6 ? '조퇴' : '휴가'}) 휴가직원${index === 6 ? 0 : index}`, { owner_name: `휴가직원${index === 6 ? 0 : index}`, absence_type: index === 6 ? 'early_pm' : 'annual', start_time: null, end_time: null })),
+    ];
+    fixtures.splice(0, fixtures.length, ...contextFixtures);
+    const rotatingContext = await browser.newContext({ viewport: { width: 1366, height: 768 }, timezoneId: 'Asia/Seoul' });
+    rotatingContext.setDefaultNavigationTimeout(60000);
+    await rotatingContext.route('**/*', mockRoute);
+    await rotatingContext.routeWebSocket((url) => !['127.0.0.1', 'localhost'].includes(url.hostname), (socket) => socket.close());
+    const rotatingPage = await rotatingContext.newPage();
+    rotatingPage.on('pageerror', (error) => errors.push(error.message));
+    await rotatingPage.clock.install({ time: new Date('2026-11-12T01:00:00Z') });
+    await rotatingPage.clock.pauseAt(new Date('2026-11-12T01:00:01Z'));
+    const panel = (key) => rotatingPage.locator(`[data-dashboard-context="${key}"]`);
+    const carousel = (key) => panel(key).locator('[data-context-carousel-index]');
+    const currentIndex = async (key) => Number(await carousel(key).getAttribute('data-context-carousel-index'));
+    const visibleContextIds = async (key) => carousel(key).evaluate((element) => {
+      const viewport = element.querySelector('[data-context-carousel-viewport]') || element;
+      const bounds = viewport.getBoundingClientRect();
+      return [...element.querySelectorAll('[data-preview-schedule-id]')].filter((row) => {
+        const rect = row.getBoundingClientRect();
+        return rect.top >= bounds.top - 1 && rect.bottom <= bounds.bottom + 1 && rect.height > 0;
+      }).map((row) => Number(row.dataset.previewScheduleId));
+    });
+    const advanceContext = async (key) => {
+      const previous = await currentIndex(key);
+      for (let attempt = 0; attempt < 20 && (await currentIndex(key) === previous || await carousel(key).getAttribute('data-context-carousel-moving') === 'true'); attempt += 1) {
+        await rotatingPage.clock.runFor(500); await rotatingPage.waitForTimeout(10);
+      }
+      // Compositor-driven CSS entry motion uses real time, unlike the mocked interval clock.
+      await rotatingPage.clock.runFor(300); await rotatingPage.waitForTimeout(250);
+      assert.equal(await currentIndex(key), (previous + 1) % 7, `${key}: overflow advances exactly one item in order`);
+    };
+    const leaveReadingTarget = async () => {
+      await rotatingPage.evaluate(() => { if (document.activeElement instanceof HTMLElement) document.activeElement.blur(); });
+      await rotatingPage.mouse.move(5, 5);
+      await rotatingPage.clock.runFor(600); await rotatingPage.waitForTimeout(20);
+    };
+    try {
+      await rotatingPage.goto(baseUrl);
+      for (let attempt = 0; attempt < 10 && await rotatingPage.locator('[data-context-carousel-index]:has([data-preview-schedule-id])').count() < 3; attempt += 1) {
+        await rotatingPage.clock.runFor(500); await rotatingPage.waitForTimeout(30);
+      }
+      await rotatingPage.waitForTimeout(250);
+      assert.equal(await rotatingPage.locator('[data-week-autoplay-control]').count(), 0, 'home weekly manual pause control stays removed');
+      assert.equal(await panel('absence').locator('[data-context-count]').innerText(), '예정 6명', 'seven absence records for six people use a unique-person count and a person unit');
+      for (const [key, firstId] of [['notice', 500], ['todo', 600], ['absence', 700]]) {
+        await panel(key).waitFor();
+        const capacity = Number(await carousel(key).getAttribute('data-context-carousel-capacity'));
+        assert.equal(capacity, key === 'absence' ? 2 : 1, `${key}: short desktop retains its compact visible row count`);
+        const visited = new Set(await visibleContextIds(key));
+        assert.equal(visited.size, capacity, `${key}: every allocated row is readable before rotation`);
+        const firstIndex = await currentIndex(key);
+        for (let turns = 0; turns < 7; turns += 1) {
+          await advanceContext(key);
+          for (const id of await visibleContextIds(key)) visited.add(id);
+        }
+        assert.equal(await currentIndex(key), firstIndex, `${key}: rotation returns to its starting item`);
+        assert.deepEqual([...visited].sort((a, b) => a - b), Array.from({ length: 7 }, (_, index) => firstId + index), `${key}: automatic previews expose every overflow record rather than keeping only the first rows`);
+        await panel(key).hover(); await rotatingPage.clock.runFor(600);
+        const hovered = await currentIndex(key); await rotatingPage.clock.runFor(12000);
+        assert.equal(await currentIndex(key), hovered, `${key}: hover pauses automatic movement while reading`);
+        await leaveReadingTarget();
+        const firstVisibleId = (await visibleContextIds(key))[0];
+        const row = carousel(key).locator(`[data-preview-schedule-id="${firstVisibleId}"]`).first();
+        await rotatingPage.keyboard.press('Tab'); await row.focus(); await rotatingPage.clock.runFor(600);
+        const focused = await currentIndex(key); await rotatingPage.clock.runFor(12000);
+        assert.equal(await currentIndex(key), focused, `${key}: keyboard focus keeps its target stable`);
+        await row.click();
+        const scheduleDetails = rotatingPage.getByRole('dialog', { name: '일정 상세', exact: true });
+        await scheduleDetails.waitFor();
+        const opened = await currentIndex(key); await rotatingPage.clock.runFor(12000);
+        assert.equal(await currentIndex(key), opened, `${key}: opening schedule details pauses its source preview`);
+        await scheduleDetails.getByRole('button', { name: '닫기', exact: true }).click();
+        await leaveReadingTarget();
+        await advanceContext(key);
+      }
+      await rotatingPage.evaluate(() => {
+        Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => 'hidden' });
+        Object.defineProperty(document, 'hidden', { configurable: true, get: () => true });
+        document.dispatchEvent(new Event('visibilitychange'));
+      });
+      await rotatingPage.clock.runFor(600);
+      const hiddenIndices = await Promise.all(['notice', 'todo', 'absence'].map(currentIndex));
+      await rotatingPage.clock.runFor(12000);
+      assert.deepEqual(await Promise.all(['notice', 'todo', 'absence'].map(currentIndex)), hiddenIndices, 'background documents pause all three contextual carousels');
+      await rotatingPage.evaluate(() => { delete document.visibilityState; delete document.hidden; document.dispatchEvent(new Event('visibilitychange')); });
+      await rotatingPage.clock.runFor(100); await rotatingPage.emulateMedia({ reducedMotion: 'reduce' });
+      await rotatingPage.waitForTimeout(50); await rotatingPage.clock.runFor(600);
+      const reducedIndices = await Promise.all(['notice', 'todo', 'absence'].map(currentIndex));
+      await rotatingPage.clock.runFor(12000);
+      assert.deepEqual(await Promise.all(['notice', 'todo', 'absence'].map(currentIndex)), reducedIndices, 'reduced-motion preference prevents contextual content changes');
+      const file = path.join(os.tmpdir(), 'my-portal-hub-dashboard-context-carousel-1366x768.png');
+      await rotatingPage.addStyleTag({ content: 'nextjs-portal { display: none !important; }' });
+      await rotatingPage.screenshot({ path: file }); screenshots.push(file);
+      await rotatingPage.emulateMedia({ reducedMotion: 'no-preference' }); await rotatingPage.waitForTimeout(50);
+      await advanceContext('notice');
+      await rotatingPage.getByRole('button', { name: '일정 공유', exact: true }).click();
+      assert.equal(await rotatingPage.locator('[data-context-carousel-index]').count(), 0, 'leaving home unmounts every context carousel');
+      await rotatingPage.clock.runFor(12000);
+    } finally {
+      fixtures.splice(0, fixtures.length, ...savedFixtures);
+      await rotatingContext.close();
+    }
+  };
   try {
+    if (process.env.DASHBOARD_CONTEXT_ONLY === '1') {
+      await assertContextCarousels();
+      assert.deepEqual(errors, []); assert.deepEqual(writes, []);
+      console.log(JSON.stringify({ passed: true, focused: 'context carousels', screenshots }, null, 2));
+      return;
+    }
     await page.goto(baseUrl);
     await dashboard().waitFor();
     assert.equal(await legend().count(), 1, 'category colors are explained in one static legend');
@@ -426,6 +538,7 @@ const viewports = [{ width: 1920, height: 1080 }, { width: 1366, height: 768 }, 
     await assertPeekBounds(summaryTrigger('week')); await screenshot('week-expanded-1366x768');
     await dismissPeek();
     await assertWeeklyCarousel();
+    await assertContextCarousels();
     const calendarFixtures = [...normalFixtures,
       event(40, 'leave', '휴가) 과거 제목 이름', { owner_name: '기간 담당', date: '2026-11-11', end_date: '2026-11-13', start_time: null, end_time: null, absence_type: 'annual' }),
       event(41, 'leave', '휴가) 월말 담당', { owner_name: '월말 담당', date: '2026-11-30', end_date: '2026-12-02', start_time: null, end_time: null, absence_type: 'annual' }),
@@ -520,6 +633,8 @@ const viewports = [{ width: 1920, height: 1080 }, { width: 1366, height: 768 }, 
     const todayTile = dateTrigger('2026-11-12');
     for (const trigger of [todayTile.locator('time'), todayTile.locator('span').filter({ hasText: /^5건$/ }).last()]) {
       await trigger.click(); await peek().waitFor();
+      // The preview measures its available height in ResizeObserver after mounting.
+      await rows(peek()).nth(4).waitFor();
       assert.equal(await rows(peek()).count(), 5, 'date and count hit targets both expose every event for that day');
       assert.equal(await page.getByRole('dialog', { name: '일정 상세', exact: true }).count(), 0, 'a day-card hit target never edits a representative event directly');
       await page.keyboard.press('Escape'); await peek().waitFor({ state: 'hidden' });
@@ -549,12 +664,12 @@ const viewports = [{ width: 1920, height: 1080 }, { width: 1366, height: 768 }, 
     await page.getByRole('button', { name: '일정 공유', exact: true }).click();
     await page.getByRole('button', { name: '다음 달', exact: true }).click();
     await page.getByRole('heading', { name: /2026년\s*12월$/ }).waitFor();
-    await page.getByRole('button', { name: '홈', exact: true }).click();
+    await page.getByRole('navigation', { name: '포털 기능', exact: true }).getByRole('button', { name: '홈', exact: true }).click();
     await dashboard().waitFor();
     await dayPanel('tomorrow').getByRole('button', { name: '내일 일정 달력 보기', exact: true }).click();
     await page.getByRole('heading', { name: /2026년\s*11월$/ }).waitFor();
     await page.waitForFunction(() => /2026년\s*11월\s*13일\s*금요일/.test(document.querySelector('#selected-calendar-date-heading')?.textContent || ''));
-    await page.getByRole('button', { name: '홈', exact: true }).click();
+    await page.getByRole('navigation', { name: '포털 기능', exact: true }).getByRole('button', { name: '홈', exact: true }).click();
     await dashboard().waitFor();
     await settleLayout(viewports.at(-1));
     const todoButton = summaryTrigger('todo');
@@ -725,7 +840,8 @@ const viewports = [{ width: 1920, height: 1080 }, { width: 1366, height: 768 }, 
       'one static noninteractive category legend', 'all categories remain visible', 'all includes leave',
       'seven visible date tiles with only today and tomorrow orientation labels', 'event-level countdowns remain in weekly and selected-day previews', 'responsive three, two and one-row weekly tiles',
       'weekly carousel exposes every event in order and wraps without loss', 'hover, keyboard focus and open previews pause rotation',
-      'global pause, hidden documents and reduced motion stop automatic content changes', 'unmount cleans up rotating tiles',
+      'home weekly carousel has no redundant manual playback control', 'hidden documents and reduced motion stop automatic content changes', 'unmount cleans up rotating tiles',
+      'notice, todo and absence previews expose every overflow item and pause on reading or details', 'right absence count uses unique people and an explicit person unit',
       'six viewport sizes and mixed information fit', 'rapid crossings never flash a preview',
       'preview grows from its actual card and stays within viewport', 'pointer transfer into preview preserves it',
       'Escape suppresses reopening under the pointer', 'changing category keeps exactly one window', 'click pin and outside dismissal',

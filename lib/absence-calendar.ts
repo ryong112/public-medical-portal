@@ -63,6 +63,43 @@ export const collectAbsencePersonEntries = (schedules: readonly AbsencePersonSch
   return [...people.values()];
 };
 
+/** Headcount for the upcoming summary; monthly identity aggregation stays unchanged. */
+export const getUpcomingAbsenceHeadcount = (schedules: readonly AbsencePersonSchedule[], members: readonly AbsenceMember[] = []): { people: number; hasUnknown: boolean } => {
+  const entries = collectAbsencePersonEntries(schedules, members);
+  const identified = new Set(entries.filter((person) => person.key.startsWith('member:')).map((person) => person.key));
+  const rosterIdsByName = new Map<string, Set<string>>();
+  for (const member of members) {
+    const name = member.display_name.normalize('NFKC').trim();
+    const id = member.id.trim();
+    if (!name || !id) continue;
+    const ids = rosterIdsByName.get(name) ?? new Set<string>();
+    ids.add(id);
+    rosterIdsByName.set(name, ids);
+  }
+  let people = 0;
+  let hasUnknown = false;
+  for (const person of entries) {
+    // An authoritative member ID still represents a person when the roster or
+    // stored display name is unavailable. Only an ID-less placeholder is unknown.
+    if (person.key.startsWith('member:')) {
+      people += 1;
+      continue;
+    }
+    const name = person.label.normalize('NFKC').trim();
+    if (name === '이름 미상') {
+      hasUnknown = true;
+      continue;
+    }
+    const matchingIds = rosterIdsByName.get(name);
+    // Remove a compatibility-name duplicate only when the roster identifies
+    // exactly one possible member and that same ID is already in this result.
+    const matchingId = matchingIds?.size === 1 ? matchingIds.values().next().value : undefined;
+    if (matchingId && identified.has(`member:${matchingId}`)) continue;
+    people += 1;
+  }
+  return { people, hasUnknown };
+};
+
 /** Preserve legacy call sites while supporting photographed titles without names. */
 export const getAbsencePeople = (schedule: AbsencePersonSchedule, members: readonly AbsenceMember[] = []): string[] => getAbsencePersonEntries(schedule, members).map((person) => person.label);
 

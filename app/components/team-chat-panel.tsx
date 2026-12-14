@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useId, useMemo, useRef, useState, type KeyboardEvent, type PointerEvent } from 'react';
+import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type PointerEvent } from 'react';
 import { ArrowDown, AtSign, CalendarDays, Ellipsis, Grip, LoaderCircle, MessageCircle, Move, Pin, RotateCcw, Send, Trash2, X } from 'lucide-react';
 import ChatNoticeCard, { type TeamChatNotice } from '@/app/components/chat-notice-card';
 import ImportantScheduleFeed from '@/app/components/important-schedule-feed';
@@ -31,6 +31,8 @@ export interface TeamChatMessage {
 
 interface TeamChatPanelProps {
   messages: TeamChatMessage[];
+  loadFailed?: boolean;
+  onRetryLoad?: () => void;
   members: TeamChatMember[];
   currentUserId: string | null;
   currentMemberId?: string | null;
@@ -73,6 +75,8 @@ const rememberedDrafts = new Map<string, { text: string; recipients: TeamChatMem
 
 export default function TeamChatPanel({
   messages,
+  loadFailed,
+  onRetryLoad,
   members,
   currentUserId,
   currentMemberId,
@@ -277,36 +281,35 @@ export default function TeamChatPanel({
     return () => { liveDraftScope.current = ''; };
   }, [draftKey]);
 
-  useEffect(() => {
+  // Apply each incoming batch before the next scroll event. A deferred frame
+  // can mistake an already-displayed burst for arrivals after the user scrolls up.
+  useLayoutEffect(() => {
     if (tab !== 'chat') return;
-    const frame = requestAnimationFrame(() => {
-      const log = logRef.current;
-      if (!log) return;
-      const ids = new Set(sortedMessages.map((message) => message.id));
-      const previous = previousMessages.current;
-      previousMessages.current = ids;
-      const focusKey = focusedMessageId === null ? null : `${focusedMessageId}:${focusedMessageRequestId}`;
-      if (focusKey !== null && lastFocusedMessageRef.current !== focusKey) {
-        const message = log.querySelector<HTMLElement>(`[data-team-message-id="${focusedMessageId}"]`);
-        if (message) {
-          followingRef.current = false;
-          const offset = message.getBoundingClientRect().top - log.getBoundingClientRect().top;
-          log.scrollTop += offset - Math.max(0, (log.clientHeight - message.offsetHeight) / 2);
-          message.focus({ preventScroll: true });
-          lastFocusedMessageRef.current = focusKey;
-          return;
-        }
+    const log = logRef.current;
+    if (!log) return;
+    const ids = new Set(sortedMessages.map((message) => message.id));
+    const previous = previousMessages.current;
+    previousMessages.current = ids;
+    const focusKey = focusedMessageId === null ? null : `${focusedMessageId}:${focusedMessageRequestId}`;
+    if (focusKey !== null && lastFocusedMessageRef.current !== focusKey) {
+      const message = log.querySelector<HTMLElement>(`[data-team-message-id="${focusedMessageId}"]`);
+      if (message) {
+        followingRef.current = false;
+        const offset = message.getBoundingClientRect().top - log.getBoundingClientRect().top;
+        log.scrollTop += offset - Math.max(0, (log.clientHeight - message.offsetHeight) / 2);
+        message.focus({ preventScroll: true });
+        lastFocusedMessageRef.current = focusKey;
+        return;
       }
-      if (focusKey === null) lastFocusedMessageRef.current = null;
-      if (followingRef.current) {
-        log.scrollTop = log.scrollHeight;
-        setUnseenMessages(0);
-      } else if (previous) {
-        const newIds = [...ids].filter((id) => !previous.has(id)).length;
-        if (newIds) setUnseenMessages((count) => count + newIds);
-      }
-    });
-    return () => cancelAnimationFrame(frame);
+    }
+    if (focusKey === null) lastFocusedMessageRef.current = null;
+    if (followingRef.current) {
+      log.scrollTop = log.scrollHeight;
+      setUnseenMessages(0);
+    } else if (previous) {
+      const newIds = [...ids].filter((id) => !previous.has(id)).length;
+      if (newIds) setUnseenMessages((count) => count + newIds);
+    }
   }, [focusedMessageId, focusedMessageRequestId, sortedMessages, tab]);
 
   useEffect(() => {
@@ -493,12 +496,16 @@ export default function TeamChatPanel({
       {(noticeError || noticeActionError) && <div role="alert" className="flex max-h-16 shrink-0 items-start justify-between gap-2 overflow-y-auto border-b border-amber-200 bg-amber-50 px-4 py-2 text-xs text-amber-950"><span className="min-w-0 flex-1 break-words">{noticeActionError || noticeError}</span>{onRefreshNotice && <button type="button" disabled={noticeLocked} onClick={() => { setNoticeAction((current) => current.scope === noticeActionScope ? { ...current, error: '' } : current); onRefreshNotice(); }} className="shrink-0 rounded px-1 font-bold underline underline-offset-2 focus-visible:outline-2 focus-visible:outline-amber-600 disabled:opacity-40">다시 시도</button>}</div>}
 
       <div className="relative flex min-h-0 flex-1 flex-col">
+      {loadFailed && <div role="alert" className="flex shrink-0 items-center justify-between gap-2 bg-amber-50 px-4 py-3 text-xs text-amber-950">
+        대화를 새로 불러오지 못했습니다.
+        <button type="button" className="font-bold underline" onClick={onRetryLoad}>다시 시도</button>
+      </div>}
       <div ref={logRef} role="log" aria-label="정보공유방 메시지" aria-live="polite" aria-relevant="additions" onScroll={(event) => {
         const log = event.currentTarget;
         followingRef.current = log.scrollHeight - log.scrollTop - log.clientHeight <= 36;
         if (followingRef.current) setUnseenMessages(0);
       }} className="min-h-0 flex-1 overflow-y-auto overscroll-contain bg-[#e9eff6] px-3.5 py-4">
-        {!sortedMessages.length && <div className="flex min-h-36 flex-col items-center justify-center gap-2 text-center"><MessageCircle size={26} className="text-slate-300" /><p className="text-sm font-bold text-slate-500">아직 나눈 이야기가 없어요</p><p className="text-xs text-slate-400">첫 소식을 남겨 보세요.</p></div>}
+        {!sortedMessages.length && !loadFailed && <div className="flex min-h-36 flex-col items-center justify-center gap-2 text-center"><MessageCircle size={26} className="text-slate-300" /><p className="text-sm font-bold text-slate-500">아직 나눈 이야기가 없어요</p><p className="text-xs text-slate-400">첫 소식을 남겨 보세요.</p></div>}
         {sortedMessages.map((message, index) => {
           const date = messageDate(message.created_at);
           const dateKey = date ? dateKeyFormatter.format(date) : 'unknown';

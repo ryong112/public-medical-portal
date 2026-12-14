@@ -54,6 +54,66 @@ test('inactive selected IDs retain a single stored label and never infer an ID f
   assert.equal(legacy[0].key, 'name:김직원');
 });
 
+test('upcoming headcount counts people rather than absence entries or repeated dates', () => {
+  const schedules = [
+    leave(1, '2026-11-12', { attendee_member_ids: ['member-a', 'member-b'] }),
+    leave(2, '2026-11-13', { attendee_member_ids: ['member-a'] }),
+    leave(3, '2026-11-14', { attendee_member_ids: ['member-b'], absence_type: 'early_pm' }),
+    leave(4, '2026-11-15', { attendee_member_ids: ['member-a'] }),
+    leave(5, '2026-11-30', { attendee_member_ids: ['member-b'] }),
+  ];
+  const result = helpers.getUpcomingAbsenceHeadcount(schedules);
+  assert.equal(result.people, 2);
+  assert.equal(result.hasUnknown, false);
+});
+
+test('upcoming headcount excludes ID-less unknown labels but retains unknown member IDs', () => {
+  const unknown = leave(1, '2026-11-12', { title: '휴가' });
+  const normalizedUnknown = leave(2, '2026-11-13', { title: '휴가', attendee_names: ['이름　미상'] });
+  const onlyUnknown = helpers.getUpcomingAbsenceHeadcount([unknown, normalizedUnknown]);
+  assert.equal(onlyUnknown.people, 0);
+  assert.equal(onlyUnknown.hasUnknown, true);
+  const knownAndUnknown = helpers.getUpcomingAbsenceHeadcount([
+    unknown,
+    leave(3, '2026-11-14', { title: '휴가', attendee_member_ids: ['inactive-a', 'inactive-b'], attendee_names: ['이름 미상'] }),
+  ]);
+  assert.equal(knownAndUnknown.people, 2);
+  assert.equal(knownAndUnknown.hasUnknown, true);
+  const idOnly = helpers.getUpcomingAbsenceHeadcount([leave(4, '2026-11-15', { title: '휴가', attendee_member_ids: ['inactive-a'] })]);
+  assert.equal(idOnly.people, 1);
+  assert.equal(idOnly.hasUnknown, false);
+  const empty = helpers.getUpcomingAbsenceHeadcount([]);
+  assert.equal(empty.people, 0);
+  assert.equal(empty.hasUnknown, false);
+});
+
+test('upcoming headcount merges an exact NFKC legacy name only with its uniquely identified roster member', () => {
+  const schedules = [
+    leave(1, '2026-11-12', { attendee_member_ids: ['member-a'] }),
+    leave(2, '2026-11-13', { title: '휴가', attendee_names: ['Ａlice'] }),
+    leave(3, '2026-11-14', { title: '휴가', attendee_names: ['Alice'] }),
+  ];
+  const members = [{ id: 'member-a', display_name: 'Alice' }];
+  assert.equal(helpers.getUpcomingAbsenceHeadcount(schedules, members).people, 1);
+  assert.equal(helpers.getUpcomingAbsenceHeadcount(schedules, members).hasUnknown, false);
+  // The existing monthly/calendar aggregation must not acquire this new merge.
+  assert.equal(helpers.collectAbsencePersonEntries(schedules, members).length, 2);
+  assert.equal(helpers.getAbsencePersonEntries(schedules[1], members)[0].key, 'name:Alice');
+});
+
+test('upcoming headcount does not guess identities when the roster is absent, different or ambiguous', () => {
+  const identified = leave(1, '2026-11-12', { attendee_member_ids: ['member-a'] });
+  const legacy = leave(2, '2026-11-13', { title: '휴가', attendee_names: ['김민수'] });
+  assert.equal(helpers.getUpcomingAbsenceHeadcount([identified, legacy]).people, 2);
+  assert.equal(helpers.getUpcomingAbsenceHeadcount([identified, legacy], [{ id: 'member-b', display_name: '김민수' }]).people, 2);
+  const homonyms = [{ id: 'member-a', display_name: '김민수' }, { id: 'member-b', display_name: '김민수' }];
+  const bothIdentified = leave(3, '2026-11-14', { attendee_member_ids: ['member-a', 'member-b'] });
+  assert.equal(helpers.getUpcomingAbsenceHeadcount([bothIdentified], homonyms).people, 2);
+  assert.equal(helpers.getUpcomingAbsenceHeadcount([bothIdentified, legacy], homonyms).people, 3);
+  const initials = leave(4, '2026-11-15', { title: '휴가', attendee_names: ['ㄱㅁㅅ'] });
+  assert.equal(helpers.getUpcomingAbsenceHeadcount([identified, initials], [{ id: 'member-a', display_name: '김민수' }]).people, 2);
+});
+
 test('monthly absence board creates separate ID-keyed rows for a multi-participant cleaned title', () => {
   const Board = load('app/components/monthly-absence-board.tsx').default;
   const members = [{ id: 'member-a', display_name: '김민수', handle: 'minsu-a' }, { id: 'member-b', display_name: '김민수', handle: 'minsu-b' }];

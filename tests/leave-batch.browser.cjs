@@ -104,6 +104,16 @@ const token = `${Buffer.from('{"alg":"HS256","typ":"JWT"}').toString('base64url'
     await form().getByRole('button', { name: '조퇴', exact: true }).click();
     assert.equal(await form().getByRole('button', { name: '시간 미정', exact: true }).getAttribute('aria-pressed'), 'true', 'a fresh batch item retains its raw no-time mode outside annual leave');
     await form().getByRole('button', { name: '시작만', exact: true }).click();
+    const invalidStart = form().getByLabel('시작 시간 직접 입력', { exact: true });
+    await invalidStart.fill('1561');
+    await addAnother().click();
+    assert.equal(await form().locator('[data-leave-batch-select]').count(), 2);
+    await select(0).click();
+    assert.equal(await select(1).getAttribute('aria-pressed'), 'true');
+    await form().locator('button[type="submit"]').click();
+    assert.equal(await invalidStart.inputValue(), '1561');
+    assert.equal(await invalidStart.getAttribute('aria-invalid'), 'true');
+    assert.equal(writes.length, 1, 'invalid time blocks switching, adding and saving a leave batch');
     await form().getByLabel('시작 시간 직접 입력', { exact: true }).fill('1500');
     await form().getByLabel('시작 시간 직접 입력', { exact: true }).press('Tab');
     await select(0).click();

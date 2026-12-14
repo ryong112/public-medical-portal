@@ -213,6 +213,7 @@ export default function ScheduleFormModal({ date, initialSchedule, existingSched
   const [title, setTitle] = useState(() => initialAnnualLeave && initialSchedule ? stripHalfDayPrefix(initialSchedule.title) : initialSchedule?.title ?? '');
   const [leavePeopleChanged, setLeavePeopleChanged] = useState(false);
   const [timeMode, setTimeMode] = useState<TimeMode>(initialTimeMode);
+  const [timeDraftVersion, setTimeDraftVersion] = useState(0);
   const [startTime, setStartTime] = useState(initialSchedule?.start_time ?? defaults.start);
   const [endTime, setEndTime] = useState(initialSchedule?.end_time ?? defaults.end);
   const [isNotice, setIsNotice] = useState(initialSchedule?.is_notice ?? false);
@@ -347,6 +348,8 @@ export default function ScheduleFormModal({ date, initialSchedule, existingSched
   })();
 
   const loadDraft = (draft: ScheduleDraft) => {
+    // Restore or deletion may replace a draft at the same list index.
+    setTimeDraftVersion((version) => version + 1);
     const annual = isAnnualLeave(draft.schedule_type, draft.absence_type);
     const rawTitle = draft.manual_title ?? draft.title;
     setTitle(annual ? stripHalfDayPrefix(rawTitle) : rawTitle);
@@ -385,8 +388,17 @@ export default function ScheduleFormModal({ date, initialSchedule, existingSched
     setSavedDraft(null);
   };
 
+  // DirectTimeInput only publishes valid times. Don't carry a previous valid
+  // value into a save or another leave draft while a rejected edit is visible.
+  const focusInvalidTime = () => {
+    const input = dialogRef.current?.querySelector<HTMLInputElement>('input[data-direct-time][aria-invalid="true"]:enabled');
+    input?.focus();
+    return Boolean(input);
+  };
+
   const addLeaveDraft = () => {
     if (initialSchedule || copyMode || isSaving || scheduleType !== 'leave' || (batchDrafts?.length ?? 1) >= MAX_LEAVE_BATCH_ENTRIES) return;
+    if (focusInvalidTime()) return;
     const entryError = getLeaveDraftError(currentDraft);
     if (entryError) { setError(entryError); return; }
     const next: ScheduleDraft = {
@@ -402,12 +414,14 @@ export default function ScheduleFormModal({ date, initialSchedule, existingSched
 
   const selectLeaveDraft = (index: number) => {
     if (!leaveBatch || !batchDrafts?.[index] || index === leaveBatch.activeIndex || isSaving) return;
+    if (focusInvalidTime()) return;
     setLeaveBatch({ activeIndex: index, drafts: batchDrafts });
     loadDraft(batchDrafts[index]);
   };
 
   const removeLeaveDraft = (index: number) => {
     if (!leaveBatch || !batchDrafts?.[index] || isSaving) return;
+    if (index !== leaveBatch.activeIndex && focusInvalidTime()) return;
     const drafts = batchDrafts.filter((_, draftIndex) => draftIndex !== index);
     const activeIndex = Math.min(leaveBatch.activeIndex - Number(index < leaveBatch.activeIndex), drafts.length - 1);
     setLeaveBatch(drafts.length > 1 ? { activeIndex, drafts } : null);
@@ -435,7 +449,7 @@ export default function ScheduleFormModal({ date, initialSchedule, existingSched
 
   const handleSubmit = async (event: React.FormEvent) => {
     event.preventDefault();
-    if (isSaving) return;
+    if (isSaving || focusInvalidTime()) return;
     if (batchDrafts) {
       for (const [index, draft] of batchDrafts.entries()) {
         const entryError = getLeaveDraftError(draft);
@@ -669,7 +683,7 @@ export default function ScheduleFormModal({ date, initialSchedule, existingSched
             )}
           </fieldset>
 
-          <fieldset className="min-w-0 rounded-xl bg-slate-50 p-2.5 sm:p-3">
+          <fieldset key={timeDraftVersion} className="min-w-0 rounded-xl bg-slate-50 p-2.5 sm:p-3">
             <legend className="sr-only">일정 시간</legend>
             <p className="mb-2 flex items-center gap-2 text-sm font-bold text-slate-700"><Clock3 size={16} />일정 시간</p>
             {annualLeave ? (

@@ -22,7 +22,7 @@ const token = `${Buffer.from('{"alg":"HS256","typ":"JWT"}').toString('base64url'
     if (url.pathname.endsWith('/get_device_access_status')) return reply({ status: 'approved', user_id: userId, is_admin: false });
     if (url.pathname.endsWith('/list_team_members')) return reply(members);
     if (url.pathname.endsWith('/get_my_team_member')) return reply(members[0]);
-    if (url.pathname.endsWith('/list_my_team_notifications')) return reply([]);
+    if (url.pathname.endsWith('/list_my_team_notifications') || url.pathname.endsWith('/rpc/list_important_schedules')) return reply([]);
     if (url.pathname.endsWith('/team_responsibility_available')) return reply(true);
     if (url.pathname.startsWith('/rest/v1/')) {
       if (request.method() !== 'GET') { writes.push({ path: url.pathname, method: request.method() }); return reply({ message: 'Unexpected mocked write rejected' }, 403); }

@@ -38,7 +38,14 @@ const notice = event(10, '11월 부서 운영자료 제출 안내', { date: '202
       const reply = (body, status = 200) => route.fulfill({ status, contentType: 'application/json', body: JSON.stringify(body) });
       if (url.pathname.startsWith('/auth/v1/')) return reply({ access_token: token, refresh_token: 'local-refresh', token_type: 'bearer', expires_in: 3600, expires_at: 2100000000, user: { id: userId, aud: 'authenticated', role: 'authenticated', is_anonymous: true, created_at: '2026-11-01T00:00:00Z' } });
       if (url.pathname.endsWith('/get_device_access_status')) return reply({ status: 'approved', user_id: userId, is_admin: isAdmin });
-      if (url.pathname.endsWith('/list_device_access')) return reply([]);
+      if (request.method() === 'POST' && url.pathname.startsWith('/rest/v1/rpc/')) {
+        const rpc = url.pathname.slice('/rest/v1/rpc/'.length);
+        if (isAdmin && ['list_device_access', 'list_team_member_devices'].includes(rpc)) return reply([]);
+        if (['list_team_members', 'list_my_team_notifications', 'list_important_schedules'].includes(rpc)) return reply([]);
+        if (rpc === 'get_my_team_member') return reply(null);
+        if (rpc === 'team_responsibility_available') return reply(true);
+        if (rpc === 'get_team_chat_notice_state') return reply({ notice: null, collapsed: false, hidden: false });
+      }
       if (url.pathname.startsWith('/rest/v1/')) {
         if (request.method() !== 'GET') {
           unexpectedWrites.push(`${request.method()} ${url.pathname}`);
@@ -69,6 +76,7 @@ const notice = event(10, '11월 부서 운영자료 제출 안내', { date: '202
     await page.goto(baseUrl);
     await page.locator('[data-dashboard-root]').waitFor();
     await page.getByRole('button', { name: '📁 공유자료', exact: true }).waitFor({ state: 'attached' });
+    await page.locator('header').first().getByRole('button', { name: '개인 알림', exact: true }).waitFor();
     await page.evaluate(() => document.fonts.ready);
     return { page, context, state };
   };
@@ -127,11 +135,14 @@ const notice = event(10, '11월 부서 운영자료 제출 안내', { date: '202
     assert.equal(await internal().getByRole('button', { name: '홈', exact: true }).getAttribute('aria-pressed'), 'true');
     assert.equal(await internal().locator('[aria-pressed="true"]').count(), 1);
     await internal().getByRole('button', { name: '정보공유방', exact: true }).click();
-    await page.getByPlaceholder('메시지 입력...').waitFor();
+    const chat = page.getByRole('dialog', { name: '정보공유방', exact: true });
+    await chat.getByRole('textbox', { name: '공유방 메시지 작성', exact: true }).waitFor();
+    await chat.getByRole('log', { name: '정보공유방 메시지', exact: true }).getByText('운영자료 확인 부탁드립니다.', { exact: true }).waitFor();
     assert.equal(await internal().getByRole('button', { name: '정보공유방', exact: true }).getAttribute('aria-pressed'), 'true');
     assert.equal(await internal().locator('[aria-pressed="true"]').count(), 1, 'Only chat is accented while chat is open');
     assert.equal(await internal().getByText('읽지 않은 메시지 있음', { exact: true }).count(), 0);
     await internal().getByRole('button', { name: '정보공유방', exact: true }).click();
+    await chat.waitFor({ state: 'hidden' });
     await internal().getByRole('button', { name: '홈', exact: true }).click();
     await page.locator('[data-dashboard-root]').waitFor();
     await internal().getByRole('button', { name: '손)일정확인', exact: true }).click();
@@ -171,7 +182,7 @@ const notice = event(10, '11월 부서 운영자료 제출 안내', { date: '202
     await adminSummary.click();
     await header().getByRole('heading', { name: '공공의료지원과 문서함', exact: true }).click();
     assert.equal(await adminDetails.getAttribute('open'), null, 'Outside click closes admin menu');
-    for (const [name, heading] of [['변경 이력', '변경 이력'], ['승인 기기 관리', '승인 기기 관리'], ['연도 문서 정리', '2026년 회의 문서 정리']]) {
+    for (const [name, heading] of [['변경 이력', '변경 이력'], ['승인 기기 관리', '기기·팀원 관리'], ['연도 문서 정리', '2026년 회의 문서 정리']]) {
       await adminSummary.click();
       await adminDetails.getByRole('button', { name, exact: true }).click();
       await page.getByRole('heading', { name: heading, exact: true }).waitFor();
