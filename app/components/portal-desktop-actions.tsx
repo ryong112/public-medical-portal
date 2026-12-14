@@ -1,5 +1,7 @@
 'use client';
 
+import { ScheduleCount } from './new-schedule-list';
+
 import { useEffect, useRef, type ReactNode } from 'react';
 import {
   ArrowUpRight,
@@ -33,13 +35,13 @@ export interface PortalDesktopActionsProps {
   isAdmin: boolean;
   isChatOpen: boolean;
   hasUnread: boolean;
-  hasNewSchedule: boolean;
+  newScheduleCount: number;
   notificationControl?: ReactNode;
 }
 
 const focusClass = 'focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sky-300';
 const utilityClass = `flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-slate-400 transition-colors hover:bg-white/10 hover:text-white ${focusClass}`;
-const externalClass = `flex h-9 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-xl border border-emerald-300/20 bg-emerald-400/[0.04] px-2.5 text-xs font-semibold text-emerald-100/85 transition-colors hover:border-emerald-300/40 hover:bg-emerald-400/10 hover:text-emerald-100 2xl:px-3 ${focusClass}`;
+const externalClass = `flex h-9 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-xl border border-emerald-300/20 bg-emerald-400/10 px-2.5 text-sm font-bold text-emerald-100 transition-colors hover:border-emerald-300/40 hover:bg-emerald-400/10 hover:text-emerald-100 2xl:px-3 ${focusClass}`;
 const adminActionClass = `flex min-h-10 w-full items-center gap-2.5 rounded-lg px-3 py-2 text-left text-xs font-semibold text-slate-200 transition-colors hover:bg-white/10 hover:text-white ${focusClass}`;
 
 export default function PortalDesktopActions(props: PortalDesktopActionsProps) {
@@ -70,7 +72,7 @@ export default function PortalDesktopActions(props: PortalDesktopActionsProps) {
     action();
   };
   const navigationClass = (selected: boolean) =>
-    `relative flex h-9 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-xl border px-2.5 text-xs font-semibold transition-colors 2xl:px-3 ${focusClass} ${selected
+    `relative flex h-9 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-xl border px-2.5 text-sm font-bold transition-colors 2xl:px-3 ${focusClass} ${selected
       ? 'border-sky-300/35 bg-sky-300/15 text-sky-100'
       : 'border-white/10 bg-white/[0.025] text-slate-300 hover:border-white/20 hover:bg-white/[0.07] hover:text-white'}`;
   const calendarSelected = props.currentView === 'calendar';
@@ -120,16 +122,14 @@ export default function PortalDesktopActions(props: PortalDesktopActionsProps) {
           type="button"
           aria-label={calendarSelected ? '홈' : '일정 공유'}
           aria-pressed={calendarSelected && !props.isChatOpen}
+          aria-describedby={!calendarSelected && props.newScheduleCount ? 'new-schedule-count-desktop' : undefined}
+          title={!calendarSelected && props.newScheduleCount ? `새 일정 ${props.newScheduleCount}건 · 달력에서 모아보기` : undefined}
           onClick={() => props.onView(calendarSelected ? 'dashboard' : 'calendar')}
           className={navigationClass(calendarSelected && !props.isChatOpen)}
         >
           {calendarSelected ? <LayoutDashboard size={14} aria-hidden="true" /> : <CalendarDays size={14} aria-hidden="true" />}
           <span>{calendarSelected ? '홈' : '일정 공유'}</span>
-          {props.hasNewSchedule && !calendarSelected && (
-            <span className="absolute right-1.5 top-1.5 h-1.5 w-1.5 rounded-full bg-amber-300 ring-2 ring-[#1A1C1E]">
-              <span className="sr-only">새 일정 있음</span>
-            </span>
-          )}
+          {!calendarSelected && <ScheduleCount id="new-schedule-count-desktop" count={props.newScheduleCount} />}
         </button>
         <button
           type="button"

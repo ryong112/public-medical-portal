@@ -38,6 +38,7 @@ const holdMark = (state) => { state.holdNextMark = true; return new Promise((res
         const rpc = url.pathname.split('/').at(-1);
         if (['list_team_members', 'get_my_team_member', 'list_my_team_notifications'].includes(rpc) && !state.capable) return reply({ code: 'PGRST202', message: `Function ${rpc} is unavailable in the old schema` }, 404);
         if (rpc === 'list_team_members') return reply(members);
+        if (rpc === 'list_important_schedules') return reply([]);
         if (rpc === 'team_responsibility_available') return reply(false);
         if (rpc === 'get_team_chat_notice_state') return reply({ code: 'PGRST202', message: 'Chat notice capability unavailable in this fixture' }, 404);
         if (rpc === 'get_my_team_member') return reply(state.currentMember);
@@ -199,7 +200,7 @@ const holdMark = (state) => { state.holdNextMark = true; return new Promise((res
     const chat = page.getByRole('dialog', { name: '정보공유방', exact: true });
     const originalMessage = chat.locator('[data-team-message-id="51"]');
     await originalMessage.waitFor();
-    assert.match(await originalMessage.getAttribute('class'), /ring-amber-200/, 'mention notification highlights its original message');
+    assert.match(await originalMessage.getAttribute('class'), /\bring-2 ring-amber-300\b/, 'mention notification highlights its original message');
     const targetBox = await originalMessage.boundingBox(), logBox = await chat.getByRole('log').boundingBox();
     assert.ok(targetBox.y >= logBox.y - 1 && targetBox.y + targetBox.height <= logBox.y + logBox.height + 1, 'original mentioned message scrolls inside the visible log');
     await chat.getByRole('button', { name: '정보공유방 닫기', exact: true }).click();

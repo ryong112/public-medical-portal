@@ -17,6 +17,8 @@ import YearlyDocumentCleanupModal, { type YearlyCleanupCategory, type YearlyClea
 import { attachRecurrenceMetadata, createRecurrenceGroupId, isRecurringSchedule, type RecurrenceOccurrenceFields, type RecurrenceScope } from '@/lib/schedule-recurrence';
 import { compareCalendarDaySchedules, getScheduleCategory, scheduleCategoryOrder, scheduleCategoryStyles } from '@/lib/schedule-category';
 import { findDuplicateSchedules, getSchedulePeople, scheduleMatchesPerson, type WorkflowSchedule } from '@/lib/schedule-workflow';
+import { useUnreadSchedules } from '@/lib/use-unread-schedules';
+import NewScheduleList from '@/app/components/new-schedule-list';
 import PortalMobileActions from '@/app/components/portal-mobile-actions';
 import PortalDesktopActions from '@/app/components/portal-desktop-actions';
 import WeeklySchedulePrint from '@/app/components/weekly-schedule-print';
@@ -159,7 +161,6 @@ export default function IntegratedPortal() {
   const chatNotice = useTeamChatNotice(isAuthenticated && isChatOpen, team.member ? `member:${team.member.id}` : myId ? `user:${myId}` : '');
   
   const [lastReadChat, setLastReadChat] = useState(() => readSeenId('last_seen_chat_id'));
-  const [lastReadSchedule, setLastReadSchedule] = useState(() => readSeenId('last_seen_schedule_id'));
 
   // [신규 추가] 공지사항 관련 상태 관리
   const [noticeIndex, setNoticeIndex] = useState(0);
@@ -302,7 +303,7 @@ export default function IntegratedPortal() {
     usePortalList(loadDocuments, '문서 목록을 갱신하지 못했습니다.');
   const { rows: categories, setRows: setCategories, refresh: fetchCategories, cancel: cancelCategories, error: folderError, loading: categoriesLoading } =
     usePortalList(loadCategories, '분류 목록을 갱신하지 못했습니다.');
-  const { rows: schedules, setRows: setSchedules, refresh: fetchSchedules, cancel: cancelSchedules, error: scheduleLoadError } =
+  const { rows: schedules, setRows: setSchedules, refresh: fetchSchedules, cancel: cancelSchedules, loading: schedulesLoading, error: scheduleLoadError } =
     usePortalList(loadSchedules, '일정을 새로 불러오지 못했습니다. 연결 상태를 확인한 뒤 다시 시도해 주세요.');
   const selectedCategory = categories.find((category) => category.id === selectedCategoryId)?.name ?? '전체';
   const documentError = [fileError, folderError].filter(Boolean).join(' ');
@@ -329,10 +330,13 @@ export default function IntegratedPortal() {
   }, [chatReconciler]);
 
   const latestChat = useMemo(() => messages.reduce((max, item) => Math.max(max, item.id), 0), [messages]);
-  const latestSchedule = useMemo(() => schedules.reduce((max, item) => Math.max(max, item.id), 0), [schedules]);
+  const { unread, unreadIds, markRead } = useUnreadSchedules(schedules, isAuthenticated && !schedulesLoading && !scheduleLoadError);
+  const showScheduleDetail = (schedule: PortalSchedule) => {
+    setSelectedSchedule(schedule);
+    markRead([schedule.id]);
+  };
   const viewingChat = isChatOpen && shareRoomTab === 'chat';
   const hasUnread = !viewingChat && latestChat > lastReadChat;
-  const hasNewSchedule = viewMode !== 'calendar' && latestSchedule > lastReadSchedule;
   useEffect(() => {
     if (!viewingChat || latestChat <= lastReadChat) return;
     const frame = window.requestAnimationFrame(() => {
@@ -341,15 +345,6 @@ export default function IntegratedPortal() {
     });
     return () => window.cancelAnimationFrame(frame);
   }, [latestChat, lastReadChat, viewingChat]);
-  useEffect(() => {
-    if (viewMode !== 'calendar' || latestSchedule <= lastReadSchedule) return;
-    const frame = window.requestAnimationFrame(() => {
-      setLastReadSchedule(latestSchedule);
-      try { localStorage.setItem('last_seen_schedule_id', String(latestSchedule)); } catch { /* Session only. */ }
-    });
-    return () => window.cancelAnimationFrame(frame);
-  }, [latestSchedule, lastReadSchedule, viewMode]);
-
   const activeNotices = useMemo(() => schedules
     .filter(s => s.is_notice && (s.end_date && s.end_date >= s.date ? s.end_date : s.date) >= todayStr)
     .sort((a, b) => a.date.localeCompare(b.date)), [schedules, todayStr]);
@@ -812,7 +807,7 @@ export default function IntegratedPortal() {
     const result = await supabase.from('schedules').select('*').eq('id', id).maybeSingle();
     if (result.error) throw new Error('일정을 불러오지 못했습니다. 잠시 후 다시 확인해 주세요.');
     if (!result.data || result.data.recurrence_status === 'cancelled') return false;
-    setSelectedSchedule(result.data);
+    showScheduleDetail(result.data);
     return true;
   };
 
@@ -1139,7 +1134,7 @@ export default function IntegratedPortal() {
 
   const openListedSchedule = ({ id }: { id: number | string }) => {
     const schedule = schedules.find((entry) => String(entry.id) === String(id));
-    if (schedule) setSelectedSchedule(schedule);
+    if (schedule) showScheduleDetail(schedule);
   };
 
   const onToggleScheduleComplete = async ({ id }: { id: number }) => {
@@ -1283,9 +1278,22 @@ export default function IntegratedPortal() {
     return <DeviceAccessGate onApproved={handleDeviceApproved} />;
   }
 
+  const scheduleScope = (
+    <div className="flex min-w-0 shrink-0 items-center justify-between gap-2 sm:gap-4" data-schedule-scope>
+      <div className="flex shrink-0 items-center gap-0.5 rounded-[10px] bg-slate-200/90 p-0.5" aria-label="일정 표시 범위">
+        <button aria-pressed={!showMySchedules} onClick={() => setShowMySchedules(false)} className={`min-h-8 whitespace-nowrap rounded-lg px-2 text-[13px] font-bold sm:px-3 sm:text-sm ${!showMySchedules ? 'bg-white text-blue-800 shadow-sm' : 'text-slate-600 hover:bg-slate-200'}`}>전체 일정</button>
+        <button aria-pressed={showMySchedules} disabled={!metadataAvailable || !effectiveScheduleName.trim()} onClick={() => setShowMySchedules(true)} className={`min-h-8 whitespace-nowrap rounded-lg px-2 text-[13px] font-bold sm:px-3 sm:text-sm disabled:cursor-not-allowed disabled:opacity-50 ${showMySchedules ? 'bg-blue-600 text-white' : 'text-slate-600 hover:bg-slate-200'}`}>내 일정만</button>
+      </div>
+      {team.available && team.member ? <span aria-label="내 팀원 프로필" title={`@${team.member.handle}`} className="min-w-0 truncate rounded-lg px-2 py-1 text-xs font-semibold text-slate-600">{team.member.display_name}<span className="ml-1 hidden text-slate-500 sm:inline">@{team.member.handle}</span></span> : <label className="flex min-w-0 items-center gap-1 whitespace-nowrap text-xs font-bold text-slate-600">내 이름
+        <input aria-label="내 일정 기준 이름" title="담당자 또는 참석자에 이 이름이 있는 일정만 표시합니다. 접근 권한 설정이 아닙니다." list="portal-schedule-people" maxLength={100} disabled={!metadataAvailable} value={myScheduleName} onChange={(event) => { setMyScheduleName(event.target.value); if (!event.target.value.trim()) setShowMySchedules(false); try { localStorage.setItem('portal-schedule-person', event.target.value); } catch { /* Optional preference only. */ } }} placeholder="이름" className="min-h-8 min-w-0 w-20 rounded-lg border border-slate-300 bg-white px-2 text-sm text-slate-900 disabled:bg-slate-100 sm:w-28" />
+      </label>}
+      <datalist id="portal-schedule-people">{schedulePeople.map((name) => <option key={name} value={name} />)}</datalist>
+    </div>
+  );
+
   return (
     <div className="flex h-dvh flex-col overflow-hidden bg-[#F0F2F5] font-sans text-[#2C3E50]">
-      <header className={`z-[60] flex items-center justify-between gap-2 border-b border-white/5 bg-[#10213b] text-white shadow-sm sm:px-4 lg:px-6 xl:px-8 xl:py-4 ${viewMode === 'external_calendar' ? 'px-2 py-2 sm:py-3' : viewMode === 'dashboard' ? 'px-3 py-2' : 'px-3 py-3'}`}>
+      <header className={`z-[60] flex items-center justify-between gap-2 border-b border-white/5 bg-[#10213b] text-white shadow-sm sm:px-4 lg:px-6 xl:px-5 xl:py-2.5 ${viewMode === 'external_calendar' ? 'px-2 py-2 sm:py-3' : viewMode === 'dashboard' ? 'px-3 py-2' : 'px-3 py-3'}`}>
         <div className="flex min-w-0 items-center gap-2 md:gap-3 overflow-hidden">
           <button aria-label="분류 메뉴" aria-expanded={isMobileSidebarOpen} onClick={() => setIsMobileSidebarOpen(!isMobileSidebarOpen)} className="shrink-0 rounded-lg p-1.5 transition-colors hover:bg-white/10 xl:hidden"><Menu size={22}/></button>
           <span className="hidden size-9 shrink-0 items-center justify-center rounded-xl bg-blue-600 text-white sm:flex"><FolderOpen size={21} /></span>
@@ -1348,10 +1356,10 @@ export default function IntegratedPortal() {
           isAdmin={isDeviceAdmin}
           isChatOpen={isChatOpen}
           hasUnread={hasUnread || importantSchedules.unreadCount > 0}
-          hasNewSchedule={hasNewSchedule}
+          newScheduleCount={unread.length}
           notificationControl={notificationControl}
         />
-        <PortalMobileActions view={viewMode} onView={setViewMode} onChat={() => openShareRoom(shareRoomTab)} onSearch={() => setIsCommandPaletteOpen(true)} onQuickAdd={() => setIsQuickScheduleOpen(true)} onKiosk={openKioskWindow} onHistory={() => void openActivityHistory()} onDevices={() => setIsDeviceManagerOpen(true)} onCleanup={() => setIsYearlyCleanupOpen(true)} onExit={handlePortalExit} isAdmin={isDeviceAdmin} notificationControl={notificationControl} />
+        <PortalMobileActions newScheduleCount={unread.length} view={viewMode} onView={setViewMode} onChat={() => openShareRoom(shareRoomTab)} onSearch={() => setIsCommandPaletteOpen(true)} onQuickAdd={() => setIsQuickScheduleOpen(true)} onKiosk={openKioskWindow} onHistory={() => void openActivityHistory()} onDevices={() => setIsDeviceManagerOpen(true)} onCleanup={() => setIsYearlyCleanupOpen(true)} onExit={handlePortalExit} isAdmin={isDeviceAdmin} notificationControl={notificationControl} />
       </header>
 
       <main className="flex-1 flex overflow-hidden relative">
@@ -1382,25 +1390,34 @@ export default function IntegratedPortal() {
         <section
           onDragOver={(event) => { if (event.dataTransfer.types.includes('Files')) event.preventDefault(); }}
           onDrop={(event) => event.preventDefault()}
-          className={`relative flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden ${viewMode === 'files' ? 'bg-[#f5f8fc]' : 'bg-white'}`}
+          className={`relative flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden ${viewMode === 'dashboard' ? 'bg-[#eff3fa]' : viewMode === 'files' ? 'bg-[#f5f8fc]' : 'bg-white'}`}
         >
-          <div className={`flex w-full min-h-0 min-w-0 flex-1 flex-col overflow-hidden ${viewMode === 'calendar' ? 'mr-auto max-w-[1600px] p-2 sm:p-3 lg:p-4' : viewMode === 'external_calendar' ? 'mx-auto max-w-[1600px] p-0 sm:p-3 lg:p-4' : viewMode === 'dashboard' ? 'p-2 sm:p-3' : 'mx-auto max-w-[1560px] p-3 sm:p-5 lg:px-8 lg:py-6'}`}>
+          <div className={`flex w-full min-h-0 min-w-0 flex-1 flex-col overflow-hidden ${viewMode === 'calendar' ? 'mr-auto max-w-[1600px] p-2 sm:p-3 lg:p-4' : viewMode === 'external_calendar' ? 'mx-auto max-w-[1600px] p-0 sm:p-3 lg:p-4' : viewMode === 'dashboard' ? 'p-2 sm:p-3 xl:px-5 xl:py-3' : 'mx-auto max-w-[1560px] p-3 sm:p-5 lg:px-8 lg:py-6'}`}>
 
-            {(viewMode === 'dashboard' || viewMode === 'calendar') && <div className="mb-2 flex shrink-0 items-center justify-between gap-1 rounded-xl border border-slate-200 bg-slate-50 px-2 py-1" data-schedule-scope>
-              <div className="flex items-center gap-1" aria-label="일정 표시 범위">
-                <button aria-pressed={!showMySchedules} onClick={() => setShowMySchedules(false)} className={`min-h-8 whitespace-nowrap rounded-lg px-2 text-xs font-bold ${!showMySchedules ? 'bg-slate-900 text-white' : 'text-slate-600 hover:bg-slate-200'}`}>전체 일정</button>
-                <button aria-pressed={showMySchedules} disabled={!metadataAvailable || !effectiveScheduleName.trim()} onClick={() => setShowMySchedules(true)} className={`min-h-8 whitespace-nowrap rounded-lg px-2 text-xs font-bold disabled:cursor-not-allowed disabled:opacity-50 ${showMySchedules ? 'bg-blue-600 text-white' : 'text-slate-600 hover:bg-slate-200'}`}>내 일정만</button>
+            {viewMode === 'calendar' && (
+              <div className="mb-2 flex shrink-0 flex-col gap-2 lg:flex-row lg:items-center lg:justify-between lg:gap-5">
+                {scheduleScope}
+                <NewScheduleList
+                  unread={unread}
+                  typeLabel={getCalendarScheduleTypeLabel}
+                  onReadAll={() => markRead(unread.map((item) => item.id))}
+                  onOpen={(item) => {
+                    if (visibleSchedules.includes(item)) {
+                      setCurrentMonth(new Date(`${item.date}T12:00:00`));
+                      setSelectedCalendarDate(item.date);
+                    }
+                    showScheduleDetail(item);
+                  }}
+                />
               </div>
-              {team.available && team.member ? <span aria-label="내 팀원 프로필" title={`@${team.member.handle}`} className="min-w-0 truncate rounded-lg px-2 py-1 text-xs font-semibold text-slate-600">{team.member.display_name}<span className="ml-1 hidden text-slate-400 sm:inline">@{team.member.handle}</span></span> : <label className="flex min-w-0 items-center gap-1 whitespace-nowrap text-xs font-bold text-slate-600">내 이름
-                <input aria-label="내 일정 기준 이름" title="담당자 또는 참석자에 이 이름이 있는 일정만 표시합니다. 접근 권한 설정이 아닙니다." list="portal-schedule-people" maxLength={100} disabled={!metadataAvailable} value={myScheduleName} onChange={(event) => { setMyScheduleName(event.target.value); if (!event.target.value.trim()) setShowMySchedules(false); try { localStorage.setItem('portal-schedule-person', event.target.value); } catch { /* Optional preference only. */ } }} placeholder="이름" className="min-h-8 w-20 rounded-lg border border-slate-300 bg-white px-2 text-sm text-slate-900 disabled:bg-slate-100 sm:w-28" />
-              </label>}
-              <datalist id="portal-schedule-people">{schedulePeople.map((name) => <option key={name} value={name} />)}</datalist>
-            </div>}
+            )}
             {scheduleLoadError && <div role="alert" className="mb-2 flex shrink-0 items-center justify-between gap-2 rounded-xl bg-amber-50 p-3 text-xs text-amber-900"><span>{scheduleLoadError}</span><button onClick={() => void fetchSchedules()} className="shrink-0 rounded-lg bg-white px-3 py-2 font-bold">다시 시도</button></div>}
             <div className={`flex-1 flex flex-col min-h-0 ${viewMode === 'calendar' ? 'overflow-y-auto xl:overflow-hidden' : 'overflow-hidden'}`}>
               
               {viewMode === 'dashboard' ? (
                 <SharedDashboard
+                  scopeControl={scheduleScope}
+                  onAddSchedule={onAddSchedule}
                   schedules={visibleSchedules}
                   teamSchedules={schedules}
                   members={team.members}
@@ -1442,7 +1459,7 @@ export default function IntegratedPortal() {
                 </div>
 
               ) : viewMode === 'calendar' ? (
-                <div className="flex min-h-full w-full flex-col pb-3 sm:pb-4 lg:pb-5 xl:min-h-0 xl:flex-1">
+                <div className="flex w-full shrink-0 flex-col pb-3 sm:pb-4 lg:pb-5 xl:min-h-0 xl:flex-1">
                   <div className="mb-2 grid shrink-0 grid-cols-[minmax(0,1fr)_auto] items-end gap-2 sm:mb-3 sm:flex sm:flex-wrap sm:items-center sm:gap-4 md:gap-5">
                     <div className="min-w-0 sm:flex sm:items-center sm:gap-4">
                       <div className="min-w-0">
@@ -1469,7 +1486,7 @@ export default function IntegratedPortal() {
                     ))}
                   </div>
 
-                  <div className="grid min-h-0 flex-1 gap-3 xl:grid-cols-[minmax(0,1fr)_300px] 2xl:grid-cols-[minmax(0,1fr)_360px]">
+                  <div className="grid gap-3 xl:min-h-0 xl:flex-1 xl:grid-cols-[minmax(0,1fr)_300px] 2xl:grid-cols-[minmax(0,1fr)_360px]">
                     <div className="min-w-0 rounded-[16px] xl:overflow-hidden xl:rounded-[28px]">
                       <div className="flex min-h-[410px] min-w-0 flex-col overflow-hidden rounded-[16px] border border-slate-200 bg-slate-200 shadow-xl sm:min-h-[560px] xl:h-full xl:min-h-0 xl:rounded-[28px]">
                         <div className="grid shrink-0 grid-cols-7 border-b border-slate-200 bg-slate-50">
@@ -1489,6 +1506,7 @@ export default function IntegratedPortal() {
                             const day = i + 1;
                             const dateStr = `${currentMonth.getFullYear()}-${String(currentMonth.getMonth() + 1).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
                             const daySchedules = getCalendarSchedulesForDate(dateStr);
+                            const newCount = daySchedules.filter((schedule) => unreadIds.has(schedule.id)).length;
                             const visibleLimit = 3;
                             const visibleSchedules = daySchedules.slice(0, visibleLimit);
                             const hiddenScheduleCount = Math.max(0, daySchedules.length - visibleSchedules.length);
@@ -1504,6 +1522,8 @@ export default function IntegratedPortal() {
                                 tabIndex={0}
                                 aria-label={`${currentMonth.getMonth() + 1}월 ${day}일, 일정 ${daySchedules.length}건`}
                                 aria-pressed={isSelectedDay}
+                                aria-describedby={newCount ? `schedule-news-${dateStr}` : undefined}
+                                data-new-day-count={newCount || undefined}
                                 onClick={() => setSelectedCalendarDate(dateStr)}
                                 onKeyDown={(event) => {
                                   if (event.currentTarget !== event.target || !['Enter', ' '].includes(event.key)) return;
@@ -1519,10 +1539,16 @@ export default function IntegratedPortal() {
                                 className={`group relative flex min-h-0 cursor-pointer flex-col border-b border-r border-slate-100 p-1 outline-none transition-all hover:bg-blue-50/50 focus-visible:z-20 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-blue-500 ${isToday ? 'z-10 bg-blue-50/80 ring-2 ring-inset ring-blue-500' : isSelectedDay ? 'z-[9] bg-sky-50/70 ring-2 ring-inset ring-sky-300' : isHoliday ? 'bg-red-50/25' : 'bg-white'}`}
                               >
                                 <div className="mb-1 flex shrink-0 items-start justify-between gap-0.5 sm:gap-1">
-                                  <div className="flex min-w-0 items-center gap-1 sm:gap-1.5">
+                                  <div className="flex min-w-0 items-center gap-0.5 2xl:gap-1">
                                     <span data-calendar-day-number={dateStr} className={`flex h-5 min-w-5 shrink-0 items-center justify-center rounded-md px-0.5 text-[10px] font-black sm:h-6 sm:min-w-6 sm:rounded-lg sm:px-1 sm:text-xs md:h-7 md:min-w-7 md:text-sm ${isToday ? 'bg-blue-600 text-white shadow-md' : isHoliday ? 'bg-red-50 text-red-600' : weekday === 0 ? 'text-red-500' : weekday === 6 ? 'text-blue-500' : 'text-slate-800'}`}>{day}</span>
-                                    {daySchedules.length > 0 && <span className={`shrink-0 whitespace-nowrap rounded-md px-1 py-0.5 text-[8px] font-black tabular-nums md:text-[9px] ${isToday ? 'bg-blue-100 text-blue-700' : 'bg-slate-100 text-slate-500'}`}>{daySchedules.length}건</span>}
-                                    {isToday && <span className="hidden shrink-0 whitespace-nowrap rounded-md bg-blue-100 px-1 py-0.5 text-[8px] font-black text-blue-700 sm:inline md:text-[9px]">오늘</span>}
+                                    {daySchedules.length > 0 && <span className={`shrink-0 whitespace-nowrap rounded-md px-1 py-0.5 text-[8px] font-black tabular-nums max-sm:absolute max-sm:right-0.5 max-sm:top-1 max-sm:px-0.5 2xl:text-[9px] ${isToday ? 'bg-blue-100 text-blue-700' : 'bg-slate-100 text-slate-500'}`}>
+                                      {daySchedules.length}<span className="hidden 2xl:inline">건</span>
+                                    </span>}
+                                    {newCount > 0 && <span id={`schedule-news-${dateStr}`} title={`새 일정 ${newCount}건`}
+                                      className="shrink-0 whitespace-nowrap rounded-md bg-amber-300 px-1 py-0.5 text-[9px] font-black leading-tight text-amber-950 max-sm:absolute max-sm:left-1 max-sm:top-6">
+                                      새 {newCount}건
+                                    </span>}
+                                    {isToday && !newCount && <span className="hidden shrink-0 whitespace-nowrap rounded-md bg-blue-100 px-1 py-0.5 text-[8px] font-black text-blue-700 sm:inline md:text-[9px]">오늘</span>}
                                     {isHoliday && <span title={holidayNames.join(', ')} className="hidden truncate text-[8px] font-extrabold text-red-500 lg:block md:text-[9px]">{holidayNames.join(' · ')}</span>}
                                   </div>
                                   <button
@@ -1564,6 +1590,7 @@ export default function IntegratedPortal() {
                                         type="button"
                                         key={schedule.id}
                                         data-calendar-category={category}
+                                        data-new-schedule={unreadIds.has(schedule.id) || undefined}
                                         draggable
                                         title={`${formatCalendarScheduleTime(schedule, dateStr)} · ${formatScheduleTitle(schedule)}`}
                                         onDragStart={(event) => onScheduleDragStart(event, schedule.id)}
@@ -1574,7 +1601,10 @@ export default function IntegratedPortal() {
                                         className={`relative z-[1] grid min-h-6 min-w-0 grid-cols-[minmax(0,1fr)_auto] items-center gap-1 border px-1 py-0.5 text-left font-bold shadow-sm transition-all lg:grid-cols-[auto_minmax(0,1fr)_auto] xl:grid-cols-[minmax(0,1fr)_auto] 2xl:grid-cols-[auto_minmax(0,1fr)_auto] ${rangeEdges} ${categoryStyle.chip} ${schedule.is_urgent ? 'ring-1 ring-red-400' : ''}`}
                                       >
                                         <span className={`hidden max-w-[68px] truncate text-[9px] font-black tabular-nums lg:block xl:hidden 2xl:block ${categoryStyle.time}`}>{formatCalendarScheduleTime(schedule, dateStr)}</span>
-                                        <span className={`min-w-0 truncate text-[9px] font-extrabold ${schedule.is_completed ? 'text-slate-500 line-through opacity-60' : ''}`}>{formatScheduleTitle(schedule)}</span>
+                                        <span className={`min-w-0 truncate text-[9px] font-extrabold ${schedule.is_completed ? 'text-slate-500 line-through opacity-60' : ''}`}>
+                                          {unreadIds.has(schedule.id) && <span className="mr-1 rounded bg-amber-300 px-1 py-0.5 text-amber-950">새</span>}
+                                          {formatScheduleTitle(schedule)}
+                                        </span>
                                         {schedule.is_urgent ? <Siren size={10} className="shrink-0 text-red-500" /> : schedule.is_notice ? <span className="rounded bg-red-500 px-1 text-[7px] font-black text-white">공지</span> : null}
                                       </button>
                                     );
@@ -1632,12 +1662,14 @@ export default function IntegratedPortal() {
                               type="button"
                               key={schedule.id}
                               data-calendar-detail-category={category}
-                              onClick={() => setSelectedSchedule(schedule)}
+                              data-new-schedule={unreadIds.has(schedule.id) || undefined}
+                              onClick={() => showScheduleDetail(schedule)}
                               className={`w-full rounded-2xl border border-l-4 p-3.5 text-left shadow-sm transition-all hover:-translate-y-0.5 hover:shadow-md ${categoryStyle.chip} ${categoryStyle.accent} ${schedule.is_urgent ? 'ring-1 ring-red-400' : ''}`}
                             >
                               <div className="flex flex-wrap items-center justify-between gap-2">
                                 <span className={`flex items-center gap-1.5 text-sm font-black tabular-nums ${categoryStyle.time}`}><Clock size={14}/>{formatScheduleTime(schedule)}</span>
                                 <div className="flex flex-wrap justify-end gap-1">
+                                  {unreadIds.has(schedule.id) && <span className="rounded-md bg-amber-300 px-1.5 py-0.5 text-[11px] font-extrabold text-amber-950">새 일정</span>}
                                   <span className={`rounded-md px-1.5 py-1 text-[8px] font-black ring-1 ring-inset ${categoryStyle.badge}`}>{getCalendarScheduleTypeLabel(schedule)}</span>
                                   {isRange && <span className="rounded-md bg-white/80 px-1.5 py-1 text-[8px] font-black text-slate-600">기간</span>}
                                   {schedule.is_notice && <span className="rounded-md bg-red-500 px-1.5 py-1 text-[8px] font-black text-white">공지</span>}
@@ -1707,7 +1739,7 @@ export default function IntegratedPortal() {
           if (!schedule) return;
           setPreviewFile(null);
           setRecurrenceScope('this');
-          setSelectedSchedule(schedule);
+          showScheduleDetail(schedule);
         }}
       />
 

@@ -1,11 +1,14 @@
 'use client';
 
+import { ScheduleCount } from './new-schedule-list';
+
 import { useEffect, useRef, type ReactNode } from 'react';
 import { CalendarDays, FolderOpen, MoreHorizontal } from 'lucide-react';
 
 type View = 'files' | 'calendar' | 'external_calendar' | 'dashboard';
 interface Props {
   view: View;
+  newScheduleCount: number;
   onView: (view: View) => void;
   onChat: () => void;
   onSearch: () => void;
@@ -35,7 +38,13 @@ export default function PortalMobileActions(props: Props) {
   const tabClass = (active: boolean) => `flex min-h-11 items-center gap-1 rounded-xl px-2 text-xs font-bold ${active ? 'bg-white text-slate-900' : 'text-white hover:bg-white/10'}`;
   return <div className="flex shrink-0 items-center gap-1 xl:hidden">
     {props.notificationControl}
-    <button aria-label={props.view === 'calendar' ? '홈' : '일정 공유'} onClick={() => props.onView(props.view === 'calendar' ? 'dashboard' : 'calendar')} className={tabClass(props.view !== 'files')}><CalendarDays size={16} /><span>{props.view === 'calendar' ? '홈' : '일정'}</span></button>
+    <button aria-label={props.view === 'calendar' ? '홈' : '일정 공유'}
+      aria-describedby={props.view !== 'calendar' && props.newScheduleCount ? 'new-schedule-count-mobile' : undefined}
+      onClick={() => props.onView(props.view === 'calendar' ? 'dashboard' : 'calendar')}
+      className={`relative ${tabClass(props.view !== 'files')}`}>
+      <CalendarDays size={16} /><span>{props.view === 'calendar' ? '홈' : '일정'}</span>
+      {props.view !== 'calendar' && <ScheduleCount id="new-schedule-count-mobile" count={props.newScheduleCount} />}
+    </button>
     <button aria-label="문서함" onClick={() => props.onView('files')} aria-current={props.view === 'files' ? 'page' : undefined} className={tabClass(props.view === 'files')}><FolderOpen size={16} /><span>문서</span></button>
     <details ref={menu} className="relative">
       <summary aria-label="더보기 메뉴" className="flex min-h-11 cursor-pointer list-none items-center rounded-xl px-2 text-white hover:bg-white/10 [&::-webkit-details-marker]:hidden"><MoreHorizontal size={22} /><span className="sr-only">더보기</span></summary>

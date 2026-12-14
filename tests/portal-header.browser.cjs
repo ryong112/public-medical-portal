@@ -64,6 +64,8 @@ const notice = event(10, '11월 부서 운영자료 제출 안내', { date: '202
     });
     await context.routeWebSocket((url) => !['127.0.0.1', 'localhost'].includes(url.hostname), (socket) => socket.close());
     await context.addInitScript(() => {
+      // This browser visited the schedule calendar before the last two entries.
+      if (window.top === window) localStorage.setItem('last_seen_schedule_id', '2');
       // The kiosk is deliberately NOT launched in this header-only test.
       window.__headerQaPopupCalls = [];
       window.open = (...args) => { window.__headerQaPopupCalls.push(args.map(String)); return { focus() {} }; };

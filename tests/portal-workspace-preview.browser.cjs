@@ -26,10 +26,27 @@ const schedules = [
   createSchedule(13, '2026-11-26', '방문재활 사례 회의', 'meeting', { owner_name: teammate.display_name, owner_member_id: teammate.id, is_notice: true, location: '재활센터 교육실', start_time: '13:30', end_time: '14:30' }),
   createSchedule(14, '2026-11-27', '지역 협력기관 현장 방문', 'business_trip', { start_time: '09:30', end_time: null, location: '협력기관' }),
   createSchedule(15, '2026-11-30', '월간 실적 취합', 'internal'),
-  createSchedule(16, '2026-12-01', '팀 회의', 'meeting'),
+  createSchedule(16, '2026-12-01', '팀회의', 'meeting'),
+  createSchedule(17, '2026-12-03', '정책결정회의', 'meeting'),
+  createSchedule(18, '2026-12-10', '확대간부회의', 'meeting'),
+  createSchedule(19, '2026-11-26', '교육 자료 검토', 'internal', { start_time: '09:30', end_time: '10:30', is_todo: true }),
+  createSchedule(20, '2026-11-26', '사업 실적 보고', 'general', { start_time: '16:30', end_time: '17:00', location: '본관 3층' }),
 ];
-const documents = [{ id: 21, name: '지역 연계 간담회 자료.hwp', url: 'storage://files/demo-material.hwp', size: 30944, category: '회의 자료', created_at: '2026-11-24T03:00:00Z' }];
-const categories = [{ id: 1, name: '회의 자료', order_index: 0 }, { id: 2, name: '업무 매뉴얼', order_index: 1 }, { id: 3, name: '공유 자료', order_index: 2 }];
+const folders = [
+  ['26년 팀회의', 12], ['26년 팀회의록', 14], ['26년 정책결정회의', 24],
+  ['26년 확대간부회의', 10], ['26년 월례회의', 12], ['공공어린이재활운영단(2주에 한 번)', 11],
+  ['협의회 공유자료', 3], ['운영위원회 공유자료', 11], ['원인행위파일 공유', 5],
+  ['부서운영 계획서', 2], ['여러공유파일', 3],
+];
+const categories = folders.map(([name], index) => ({ id: index + 1, name, order_index: index }));
+const documents = folders.flatMap(([category, count], index) => Array.from({ length: count }, (_, i) => {
+  const linked = index === 0 && i === 0;
+  const id = linked ? 21 : 100 * (index + 1) + i;
+  return {
+    id, category, name: linked ? '지역 연계 간담회 자료.hwp' : `${category} 자료 ${i + 1}.hwp`,
+    url: `storage://files/demo-${id}.hwp`, size: 30944, created_at: '2026-11-24T03:00:00Z',
+  };
+}));
 const messages = [
   [30, '공용 자료 정리 기준을 업무 매뉴얼에 추가했습니다.', teammate, '2026-11-24T07:35:00Z'],
   [31, '내일 쓰는 안내문은 회의 자료 폴더에 올려뒀어요.', teammate, '2026-11-25T00:14:00Z'],
@@ -46,11 +63,47 @@ const asShare = (schedule, status, read, overrides = {}) => ({
   can_withdraw: schedule.owner_member_id === member.id, ...overrides,
 });
 const captures = [];
+const screenshotOptions = { animations: 'disabled', style: 'nextjs-portal { display: none !important }' };
 const capture = async (page, name) => {
   const target = path.join(os.tmpdir(), `my-portal-workspace-${name}.png`);
-  await page.screenshot({ path: target, animations: 'disabled', style: 'nextjs-portal { display: none !important }' });
+  await page.screenshot({ path: target, ...screenshotOptions });
   captures.push(target);
 };
+
+async function previewHome(page, label, size) {
+  const sidebar = page.getByRole('complementary', { name: '문서 분류', exact: true });
+  if (label === 'pc') {
+    await sidebar.getByRole('button', { name: '📁 26년 팀회의', exact: true }).getByText('12', { exact: true }).waitFor();
+    const foldersShown = sidebar.getByRole('button', { name: /^📁 /u });
+    assert.equal(await foldersShown.count(), folders.length);
+    assert.equal(await sidebar.getByText(/^12월 \d+일.+예정$/u).count(), 3);
+    await page.evaluate(() => document.fonts.ready);
+    assert.equal(await foldersShown.evaluateAll((rows) => rows.every((row) =>
+      row.scrollWidth <= row.clientWidth + 1 && row.getBoundingClientRect().height >= 44
+    )), true, 'long folder names wrap and leave room for document counts');
+  } else {
+    const tiles = page.locator('[data-dashboard-week-date]');
+    assert.equal(await tiles.count(), 7);
+    assert.equal(await tiles.evaluateAll((days) => days.every((day) => {
+      const date = day.querySelector('time strong').getBoundingClientRect();
+      const count = day.querySelector('[data-empty]').getBoundingClientRect();
+      return date.bottom <= count.top && count.bottom <= day.getBoundingClientRect().bottom;
+    })), true, 'each mobile date has a separate count below it');
+  }
+  await page.evaluate(() => document.fonts.ready);
+  await capture(page, `home-${label}`);
+  const dir = process.env.NAS_PREVIEW_DIR;
+  if (!dir) return;
+  const output = (name) => ({ ...screenshotOptions, path: path.join(dir, `nas-${name}.png`) });
+  await page.screenshot(output(`home-${label}`));
+  if (label === 'pc') {
+    await page.setViewportSize({ width: 1840, height: 960 });
+    await page.evaluate(() => document.fonts.ready);
+    await page.screenshot(output('home-wide'));
+    await sidebar.screenshot(output('folders'));
+    await page.setViewportSize(size);
+  }
+}
 
 async function verify(browser, label, size) {
   const context = await browser.newContext({ viewport: size, timezoneId: 'Asia/Seoul', serviceWorkers: 'block', reducedMotion: 'reduce', isMobile: label === 'mobile', hasTouch: label === 'mobile' });
@@ -108,8 +161,12 @@ async function verify(browser, label, size) {
     console.error('Preview setup:', label, errors, await page.locator('body').innerText());
     throw error;
   }
-  await capture(page, `home-${label}`);
-
+  await previewHome(page, label, size);
+  await dashboard.getByRole('button', { name: '오늘 일정 등록', exact: true }).click();
+  const form = page.locator('dialog[open]');
+  assert.equal(await form.getByLabel('일정 날짜', { exact: true }).inputValue(), today);
+  await form.getByRole('button', { name: '취소', exact: true }).click();
+  await form.waitFor({ state: 'hidden' });
   await page.getByRole('button', { name: '내 일정만', exact: true }).click();
   await dashboard.locator('[data-dashboard-summary="notice"]').getByRole('button', { name: /공지사항 1건/ }).waitFor();
   await dashboard.locator('[data-dashboard-summary="absence"]').getByRole('button', { name: /이번 달 휴가 1명/ }).waitFor();

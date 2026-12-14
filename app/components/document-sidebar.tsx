@@ -23,16 +23,16 @@ interface DocumentSidebarProps {
   onRefresh: () => void;
 }
 
-const meetingTone = (name: string) => {
-  if (name.includes('정책결정회의')) return 'bg-indigo-50 text-indigo-800 ring-indigo-200';
-  if (name.includes('월례회의')) return 'bg-amber-50 text-amber-900 ring-amber-200';
-  if (name.includes('팀회의')) return 'bg-teal-50 text-teal-800 ring-teal-200';
-  return 'bg-white text-slate-700 ring-slate-300';
-};
+function folderStyle(name: string, date: string | null) {
+  if (/회의록/.test(name)) return 'bg-violet-100 text-violet-600';
+  if (date || /회의/.test(name)) return 'bg-blue-100 text-blue-600';
+  if (/공유/.test(name)) return 'bg-teal-100 text-teal-700';
+  return 'bg-amber-100 text-amber-600';
+}
 const normalize = (text: string) => text.normalize('NFKC').toLowerCase().replace(/\s+/gu, '');
-const navStyle = (active: boolean) => `flex min-h-11 w-full items-center gap-2.5 rounded-xl px-3 text-sm font-bold transition-colors ${active
+const navStyle = (active: boolean) => `flex min-h-11 items-center justify-center gap-1.5 whitespace-nowrap rounded-xl px-3 text-[15px] font-bold transition-colors ${active
   ? 'bg-blue-600 text-white shadow-sm'
-  : 'text-slate-700 hover:bg-slate-200/80 hover:text-slate-950'}`;
+  : 'bg-slate-100 text-slate-800 hover:bg-slate-200 hover:text-slate-950'}`;
 const iconStyle = 'grid size-9 shrink-0 place-items-center rounded-lg text-slate-600 hover:bg-slate-200 hover:text-slate-950 disabled:opacity-50';
 
 export default function DocumentSidebar({
@@ -122,38 +122,36 @@ export default function DocumentSidebar({
     <aside
       aria-label="문서 분류"
       onKeyDown={drawerKeys}
-      className={`absolute inset-y-0 left-0 z-50 flex w-[min(21rem,90vw)] shrink-0 flex-col overflow-x-hidden border-r border-slate-200 bg-slate-50 text-slate-900 shadow-xl transition-transform duration-200 motion-reduce:transition-none xl:visible xl:relative xl:inset-auto xl:z-auto xl:w-[clamp(18rem,20vw,23.5rem)] xl:translate-x-0 xl:shadow-none ${open ? 'translate-x-0' : 'invisible -translate-x-full'}`}
+      className={`absolute inset-y-0 left-0 z-50 flex w-[min(23rem,95vw)] shrink-0 flex-col overflow-x-hidden border-r border-slate-300 bg-white text-slate-900 shadow-xl transition-transform duration-200 motion-reduce:transition-none xl:visible xl:relative xl:inset-auto xl:z-auto xl:w-[clamp(19rem,21vw,24rem)] xl:translate-x-0 xl:shadow-none ${open ? 'translate-x-0' : 'invisible -translate-x-full'}`}
     >
-      <nav aria-label="주요 화면" className="shrink-0 space-y-1 border-b border-slate-200 p-3">
-        <div className="flex items-center gap-2">
-          <button type="button" onClick={() => { onHome(); onClose(); }} aria-current={view === 'dashboard' ? 'page' : undefined} className={navStyle(view === 'dashboard')}>
-            <LayoutDashboard size={18} aria-hidden="true" />홈
-          </button>
-          <button ref={closeButton} type="button" aria-label="분류 메뉴 닫기" onClick={onClose} className={`${iconStyle} xl:hidden`}><X size={20} /></button>
-        </div>
-        <button type="button" aria-label="🏠 전체 문서 보기" aria-current={allSelected ? 'page' : undefined} className={navStyle(allSelected)}
-          onClick={() => { setFilter(''); onFolder('전체'); onClose(); }}>
-          <Files size={18} aria-hidden="true" />전체 문서 보기
-          {showCounts && <span className={`ml-auto rounded-md px-2 py-0.5 text-xs tabular-nums ${allSelected ? 'bg-white/15' : 'bg-slate-200/80'}`}>{files.length.toLocaleString('ko-KR')}</span>}
+      <nav aria-label="주요 화면" className="flex shrink-0 items-center gap-2 border-b border-slate-200 p-2 xl:p-3">
+        <button type="button" onClick={() => { onHome(); onClose(); }} aria-current={view === 'dashboard' ? 'page' : undefined} className={navStyle(view === 'dashboard')}>
+          <LayoutDashboard size={18} aria-hidden="true" />홈
         </button>
+        <button type="button" aria-label="🏠 전체 문서 보기" aria-current={allSelected ? 'page' : undefined} className={`flex-1 ${navStyle(allSelected)}`}
+          onClick={() => { setFilter(''); onFolder('전체'); onClose(); }}>
+          <Files size={18} aria-hidden="true" /><span>전체 문서<span className="hidden sm:inline"> 보기</span></span>
+          {showCounts && <span className={`ml-0.5 rounded-md px-1.5 py-0.5 text-[13px] tabular-nums ${allSelected ? 'bg-white/15' : 'bg-white text-blue-800'}`}>{files.length.toLocaleString('ko-KR')}</span>}
+        </button>
+        <button ref={closeButton} type="button" aria-label="분류 메뉴 닫기" onClick={onClose} className={`${iconStyle} xl:hidden`}><X size={20} /></button>
       </nav>
 
       <div className="flex min-h-0 flex-1 flex-col px-3">
-        <div className="flex shrink-0 items-center gap-2 px-1 pt-2">
-          <h2 className="text-[13px] font-bold text-slate-700">문서 분류</h2>
-          <span className="text-xs font-semibold tabular-nums text-slate-500">{needle ? `${shown.length} / ` : ''}{categories.length}</span>
+        <div className="flex shrink-0 items-center gap-2 px-1 pt-2 pb-1">
+          <h2 className="text-[18px] font-extrabold tracking-tight text-slate-950">문서 분류</h2>
+          <span className="text-base font-bold tabular-nums text-blue-700">{needle ? `${shown.length} / ` : ''}{categories.length}</span>
           <button type="button" aria-label="분류 새로고침" title="분류 새로고침" onClick={() => { setOrderError(''); onRefresh(); }} disabled={busy} className={`ml-auto ${iconStyle}`}>
             <RefreshCw className={loading ? 'animate-spin motion-reduce:animate-none' : ''} size={15} />
           </button>
         </div>
-        <div className="mb-2 flex shrink-0 items-center gap-2 rounded-lg border border-slate-300 bg-white pl-3 pr-1 text-slate-500 focus-within:border-blue-500 focus-within:ring-2 focus-within:ring-blue-100">
+        <div className="mb-2 flex shrink-0 items-center gap-2 rounded-lg border border-slate-300 bg-slate-50 pl-3 pr-1 text-slate-500 focus-within:border-blue-500 focus-within:ring-2 focus-within:ring-blue-100">
           <Search size={16} className="shrink-0" aria-hidden="true" />
           <input ref={filterInput} aria-label="분류 검색" placeholder="분류 검색" autoComplete="off" value={filter} onChange={(event) => setFilter(event.target.value)}
-            className="h-10 min-w-0 flex-1 text-base font-medium text-slate-900 outline-none placeholder:text-slate-500 xl:text-sm" />
+            className="h-10 min-w-0 flex-1 text-base font-medium text-slate-900 outline-none placeholder:text-slate-500 xl:text-[15px]" />
           {filter && <button className={iconStyle} type="button" aria-label="분류 검색어 지우기" onClick={() => { setFilter(''); filterInput.current?.focus(); }}><X size={16} /></button>}
         </div>
         {(loadError || orderError) && <p role="alert" className="mb-2 max-h-24 shrink-0 overflow-auto rounded-lg bg-amber-50 p-3 text-sm text-amber-900 [overflow-wrap:anywhere]">{loadError || orderError}</p>}
-        <div className="-mx-1 min-h-0 flex-1 space-y-1 overflow-y-auto overscroll-contain px-1 pb-3" aria-busy={loading || reordering}>
+        <div className="-mx-1 min-h-0 flex-1 divide-y divide-slate-100 overflow-y-auto overscroll-contain px-1 pb-1 [scrollbar-width:thin]" aria-busy={loading || reordering}>
           {shown.map(({ id, name }, index) => {
             const active = view === 'files' && selectedCategory === name;
             const count = counts.get(name) ?? 0;
@@ -180,7 +178,7 @@ export default function DocumentSidebar({
                   setDropId(null);
                   if (dragId !== null && event.dataTransfer.getData('application/x-portal-category') === String(dragId)) void reorder(dragId, id);
                 }}
-                className={`group flex items-center gap-0.5 rounded-xl border pr-1 ${active ? 'border-blue-200 bg-blue-50' : 'border-transparent hover:bg-slate-100'} ${dragId === id ? 'opacity-40' : dropId === id ? 'ring-2 ring-blue-500' : ''}`}
+                className={`group flex items-center gap-1 ${active ? 'rounded-xl bg-blue-50 ring-1 ring-inset ring-blue-300' : 'hover:rounded-xl hover:bg-slate-50'} ${dragId === id ? 'opacity-40' : dropId === id ? 'ring-2 ring-blue-500' : ''}`}
               >
                 <button type="button" aria-label={`📁 ${name}`} title={name} aria-current={active ? 'page' : undefined}
                   aria-describedby={`folder-detail-${id}`}
@@ -192,20 +190,20 @@ export default function DocumentSidebar({
                     const target = shown[index + (event.key === 'ArrowUp' ? -1 : 1)];
                     if (target) void reorder(id, target.id);
                   }}
-                  className={`flex min-h-11 min-w-0 flex-1 items-center gap-2 rounded-lg py-2 pl-1 text-left text-sm focus-visible:outline-blue-600 ${active ? 'font-bold text-blue-800' : 'font-semibold text-slate-800'}`}
+                  className={`flex min-h-12 min-w-0 flex-1 items-center gap-2.5 rounded-lg py-2 pl-1 [@media(max-height:820px)]:min-h-11 [@media(max-height:820px)]:py-1.5 text-left text-base tracking-[-0.025em] [@media(min-height:920px)]:min-h-14 [@media(min-width:1600px)]:text-[17px] focus-visible:outline-blue-600 ${active ? 'font-bold text-blue-800' : 'font-bold text-[#182943]'}`}
                 >
                   <span id={`folder-detail-${id}`} className="sr-only">{[showCounts && `문서 ${count}개`, date].filter(Boolean).join(' · ')}</span>
-                  <span className="flex shrink-0 items-center gap-0.5">
-                    <GripVertical aria-hidden="true" size={13} className={`text-slate-500 opacity-0 ${canOrder ? 'cursor-grab group-hover:opacity-100' : ''}`} />
-                    {active ? <FolderOpen size={18} className="text-blue-600" /> : <Folder size={18} className="text-slate-500" />}
+                  <span aria-hidden="true" className={`relative grid size-8 shrink-0 place-items-center rounded-[9px] ${active ? 'bg-blue-600 text-white' : folderStyle(name, date)}`}>
+                    {active ? <FolderOpen size={20} /> : <Folder size={19} fill="currentColor" strokeWidth={1.5} />}
+                    {canOrder && <GripVertical size={20} className="absolute size-full cursor-grab rounded-[inherit] bg-slate-200 p-1.5 text-slate-700 opacity-0 group-hover:opacity-100" />}
                   </span>
                   <span className="min-w-0 flex-1">
-                    <span className="line-clamp-2 break-all leading-5">{name}</span>
-                    {date && <span className={`mt-1 flex w-fit max-w-full items-center gap-1 rounded-md px-1.5 py-1 text-[11px] font-bold leading-tight ring-1 ring-inset ${meetingTone(name)}`}>
-                      <CalendarDays size={12} className="shrink-0" />{date}
+                    <span className="line-clamp-2 break-keep leading-[1.32] [overflow-wrap:anywhere]">{name}</span>
+                    {date && <span className="mt-1 flex w-fit max-w-full items-center gap-1 rounded-md bg-blue-50 px-1.5 py-0.5 text-[13px] font-bold leading-tight text-blue-800 2xl:text-sm">
+                      <CalendarDays size={14} className="shrink-0" />{date}
                     </span>}
                   </span>
-                  {showCounts && <span className={`shrink-0 text-xs font-semibold tabular-nums ${active ? 'text-blue-700' : 'text-slate-500'}`}>{count.toLocaleString('ko-KR')}</span>}
+                  {showCounts && <span className={`min-w-7 shrink-0 rounded-lg px-1 py-0.5 text-center text-sm font-bold tabular-nums ${active ? 'bg-blue-600 text-white' : 'bg-slate-100 text-slate-700'}`}>{count.toLocaleString('ko-KR')}</span>}
                 </button>
                 <CategoryActions name={name} onRename={(nextName) => onRename(id, nextName)} onDelete={() => onDelete(id, name)} />
               </div>
@@ -219,12 +217,12 @@ export default function DocumentSidebar({
 
       <form aria-label="새 분류 추가" className="shrink-0 border-t border-slate-200 bg-white p-3" onSubmit={(event) => void create(event)}>
         <div className="flex items-center gap-2">
-          <input ref={createInput} aria-label="새 분류 이름" placeholder="분류 추가..." maxLength={200} autoComplete="off" value={draft} readOnly={saving}
+          <input ref={createInput} aria-label="새 분류 이름" placeholder="새 분류 이름" maxLength={200} autoComplete="off" value={draft} readOnly={saving}
             onKeyDown={(event) => {
               if (event.key === 'Enter' && (event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229)) event.preventDefault();
             }}
             onChange={(event) => { setDraft(event.target.value); setCreateError(''); }}
-            className="h-11 min-w-0 flex-1 rounded-lg border border-slate-300 bg-slate-50 px-3 text-base font-medium text-slate-900 outline-none placeholder:text-slate-500 focus:border-blue-500 focus:ring-2 focus:ring-blue-100 xl:text-sm" />
+            className="h-11 min-w-0 flex-1 rounded-lg border border-slate-300 bg-slate-50 px-3 text-base font-medium text-slate-900 outline-none placeholder:text-slate-500 focus:border-blue-500 focus:ring-2 focus:ring-blue-100 xl:text-[15px]" />
           <button type="submit" disabled={busy || Boolean(loadError)} aria-label="분류 추가" className="flex h-11 shrink-0 items-center gap-1 rounded-lg bg-blue-600 px-3 text-sm font-bold text-white hover:bg-blue-700 disabled:opacity-50">
             {saving ? <LoaderCircle size={16} className="animate-spin motion-reduce:animate-none" /> : <Plus size={16} />}추가
           </button>

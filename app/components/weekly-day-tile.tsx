@@ -38,7 +38,7 @@ export default function WeeklyDayTile({ date, today, items, dayLabel, holidayNam
   const browserAllowsMotion = useSyncExternalStore(subscribeMotion, motionAllowed, serverMotionAllowed);
   const effectiveIndex = canRotateWeekCarousel(items.length, visibleRows) ? normalizeWeekCarouselIndex(motion.index, items.length) : 0;
   const visibleCount = Math.min(items.length, visibleRows);
-  const canRotate = !paused && !hovered && !focused && browserAllowsMotion && canRotateWeekCarousel(items.length, visibleRows);
+  const canRotate = visibleRows > 1 && !paused && !hovered && !focused && browserAllowsMotion && canRotateWeekCarousel(items.length, visibleRows);
   const signature = items.map((item) => item.id).join(':');
 
   const finishSlide = useCallback(() => {
@@ -108,11 +108,16 @@ export default function WeeklyDayTile({ date, today, items, dayLabel, holidayNam
     onKeyDown={(event) => { if (event.key === 'Tab' || event.key.startsWith('Arrow') || ['Enter', ' ', 'Home', 'End', 'PageUp', 'PageDown'].includes(event.key)) { finishSlide(); setFocused(true); } triggerProps.onKeyDown?.(event); }}>
     <span className={styles.heading}>
       <time dateTime={date} data-week-day-kind={dayKind}><span className={styles.weekday}>{weekday}</span><strong>{Number(date.slice(8))}</strong></time>
-      <span className={styles.count}>{items.length}<span>건</span></span>
+      <span className={styles.count} data-empty={items.length === 0}>{items.length}<span>건</span></span>
     </span>
     <span className={`${styles.proximity} ${date === today ? styles.currentProximity : ''}`}>
       {dayLabel && <span className={styles.dayLabel} data-week-day-label>{dayLabel}</span>}
       {holidayLabel && <span className={styles.holidayName} data-week-holiday-name>{holidayLabel}</span>}
+    </span>
+    <span className={styles.kinds} aria-hidden="true">
+      {[...new Set(items.map((item) => getScheduleCategory(item)))].map((category) =>
+        <span key={category} className={scheduleCategoryStyles[category].dot} />
+      )}
     </span>
     <span className={styles.viewport} data-week-carousel-viewport aria-hidden="true">
       {indices.length ? <span className={`${styles.track} ${motion.moving ? styles.moving : ''}`} onTransitionEnd={transitionEnd}>
