@@ -56,6 +56,25 @@ test('folder countdown handles schedule prefixes, spacing, year and the nearest 
   assert.equal(find('26년 팀회의').inferred, false);
 });
 
+test('the executive meeting folder recognises 확대간부 across categories without reviving past dates', () => {
+  const folder = '26년 확대간부회의';
+  const past = meeting('확대간부', '2026-11-26');
+  for (const title of ['확대간부', '내부일정) 확대 간부', '회의) 확대간부', '12월 확대간부 (본관)', '제3차 확대간부회의']) {
+    const find = createFolderMeetingLookup([
+      past, { ...meeting(title, '2026-12-31'), schedule_type: 'internal' },
+      meeting('확대간부회의', '2027-01-28'),
+    ], '2026-12-14');
+    assert.equal(find(folder)?.date, '2026-12-31', title);
+    assert.equal(find(folder).inferred, false);
+    assert.equal(getDayDistance(find(folder).date, '2026-12-14'), 17);
+    assert.equal(find('27년 확대간부회의').date, '2027-01-28');
+  }
+  const find = createFolderMeetingLookup([
+    past, ...['간부', '확대간부 자료 제출', '확대간부(취소)', '확대간부회의록', '확대간부 교육'].map(title => meeting(title, '2026-12-15')),
+  ], '2026-12-14');
+  assert.equal(find(folder), null);
+});
+
 test('generic titles, minutes, other teams, deadlines and invalid dates never create meeting reminders', () => {
   const find = createFolderMeetingLookup([
     ...['회의', '팀회의록 작성', '타팀회의', '팀회의 자료 제출', '팀회의(자료 제출)', '정책결정회의(취소)', '월례회의록'].map(title => meeting(title, '2026-12-15')),

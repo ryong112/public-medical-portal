@@ -26,6 +26,7 @@ const normalSchedules = [
   event(2, '협력기관 업무협의', { start_time: '14:00', end_time: '15:00' }),
   event(3, '현장 의료지원 방문', { date: '2026-11-14', schedule_type: 'business_trip' }),
   event(4, '방문 일정 확인', { date: '2026-11-16', is_todo: true }),
+  event(5, '확대간부', { date: '2026-11-26', schedule_type: 'internal', start_time: '17:00', end_time: null }),
 ];
 const notice = event(10, '11월 부서 운영자료 제출 안내', { date: '2026-11-16', is_notice: true, start_time: null, end_time: null });
 
@@ -119,6 +120,9 @@ const notice = event(10, '11월 부서 운영자료 제출 안내', { date: '202
     const policy = sidebar.getByRole('button', { name: '📁 26년 정책결정회의', exact: true });
     await policy.locator('[data-countdown="D-Day"]').waitFor();
     assert.equal(await policy.locator('time').getAttribute('datetime'), '2026-11-13');
+    const executives = sidebar.getByRole('button', { name: '📁 26년 확대간부회의', exact: true });
+    assert.equal(await executives.locator('time').getAttribute('datetime'), '2026-11-26');
+    assert.equal(await executives.locator('[data-countdown]').innerText(), 'D-13');
     assert.equal(await sidebar.getByRole('button', { name: '📁 26년 팀회의록', exact: true }).locator('[data-countdown]').count(), 0);
     const header = () => page.locator('header').first();
     const internal = () => header().getByRole('navigation', { name: '포털 기능' });
@@ -180,6 +184,7 @@ const notice = event(10, '11월 부서 운영자료 제출 안내', { date: '202
     await internal().getByRole('button', { name: '손)일정확인', exact: true }).click();
     await page.locator('[data-dashboard-root]').waitFor();
     await internal().getByRole('button', { name: '일정 공유', exact: true }).click();
+    assert.ok(await executives.locator('[data-countdown="D-13"]').isVisible());
     await header().getByRole('button', { name: '문서함 홈으로 이동' }).click();
     await page.locator('[data-dashboard-root]').waitFor();
     checks.push('Internal navigation, calendar/home toggles, chat accent priority and quiet unread indicators work');

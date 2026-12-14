@@ -6,7 +6,7 @@ export type FolderMeeting = { date: string; inferred: boolean };
 
 // Keep the match specific. A bare '회의', minutes or a submission deadline
 // must not become the countdown for several unrelated meeting folders.
-const meetingTitle = /^(?:\d{2,4}년(?:도)?)?(?:\d{1,2}월)?(?:제?\d+(?:차|회))?(?:공공의료지원과)?(?:정기|임시)?(팀회의|정책결정회의|월례회의|확대간부회의|공공어린이재활운영단)(?:개최|진행|참석|예정|정기회의|회의)?$/u;
+const meetingTitle = /^(?:\d{2,4}년(?:도)?)?(?:\d{1,2}월)?(?:제?\d+(?:차|회))?(?:공공의료지원과)?(?:정기|임시)?(팀회의|정책결정회의|월례회의|확대간부(?:회의)?|공공어린이재활운영단)(?:개최|진행|참석|예정|정기회의|회의)?$/u;
 
 export function createFolderMeetingLookup(schedules: MeetingSchedule[], today: string) {
   const meetings = new Map<string, string[]>();
@@ -16,8 +16,9 @@ export function createFolderMeetingLookup(schedules: MeetingSchedule[], today: s
     const raw = schedule.title.normalize('NFKC');
     if (/취소|제출|회의록/u.test(raw)) continue;
     const title = normalizeScheduleTitle(raw.replace(/\s*\([^()]*\)\s*$/u, ''));
-    const topic = title.match(meetingTitle)?.[1];
-    if (!topic) continue;
+    const matched = title.match(meetingTitle)?.[1];
+    if (!matched) continue;
+    const topic = matched === '확대간부' ? '확대간부회의' : matched;
     const start = parseLocalDateKey(schedule.date);
     if (!start || (schedule.end_date && !parseLocalDateKey(schedule.end_date))) continue;
     const dates = meetings.get(topic) ?? [];
