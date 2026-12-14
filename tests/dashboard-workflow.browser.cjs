@@ -273,7 +273,7 @@ const viewports = [{ width: 1920, height: 1080 }, { width: 1840, height: 960 }, 
     const contextFixtures = [
       ...Array.from({ length: 7 }, (_, index) => event(500 + index, 'internal', `순환 공지 ${index}`, { is_notice: true })),
       ...Array.from({ length: 7 }, (_, index) => event(600 + index, 'unclassified', `순환 할 일 ${index}`, { is_todo: true })),
-      ...Array.from({ length: 7 }, (_, index) => event(700 + index, 'leave', `${index === 6 ? '조퇴' : '휴가'}) 휴가직원${index === 6 ? 0 : index}`, { owner_name: `휴가직원${index === 6 ? 0 : index}`, absence_type: index === 6 ? 'early_pm' : 'annual', start_time: null, end_time: null })),
+      ...Array.from({ length: 7 }, (_, index) => event(700 + index, 'leave', `휴가) 휴가직원${index}`, { owner_name: `휴가직원${index}`, absence_type: 'annual', start_time: null, end_time: null })),
     ];
     fixtures.splice(0, fixtures.length, ...contextFixtures);
     const rotatingContext = await browser.newContext({ viewport: { width: 1366, height: 768 }, timezoneId: 'Asia/Seoul' });
@@ -301,9 +301,8 @@ const viewports = [{ width: 1920, height: 1080 }, { width: 1840, height: 960 }, 
       for (let attempt = 0; attempt < 20 && (await currentIndex(key) === previous || await carousel(key).getAttribute('data-context-carousel-moving') === 'true'); attempt += 1) {
         await rotatingPage.clock.runFor(500); await rotatingPage.waitForTimeout(10);
       }
-      // Compositor-driven CSS entry motion uses real time, unlike the mocked interval clock.
-      await rotatingPage.clock.runFor(300); await rotatingPage.waitForTimeout(250);
-      assert.equal(await currentIndex(key), (previous + 1) % 7, `${key}: overflow advances exactly one item in order`);
+      await rotatingPage.clock.runFor(300);
+      assert.equal(await currentIndex(key), (previous + (key === 'absence' ? 2 : 1)) % 7, `${key}: overflow advances one complete row in order`);
     };
     const leaveReadingTarget = async () => {
       await rotatingPage.evaluate(() => { if (document.activeElement instanceof HTMLElement) document.activeElement.blur(); });
@@ -317,11 +316,20 @@ const viewports = [{ width: 1920, height: 1080 }, { width: 1840, height: 960 }, 
       }
       await rotatingPage.waitForTimeout(250);
       assert.equal(await rotatingPage.locator('[data-week-autoplay-control]').count(), 0, 'home weekly manual pause control stays removed');
-      assert.equal(await panel('absence').locator('[data-context-count]').innerText(), '예정 6명', 'seven absence records for six people use a unique-person count and a person unit');
+      assert.equal(await panel('absence').locator('[data-context-count]').innerText(), '예정 7명');
+      await carousel('notice').evaluate(element => {
+        const observer = new MutationObserver(() => {
+          const track = element.firstElementChild;
+          if (!track.querySelector('[inert][aria-hidden="true"]')) return;
+          element.dataset.smoothSlide = String(parseFloat(getComputedStyle(track).animationDuration) >= 0.4);
+          observer.disconnect();
+        });
+        observer.observe(element, { subtree: true, childList: true });
+      });
       for (const [key, firstId] of [['notice', 500], ['todo', 600], ['absence', 700]]) {
         await panel(key).waitFor();
         const capacity = Number(await carousel(key).getAttribute('data-context-carousel-capacity'));
-        assert.equal(capacity, key === 'absence' ? 2 : 1, `${key}: short desktop retains its compact visible row count`);
+        assert.equal(capacity, { absence: 4, notice: 2, todo: 1 }[key], `${key}: short desktop uses both rows for notices and absences`);
         const visited = new Set(await visibleContextIds(key));
         assert.equal(visited.size, capacity, `${key}: every allocated row is readable before rotation`);
         const firstIndex = await currentIndex(key);
@@ -330,6 +338,7 @@ const viewports = [{ width: 1920, height: 1080 }, { width: 1840, height: 960 }, 
           for (const id of await visibleContextIds(key)) visited.add(id);
         }
         assert.equal(await currentIndex(key), firstIndex, `${key}: rotation returns to its starting item`);
+        if (key === 'notice') assert.equal(await carousel(key).getAttribute('data-smooth-slide'), 'true', 'notices slide the previous row out without a second interactive copy');
         assert.deepEqual([...visited].sort((a, b) => a - b), Array.from({ length: 7 }, (_, index) => firstId + index), `${key}: automatic previews expose every overflow record rather than keeping only the first rows`);
         await panel(key).hover(); await rotatingPage.clock.runFor(600);
         const hovered = await currentIndex(key); await rotatingPage.clock.runFor(12000);
@@ -376,7 +385,7 @@ const viewports = [{ width: 1920, height: 1080 }, { width: 1840, height: 960 }, 
       const cells = await wideAbsences.evaluateAll(buttons => buttons.map(button => button.getBoundingClientRect().toJSON()));
       assert.ok(cells[0].right < cells[1].left && cells[0].top === cells[1].top && cells[0].bottom <= cells[2].top
         && cells[2].left === cells[0].left && cells[3].left === cells[1].left, 'absence entries form two rows with a clear gutter');
-      assert.equal(await panel('absence').locator('[data-context-count]').innerText(), '예정 6명');
+      assert.equal(await panel('absence').locator('[data-context-count]').innerText(), '예정 7명');
       assert.ok(await wideAbsences.evaluateAll(buttons => buttons.every(button =>
         button.clientHeight >= button.scrollHeight && button.querySelector('[data-type]').scrollWidth <= button.querySelector('[data-type]').clientWidth
       )), 'absence names and type labels stay inside each cell');
@@ -396,8 +405,44 @@ const viewports = [{ width: 1920, height: 1080 }, { width: 1840, height: 960 }, 
       await leaveReadingTarget();
       await rotatingPage.setViewportSize({ width: 1366, height: 768 });
       await rotatingPage.clock.runFor(600);
-      await panel('absence').locator('[data-context-carousel-capacity="2"]').waitFor();
+      await panel('absence').locator('[data-context-carousel-capacity="4"]').waitFor();
       await advanceContext('notice');
+      // Two notices and four people (five records) fit without any autoplay.
+      fixtures.splice(0, fixtures.length, ...contextFixtures.slice(0, 2),
+        ...contextFixtures.slice(14, 18).map((item, i) => ({ ...item, date: '2026-11-' + (15 + i) })),
+        { ...contextFixtures[17], id: 704, date: '2026-11-19' });
+      await rotatingPage.reload();
+      for (let attempt = 0; attempt < 10 && await panel('absence').locator('[data-preview-schedule-id]').count() !== 4; attempt += 1) {
+        await rotatingPage.clock.runFor(500); await rotatingPage.waitForTimeout(30);
+      }
+      for (const size of [{ width: 1366, height: 721 }, { width: 1366, height: 768 }, { width: 1902, height: 913 }]) {
+        await rotatingPage.setViewportSize(size);
+        await rotatingPage.clock.runFor(600);
+        await rotatingPage.waitForTimeout(60);
+        assert.equal(await panel('absence').locator('[data-context-count]').innerText(), '예정 4명');
+        assert.ok(await panel('notice').evaluate(element => element.parentElement.scrollHeight <= element.parentElement.clientHeight + 1));
+        for (const [key, ids] of [['absence', [700, 701, 702, 703]], ['notice', [500, 501]]]) {
+          assert.deepEqual(await visibleContextIds(key), ids);
+          assert.equal(await carousel(key).getAttribute('data-context-carousel-paused'), 'true');
+          await rotatingPage.clock.runFor(19000);
+          assert.deepEqual(await visibleContextIds(key), ids, 'no rotation while everyone fits');
+        }
+      }
+      const grouped = carousel('absence').locator('[data-preview-schedule-id="703"]');
+      assert.match(await grouped.innerText(), /11\.18.*11\.19/s);
+      const fixedFile = path.join(os.tmpdir(), 'my-portal-fixed-context.png');
+      await rotatingPage.locator('aside[aria-label="확인할 내용"]').screenshot({ path: fixedFile });
+      screenshots.push(fixedFile);
+      await grouped.click();
+      const personList = rotatingPage.getByRole('dialog', { name: /휴가직원3 휴가·조퇴·외출 상세/ });
+      await personList.waitFor();
+      await rotatingPage.clock.runFor(300);
+      await personList.locator('[data-schedule-id="704"] button').waitFor();
+      assert.equal(await personList.locator('[data-schedule-id]').count(), 2);
+      await personList.locator('[data-schedule-id="704"] button').click();
+      await details.waitFor();
+      assert.match(await details.getByRole('heading').innerText(), /휴가직원3/);
+      await details.getByRole('button', { name: '닫기', exact: true }).click();
       await rotatingPage.getByRole('button', { name: '일정 공유', exact: true }).click();
       assert.equal(await rotatingPage.locator('[data-context-carousel-index]').count(), 0, 'leaving home unmounts every context carousel');
       await rotatingPage.clock.runFor(12000);

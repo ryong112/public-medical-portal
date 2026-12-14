@@ -229,6 +229,7 @@ const notice = event(10, '11월 부서 운영자료 제출 안내', { date: '202
     }
     await header().getByText(notice.title, { exact: false }).hover();
     await header().getByText('진행 중인 모든 부서 공지 (1건)', { exact: true }).waitFor();
+    assert.equal(await header().getByText('1/1', { exact: true }).count(), 0);
     await page.mouse.move(1, 1);
     checks.push('Empty notice strip is hidden; populated notice and hover list remain available without overlap');
 
@@ -239,11 +240,30 @@ const notice = event(10, '11월 부서 운영자료 제출 안내', { date: '202
       { ...notice, id: 13, date: '2026-11-14', title: '내년도 사업계획 검토' },
       notice,
     ];
+    await page.emulateMedia({ reducedMotion: 'reduce' });
     await page.reload();
     const strip = header().getByRole('button', { name: /공지사항/ });
     await strip.waitFor();
     await page.mouse.move(1, 1);
     await fitHeader(page, 1536, 'long-notice');
+    await strip.getByText('1/4', { exact: true }).waitFor();
+    await page.waitForTimeout(6300);
+    assert.ok(await strip.getByText('1/4', { exact: true }).isVisible(), 'reduced motion keeps the first notice in place');
+    await strip.evaluate(button => {
+      button.addEventListener('animationstart', event => {
+        const track = event.target;
+        if (track.dataset.moving !== 'true') return;
+        button.dataset.slideChecked = String(track.querySelectorAll('[data-imminent]').length === 2
+          && parseFloat(getComputedStyle(track).animationDuration) >= 0.4);
+      });
+    });
+    await page.emulateMedia({ reducedMotion: 'no-preference' });
+    await strip.getByText('2/4', { exact: true }).waitFor();
+    await strip.locator('[data-moving="false"]').waitFor();
+    assert.equal(await strip.getAttribute('data-slide-checked'), 'true', 'the outgoing and incoming notices slide with their own date badges');
+    assert.equal(await strip.locator('[data-imminent]').count(), 1, 'outgoing notice is removed after the slide');
+    assert.ok(await strip.getByText('D-Day', { exact: true }).isVisible());
+    checks.push('Notice position, smooth title and D-Day transitions, and reduced-motion mode work');
     await strip.focus();
     const expanded = header().getByText('진행 중인 모든 부서 공지 (4건)', { exact: true });
     await expanded.waitFor();

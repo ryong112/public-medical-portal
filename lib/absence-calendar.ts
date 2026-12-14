@@ -63,10 +63,19 @@ export const collectAbsencePersonEntries = (schedules: readonly AbsencePersonSch
   return [...people.values()];
 };
 
-/** Headcount for the upcoming summary; monthly identity aggregation stays unchanged. */
-export const getUpcomingAbsenceHeadcount = (schedules: readonly AbsencePersonSchedule[], members: readonly AbsenceMember[] = []): { people: number; hasUnknown: boolean } => {
-  const entries = collectAbsencePersonEntries(schedules, members);
-  const identified = new Set(entries.filter((person) => person.key.startsWith('member:')).map((person) => person.key));
+export interface UpcomingAbsenceGroup<T> {
+  id: string;
+  label: string;
+  items: T[];
+}
+
+/** Use the same identities for the count and the tiles. Preserve the supplied chronological order. */
+export const groupUpcomingAbsences = <T extends AbsencePersonSchedule>(schedules: readonly T[], members: readonly AbsenceMember[] = []) => {
+  const entries = schedules.map((schedule) => ({ schedule, people: getAbsencePersonEntries(schedule, members) }));
+  const identified = new Map<string, AbsencePersonEntry>();
+  for (const { people } of entries) {
+    for (const person of people) if (person.key.startsWith('member:')) identified.set(person.key, person);
+  }
   const rosterIdsByName = new Map<string, Set<string>>();
   for (const member of members) {
     const name = member.display_name.normalize('NFKC').trim();
@@ -76,27 +85,27 @@ export const getUpcomingAbsenceHeadcount = (schedules: readonly AbsencePersonSch
     ids.add(id);
     rosterIdsByName.set(name, ids);
   }
-  let people = 0;
-  let hasUnknown = false;
-  for (const person of entries) {
-    // An authoritative member ID still represents a person when the roster or
-    // stored display name is unavailable. Only an ID-less placeholder is unknown.
-    if (person.key.startsWith('member:')) {
-      people += 1;
-      continue;
+  const groups = new Map<string, UpcomingAbsenceGroup<T>>();
+  const unknown = 'name:이름 미상';
+  for (const { schedule, people } of entries) {
+    for (const person of people) {
+      // Only associate a legacy name with a unique roster match already present
+      // by ID. Unidentified records share a separate, uncounted list.
+      const ids = rosterIdsByName.get(person.label.normalize('NFKC').trim());
+      const match = ids?.size === 1 && person.key !== unknown && person.key.startsWith('name:')
+        ? identified.get(`member:${ids.values().next().value}`) : undefined;
+      const { key, label } = match ?? person;
+      const group = groups.get(key);
+      if (!group) groups.set(key, { id: key, label, items: [schedule] });
+      else if (group.items.at(-1) !== schedule) group.items.push(schedule);
     }
-    const name = person.label.normalize('NFKC').trim();
-    if (name === '이름 미상') {
-      hasUnknown = true;
-      continue;
-    }
-    const matchingIds = rosterIdsByName.get(name);
-    // Remove a compatibility-name duplicate only when the roster identifies
-    // exactly one possible member and that same ID is already in this result.
-    const matchingId = matchingIds?.size === 1 ? matchingIds.values().next().value : undefined;
-    if (matchingId && identified.has(`member:${matchingId}`)) continue;
-    people += 1;
   }
+  const hasUnknown = groups.has(unknown);
+  return { groups: [...groups.values()], people: groups.size - Number(hasUnknown), hasUnknown };
+};
+
+export const getUpcomingAbsenceHeadcount = (schedules: readonly AbsencePersonSchedule[], members: readonly AbsenceMember[] = []) => {
+  const { people, hasUnknown } = groupUpcomingAbsences(schedules, members);
   return { people, hasUnknown };
 };
 

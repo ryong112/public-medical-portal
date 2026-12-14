@@ -1,19 +1,25 @@
 .carousel {
   --context-carousel-row-height: 45px;
-  display: grid;
-  grid-template-columns: repeat(var(--context-preview-columns, 1), minmax(0, 1fr));
   width: 100%;
   min-width: 0;
   max-height: calc(var(--context-preview-rows, 2) * var(--context-carousel-row-height));
   overflow: hidden;
 }
-.row { width: 100%; min-width: 0; height: var(--context-carousel-row-height); animation: contextRowEntry 220ms cubic-bezier(.22, 1, .36, 1) both; }
+.track, .outgoing {
+  display: grid;
+  grid-template-columns: repeat(var(--context-preview-columns, 1), minmax(0, 1fr));
+}
+.track { position: relative; }
+.outgoing { position: absolute; inset: auto 0 100%; pointer-events: none; }
+.row { width: 100%; min-width: 0; height: var(--context-carousel-row-height); }
 .row:only-child { grid-column: 1 / -1; }
 .row > * { height: 100%; }
-.empty { display: block; max-height: none; }
-@keyframes contextRowEntry {
-  from { opacity: .65; transform: translateY(3px); }
-  to { opacity: 1; transform: translateY(0); }
+.empty { max-height: none; }
+@keyframes advancePreview {
+  from { transform: translateY(var(--context-carousel-row-height)); }
+  to { transform: translateY(0); }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .carousel[data-context-carousel-moving=true] .track { animation: advancePreview 560ms cubic-bezier(.4, 0, .2, 1); }
 }
 @media (max-height: 850px) { .carousel { --context-carousel-row-height: 38px; } }
-@media (prefers-reduced-motion: reduce) { .row { animation: none; } }

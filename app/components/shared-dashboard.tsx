@@ -9,13 +9,13 @@ import AbsenceMiniCalendar from './absence-mini-calendar';
 import CampusPhoto from './campus-photo';
 import ContextPreviewCarousel from './context-preview-carousel';
 import WeeklyDayTile from './weekly-day-tile';
-import { collectAbsencePersonEntries, getAbsencePeople, getUpcomingAbsenceHeadcount, type AbsenceMember } from '@/lib/absence-calendar';
+import { collectAbsencePersonEntries, getAbsencePeople, groupUpcomingAbsences, type AbsenceMember, type UpcomingAbsenceGroup } from '@/lib/absence-calendar';
 import { consumePreviewWheel, createPreviewWheelGesture, getPreviewPageWindow, normalizePreviewWheel } from '@/lib/preview-pagination';
 import { getDayProximityLabel, getScheduleProximityLabel } from '@/lib/schedule-proximity';
 import styles from './shared-dashboard.module.css';
 
 type DashboardView = 'files' | 'calendar' | 'external_calendar' | 'dashboard';
-type DetailKey = 'todo' | 'notice' | 'week' | 'absence' | 'today-absence' | `date:${string}`;
+type DetailKey = 'todo' | 'notice' | 'week' | 'absence' | 'today-absence' | `date:${string}` | `person:${string}`;
 interface SharedDashboardProps {
   scopeControl: ReactNode;
   onAddSchedule: (date: string) => void;
@@ -219,28 +219,40 @@ function PreviewRows({ kind, items, today, paused, onOpen, onComplete }: { kind:
       {schedule.is_todo && <button type="button" aria-label={`${schedule.title} ${schedule.is_completed ? '완료 취소' : '완료 처리'}`} aria-pressed={Boolean(schedule.is_completed)} className={`${styles.completeButton} ${schedule.is_completed ? styles.checked : ''}`} onClick={() => onComplete(schedule)}><Check size={16} /></button>}
       <button type="button" data-preview-schedule-id={schedule.id} className={styles.previewButton} title={schedule.title} onClick={() => onOpen(schedule)}>
         <span className={styles.previewTitle}>{schedule.is_urgent && <Siren size={13} className={styles.urgent} />}{schedule.is_todo && getTodoStatus(schedule, today) === '기한 지남' && <span className={styles.overdue}>지연</span>}<span>{cleanTitle(schedule.title)}</span></span>
-        <span className={styles.previewMetadata}>{category === 'leave' ? getAbsenceTypeLabel(schedule) : `${shortDate(schedule.date)} · ${formatScheduleTime({ start_time: schedule.start_time?.slice(0, 5) ?? null, end_time: schedule.end_time?.slice(0, 5) ?? null })}`}{category !== 'leave' && schedule.owner_name && ` · ${schedule.owner_name}`}</span>
+        <span className={styles.previewMetadata}>{category === 'leave' ? getAbsenceTypeLabel(schedule) : <>
+          {shortDate(schedule.date)}<span className={styles.noticeExtras}> · {formatScheduleTime({ start_time: schedule.start_time?.slice(0, 5) ?? null, end_time: schedule.end_time?.slice(0, 5) ?? null })}{schedule.owner_name && ` · ${schedule.owner_name}`}</span>
+        </>}</span>
       </button>
     </div>;
   }} />;
 }
 
-function UpcomingAbsences({ items, today, members, paused, onOpen }: { items: Schedule[]; today: string; members: AbsenceMember[]; paused: boolean; onOpen: (schedule: Schedule) => void }) {
-  return <ContextPreviewCarousel kind="absence" items={items} paused={paused} empty={<p className={styles.previewEmpty}>예정된 휴가·조퇴·외출이 없습니다.</p>} renderRow={(schedule) => {
-    const dates = absenceDates(schedule);
-    const person = getAbsencePeople(schedule, members).join(', ');
+function UpcomingAbsences({ groups, today, paused, onOpen, onGroup }: {
+  groups: UpcomingAbsenceGroup<Schedule>[];
+  today: string;
+  paused: boolean;
+  onOpen: (schedule: Schedule) => void;
+  onGroup: (key: DetailKey) => void;
+}) {
+  const dayLabel = (item: Schedule) => `${scheduleOccursOn(item, today) ? '오늘 · ' : ''}${absenceDates(item)}`;
+  return <ContextPreviewCarousel kind="absence" items={groups} paused={paused} empty={<p className={styles.previewEmpty}>예정된 휴가·조퇴·외출이 없습니다.</p>} renderRow={({ id, label, items }) => {
+    const [schedule, second] = items;
     const type = getAbsenceTypeLabel(schedule);
     const time = schedule.start_time?.slice(0, 5);
-    const day = scheduleOccursOn(schedule, today) ? `오늘 · ${dates}` : dates;
-    const description = [person, type, day, time].filter(Boolean).join(' · ');
-    return <div key={schedule.id} className={styles.previewRow} data-schedule-category="leave">
-      <button type="button" data-preview-schedule-id={schedule.id} className={styles.previewButton} onClick={() => onOpen(schedule)} title={description} aria-label={description}>
+    const pair = items.length === 2 && schedule.date !== second.date
+      && items.every(item => item.date === getScheduleEndDate(item) && !item.start_time && !item.end_time && getAbsenceTypeLabel(item) === type);
+    const description = [label, ...items.map(item => [getAbsenceTypeLabel(item), dayLabel(item), item.start_time?.slice(0, 5)].filter(Boolean).join(' · '))].join(' · ');
+    return <div className={styles.previewRow} data-schedule-category="leave">
+      <button type="button" data-preview-schedule-id={schedule.id} className={styles.previewButton}
+        onClick={() => second ? onGroup(`person:${id}`) : onOpen(schedule)}
+        title={description} aria-label={description} aria-haspopup={second ? 'dialog' : undefined}>
         <span className={styles.previewTitle}>
-          <span className={styles.absenceName}>{person}</span>
+          <span className={styles.absenceName}>{label}</span>
           <span className={styles.absenceType} data-type={type}>{type}</span>
+          {second && <span className={styles.absenceMore}>{items.length}건</span>}
         </span>
         <span className={`${styles.previewMetadata} ${styles.absenceWhen}`}>
-          <span className={styles.absenceDate}>{day}</span>
+          <span className={styles.absenceDate}>{dayLabel(schedule)}{pair && <span className={styles.secondDate}> · {absenceDates(second)}</span>}</span>
           {time && <time>{time}</time>}
         </span>
       </button>
@@ -295,10 +307,8 @@ export default function SharedDashboard({ scopeControl, onAddSchedule, schedules
   const week = schedules.filter((schedule) => scheduleOverlaps(schedule, today, weekEnd)).sort(sortSchedules);
   const absences = teamSchedules.filter((schedule) => getScheduleCategory(schedule) === 'leave' && scheduleOverlaps(schedule, monthStart, monthEnd)).sort(sortSchedules);
   const upcomingAbsences = teamSchedules.filter((schedule) => getScheduleCategory(schedule) === 'leave' && getScheduleEndDate(schedule) >= today).sort((a, b) => (a.date < today ? today : a.date).localeCompare(b.date < today ? today : b.date) || sortSchedules(a, b));
-  const upcomingHeadcount = getUpcomingAbsenceHeadcount(upcomingAbsences, members);
-  const upcomingCountLabel = upcomingHeadcount.hasUnknown
-    ? upcomingHeadcount.people ? `확인 ${upcomingHeadcount.people}명` : '인원 미확인'
-    : `예정 ${upcomingHeadcount.people}명`;
+  const { groups, people, hasUnknown } = groupUpcomingAbsences(upcomingAbsences, members);
+  const upcomingCountLabel = hasUnknown ? people ? `확인 ${people}명` : '인원 미확인' : `예정 ${people}명`;
   const todayAbsences = absencePeople(absences.filter((schedule) => scheduleOccursOn(schedule, today)), members);
   const todayAbsenceItems = absences.filter((schedule) => scheduleOccursOn(schedule, today));
   const cards = [
@@ -308,12 +318,16 @@ export default function SharedDashboard({ scopeControl, onAddSchedule, schedules
     { key: 'absence' as const, label: '이번 달 휴가', count: absencePeople(absences, members).length, unit: '명', items: absences, note: todayAbsences.length ? `오늘 ${todayAbsences.join(', ')}` : '오늘 없음' },
   ];
   const detailFor = (key: DetailKey | null) => {
+    if (key?.startsWith('person:')) {
+      const group = groups.find(person => person.id === key.slice(7));
+      return group && { key, label: `${group.label} 휴가·조퇴·외출`, items: group.items };
+    }
     const date = key?.startsWith('date:') ? key.slice(5) : null;
     return date ? { key, label: `${date === today ? '오늘 · ' : date === tomorrow ? '내일 · ' : ''}${weekdayDate(date)}${holidaysByDate[date]?.length ? ` · ${holidaysByDate[date].join(' · ')}` : ''} 일정`, items: schedules.filter((schedule) => scheduleOccursOn(schedule, date)).sort(sortSchedules) } : key === 'today-absence' ? { key, label: '오늘 휴가·조퇴·외출', items: todayAbsenceItems } : cards.find((card) => card.key === key);
   };
   const selected = detailFor(detailKey);
   const preview = detailFor(peek.active?.key ?? null);
-  const previewActive = Boolean(peek.active) || Boolean(detailKey);
+  const previewActive = Boolean(peek.active) || Boolean(selected);
   const openSchedule = (schedule: Schedule) => { peek.close({ immediate: true }); setDetailKey(null); onOpenSchedule(schedule); };
   const openAll = (key: DetailKey) => {
     setDetailOpener(peek.active?.anchor ?? (document.activeElement instanceof HTMLElement ? document.activeElement : null));
@@ -369,8 +383,8 @@ export default function SharedDashboard({ scopeControl, onAddSchedule, schedules
       </section>
       <aside className={styles.context} aria-label="확인할 내용">
         {[{ key: 'notice' as const, title: '공지사항', icon: <BellRing size={18} />, items: notices }, { key: 'todo' as const, title: '할 일', icon: <ListChecks size={18} />, items: pendingTodos }, { key: 'absence' as const, title: '휴가·조퇴·외출', icon: <Palmtree size={18} />, items: upcomingAbsences }].map((section) => <section key={section.key} className={styles.contextPanel} data-dashboard-context={section.key}>
-          <header className={styles.contextHeading}><h3>{section.icon}{section.title}<span data-context-count title={section.key === 'absence' ? upcomingHeadcount.hasUnknown ? '일부 일정의 인원이 확인되지 않았습니다.' : '오늘 이후 진행 중이거나 예정된 일정의 인원 (중복 제외)' : undefined}>{section.key === 'absence' ? upcomingCountLabel : `${section.items.length}건`}</span></h3><button type="button" {...peek.getTriggerProps(section.key)} aria-label={`${section.title} 미리보기`}>{section.key === 'absence' ? '월간' : '전체'} <ArrowUpRight size={13} /></button></header>
-          {section.key === 'absence' ? <UpcomingAbsences items={section.items} today={today} members={members} paused={previewActive} onOpen={openSchedule} /> : <PreviewRows kind={section.key} items={section.items} today={today} paused={previewActive} onOpen={openSchedule} onComplete={onToggleScheduleComplete} />}
+          <header className={styles.contextHeading}><h3>{section.icon}{section.title}<span data-context-count title={section.key === 'absence' ? hasUnknown ? '일부 일정의 인원이 확인되지 않았습니다.' : '오늘 이후 진행 중이거나 예정된 일정의 인원 (중복 제외)' : undefined}>{section.key === 'absence' ? upcomingCountLabel : `${section.items.length}건`}</span></h3><button type="button" {...peek.getTriggerProps(section.key)} aria-label={`${section.title} 미리보기`}>{section.key === 'absence' ? '월간' : '전체'} <ArrowUpRight size={13} /></button></header>
+          {section.key === 'absence' ? <UpcomingAbsences groups={groups} today={today} paused={previewActive} onOpen={openSchedule} onGroup={openAll} /> : <PreviewRows kind={section.key} items={section.items} today={today} paused={previewActive} onOpen={openSchedule} onComplete={onToggleScheduleComplete} />}
         </section>)}
       </aside>
     </div>

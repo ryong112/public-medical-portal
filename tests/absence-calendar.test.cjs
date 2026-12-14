@@ -67,12 +67,29 @@ test('upcoming headcount counts people rather than absence entries or repeated d
   assert.equal(result.hasUnknown, false);
 });
 
+test('upcoming tiles group by the same identity as the count, keeping every date accessible in order', () => {
+  const members = [{ id: 'a', display_name: '김직원' }, { id: 'b', display_name: '박직원' }];
+  const result = helpers.groupUpcomingAbsences([
+    leave(11, '2026-11-12', { attendee_names: ['김직원', '최직원'] }),
+    leave(12, '2026-11-13', { attendee_member_ids: ['a', 'b'] }),
+    leave(13, '2026-11-14', { owner_member_id: 'a', absence_type: 'early' }),
+    leave(14, '2026-11-15', { owner_name: '이직원' }),
+  ], members);
+  assert.equal(result.people, 4);
+  assert.deepEqual(Array.from(result.groups, group => [group.label, ...Array.from(group.items, item => item.id)]),
+    [['김직원', 11, 12, 13], ['최직원', 11], ['박직원', 12], ['이직원', 14]]);
+  assert.equal(new Set(result.groups.map(group => group.id)).size, 4);
+});
+
 test('upcoming headcount excludes ID-less unknown labels but retains unknown member IDs', () => {
   const unknown = leave(1, '2026-11-12', { title: '휴가' });
   const normalizedUnknown = leave(2, '2026-11-13', { title: '휴가', attendee_names: ['이름　미상'] });
   const onlyUnknown = helpers.getUpcomingAbsenceHeadcount([unknown, normalizedUnknown]);
   assert.equal(onlyUnknown.people, 0);
   assert.equal(onlyUnknown.hasUnknown, true);
+  const { groups } = helpers.groupUpcomingAbsences([unknown, normalizedUnknown]);
+  assert.equal(groups.length, 1);
+  assert.deepEqual(Array.from(groups[0].items, item => item.id), [1, 2]);
   const knownAndUnknown = helpers.getUpcomingAbsenceHeadcount([
     unknown,
     leave(3, '2026-11-14', { title: '휴가', attendee_member_ids: ['inactive-a', 'inactive-b'], attendee_names: ['이름 미상'] }),

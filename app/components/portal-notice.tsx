@@ -13,6 +13,8 @@ interface Props<T extends DashboardSchedule> {
   onOpen: (notice: T) => void;
 }
 
+const ROTATE_INTERVAL = 6000;
+
 function Countdown({ date, today }: { date: string; today: string }) {
   const days = getDayDistance(date, today);
   if (days === null) return null;
@@ -22,15 +24,44 @@ function Countdown({ date, today }: { date: string; today: string }) {
 
 export default function PortalNotice<T extends DashboardSchedule>({ notices, today, titleFor, onOpen }: Props<T>) {
   const [index, setIndex] = useState(0);
+  const [moving, setMoving] = useState(false);
   const [expanded, setExpanded] = useState(false);
   const trigger = useRef<HTMLButtonElement>(null);
-  const current = notices[index % notices.length];
+  const position = index % notices.length;
+  const current = notices[position];
+  const previous = moving && notices.length > 1 ? notices[(position + notices.length - 1) % notices.length] : null;
 
   useEffect(() => {
-    if (notices.length < 2 || expanded) return;
-    const timer = window.setInterval(() => setIndex((i) => (i + 1) % notices.length), 4000);
-    return () => window.clearInterval(timer);
+    if (notices.length < 2) return;
+    const media = window.matchMedia('(min-width: 96rem) and (prefers-reduced-motion: no-preference)');
+    let timer: number | undefined;
+    const sync = () => {
+      window.clearInterval(timer);
+      if (expanded || document.hidden || !media.matches) return;
+      timer = window.setInterval(() => {
+        // Escape can dismiss the list while focus remains on the trigger.
+        if (trigger.current?.matches(':hover, :focus')) return;
+        setIndex((i) => (i + 1) % notices.length);
+        setMoving(true);
+      }, ROTATE_INTERVAL);
+    };
+    const refresh = () => { setMoving(false); sync(); };
+    sync();
+    document.addEventListener('visibilitychange', refresh);
+    media.addEventListener('change', refresh);
+    return () => {
+      window.clearInterval(timer);
+      document.removeEventListener('visibilitychange', refresh);
+      media.removeEventListener('change', refresh);
+    };
   }, [notices.length, expanded]);
+
+  const line = (notice: T) => (
+    <span className={styles.line}>
+      <span className={styles.title}>{titleFor(notice)}</span>
+      <Countdown date={notice.date} today={today} />
+    </span>
+  );
 
   const open = (notice: T) => {
     setExpanded(false);
@@ -55,9 +86,14 @@ export default function PortalNotice<T extends DashboardSchedule>({ notices, tod
         <span className={styles.label}>
           <Megaphone size={17} strokeWidth={2.2} aria-hidden="true" />
           <span>공지사항</span>
+          {notices.length > 1 && <span className={styles.position}>{position + 1}/{notices.length}</span>}
         </span>
-        <span className={styles.title}>{titleFor(current)}</span>
-        <Countdown date={current.date} today={today} />
+        <span className={styles.viewport}>
+          <span key={current.id} className={styles.track} data-moving={Boolean(previous)} onAnimationEnd={() => setMoving(false)}>
+            {previous && <span aria-hidden="true" className={styles.previous}>{line(previous)}</span>}
+            {line(current)}
+          </span>
+        </span>
       </button>
       {expanded && (
         <div className={styles.panel}>
