@@ -268,6 +268,34 @@ const viewports = [{ width: 1920, height: 1080 }, { width: 1840, height: 960 }, 
       await carouselPage.clock.runFor(12000);
     } finally { await carouselContext.close(); }
   };
+  // Measure the actual preview rows (or empty message), not a potentially full-height wrapper.
+  const assertCenteredContext = async (target, label) => {
+    const sections = await target.locator('[data-dashboard-context]').evaluateAll(panels => panels.map(panel => {
+      const start = panel.querySelector('header').getBoundingClientRect().bottom;
+      const end = panel.getBoundingClientRect().bottom;
+      const carousel = panel.querySelector('[data-context-carousel]');
+      const rows = [...carousel.querySelectorAll('[data-preview-schedule-id]')].filter(row => !row.closest('[inert]'));
+      const content = rows.length ? rows : [carousel.querySelector('p')];
+      const bounds = content.map(node => node.getBoundingClientRect());
+      return {
+        kind: panel.dataset.dashboardContext,
+        visible: content.every((node, i) => bounds[i].height > 0 && node.innerText.trim()),
+        above: Math.min(...bounds.map(rect => rect.top)) - start,
+        below: end - Math.max(...bounds.map(rect => rect.bottom)),
+      };
+    }));
+    assert.deepEqual(sections.map(section => section.kind).sort(), ['absence', 'notice', 'todo']);
+    for (const section of sections) {
+      const { visible, above, below } = section;
+      assert.ok(visible && above >= -1 && below >= -1 && Math.abs(above - below) <= 6,
+        `${label}: content stays centered below its heading (within 3px): ${JSON.stringify(section)}`);
+    }
+  };
+  const assertCountdown = async (target, key, id, expected) => {
+    const badge = target.locator(`[data-dashboard-context="${key}"] [data-preview-schedule-id="${id}"] [data-countdown]`);
+    assert.ok(await badge.isVisible(), `${key} ${id}: countdown is visible`);
+    assert.equal((await badge.innerText()).trim(), expected, `${key} ${id}: countdown uses the event date`);
+  };
   const assertContextCarousels = async () => {
     const savedFixtures = structuredClone(fixtures);
     const contextFixtures = [
@@ -410,7 +438,7 @@ const viewports = [{ width: 1920, height: 1080 }, { width: 1840, height: 960 }, 
       await panel('absence').locator('[data-context-carousel-capacity="4"]').waitFor();
       await advanceContext('notice');
       // Two notices and four people (five records) fit without any autoplay.
-      fixtures.splice(0, fixtures.length, ...contextFixtures.slice(0, 2),
+      fixtures.splice(0, fixtures.length, contextFixtures[0], { ...contextFixtures[1], date: '2026-11-13' },
         ...contextFixtures.slice(14, 18).map((item, i) => ({ ...item, date: '2026-11-' + (15 + i) })),
         { ...contextFixtures[17], id: 704, date: '2026-11-19' });
       await rotatingPage.reload();
@@ -423,6 +451,10 @@ const viewports = [{ width: 1920, height: 1080 }, { width: 1840, height: 960 }, 
         await rotatingPage.waitForTimeout(60);
         assert.equal(await panel('absence').locator('[data-context-count]').innerText(), '예정 4명');
         assert.ok(await panel('notice').evaluate(element => element.parentElement.scrollHeight <= element.parentElement.clientHeight + 1));
+        await assertCenteredContext(rotatingPage, `fixed previews ${size.width}x${size.height}`);
+        await assertCountdown(rotatingPage, 'notice', 500, 'D-Day');
+        await assertCountdown(rotatingPage, 'notice', 501, 'D-1');
+        await assertCountdown(rotatingPage, 'absence', 700, 'D-3');
         for (const [key, ids] of [['absence', [700, 701, 702, 703]], ['notice', [500, 501]]]) {
           assert.deepEqual(await visibleContextIds(key), ids);
           assert.equal(await carousel(key).getAttribute('data-context-carousel-paused'), 'true');
@@ -483,6 +515,8 @@ const viewports = [{ width: 1920, height: 1080 }, { width: 1840, height: 960 }, 
     assert.equal(await summary('todo').locator('[data-dashboard-count]').innerText(), '2');
     assert.equal(await summary('notice').locator('[data-dashboard-count]').innerText(), '1');
     assert.equal(await summary('week').locator('[data-dashboard-count]').innerText(), '7');
+    await assertCountdown(page, 'todo', 6, '지연');
+    await assertCenteredContext(page, 'single notice and absence');
     const initialCount = await dayPanel('today').locator('[data-dashboard-count]').innerText();
     await legend().getByText('회의', { exact: true }).click();
     assert.equal(await dayPanel('today').locator('[data-dashboard-count]').innerText(), initialCount, 'clicking a legend label never hides other categories');
@@ -535,6 +569,9 @@ const viewports = [{ width: 1920, height: 1080 }, { width: 1840, height: 960 }, 
     for (const viewport of viewports) {
       await settleLayout(viewport);
       await assertFits(`empty ${viewport.width}x${viewport.height}`);
+      if (viewport.width >= 1366 && viewport.height > 720) {
+        await assertCenteredContext(page, `empty previews ${viewport.width}x${viewport.height}`);
+      }
       await assertContentHeight(`empty ${viewport.width}x${viewport.height}`, { today: 0, tomorrow: 0 });
       assert.equal(await dayPanel('today').getByText('오늘은 일정이 없습니다.', { exact: true }).count(), 1);
       assert.equal(await dayPanel('tomorrow').getByText('내일은 일정이 없습니다.', { exact: true }).count(), 1);

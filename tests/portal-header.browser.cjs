@@ -115,6 +115,11 @@ const notice = event(10, '11월 부서 운영자료 제출 안내', { date: '202
   try {
     const admin = await createPage(true);
     page = admin.page;
+    const sidebar = page.getByRole('complementary', { name: '문서 분류' });
+    const policy = sidebar.getByRole('button', { name: '📁 26년 정책결정회의', exact: true });
+    await policy.locator('[data-countdown="D-Day"]').waitFor();
+    assert.equal(await policy.locator('time').getAttribute('datetime'), '2026-11-13');
+    assert.equal(await sidebar.getByRole('button', { name: '📁 26년 팀회의록', exact: true }).locator('[data-countdown]').count(), 0);
     const header = () => page.locator('header').first();
     const internal = () => header().getByRole('navigation', { name: '포털 기능' });
     const desktop = () => header().locator('[aria-label="포털 바로가기"]');

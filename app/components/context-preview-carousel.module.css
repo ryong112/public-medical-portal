@@ -1,22 +1,30 @@
 .carousel {
   --context-carousel-row-height: 45px;
+  --step: calc(100% / var(--context-preview-rows, 2));
+  margin-block: auto;
   width: 100%;
   min-width: 0;
-  max-height: calc(var(--context-preview-rows, 2) * var(--context-carousel-row-height));
   overflow: hidden;
+}
+.carousel:not(.empty) {
+  display: flex;
+  flex-direction: column;
+  flex: 1 0 auto;
+  max-height: calc(var(--context-preview-rows, 2) * 76px);
 }
 .track, .outgoing {
   display: grid;
+  grid-auto-rows: 1fr;
   grid-template-columns: repeat(var(--context-preview-columns, 1), minmax(0, 1fr));
 }
-.track { position: relative; }
-.outgoing { position: absolute; inset: auto 0 100%; pointer-events: none; }
-.row { width: 100%; min-width: 0; height: var(--context-carousel-row-height); }
+.track { position: relative; flex: 1 0 auto; }
+/* A rotating preview always fills its capacity. Slide one actual grid row. */
+.outgoing { position: absolute; inset: auto 0 100%; height: var(--step); pointer-events: none; }
+.row { width: 100%; min-width: 0; min-height: var(--context-carousel-row-height); }
 .row:only-child { grid-column: 1 / -1; }
 .row > * { height: 100%; }
-.empty { max-height: none; }
 @keyframes advancePreview {
-  from { transform: translateY(var(--context-carousel-row-height)); }
+  from { transform: translateY(var(--step)); }
   to { transform: translateY(0); }
 }
 @media (prefers-reduced-motion: no-preference) {

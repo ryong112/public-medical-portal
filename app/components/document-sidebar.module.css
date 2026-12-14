@@ -171,17 +171,17 @@
 .note { display: block; color: var(--portal-muted); font-size: 13px; font-weight: 510; }
 .date {
   display: flex;
-  width: fit-content;
-  max-width: 100%;
   align-items: center;
-  gap: 4px;
+  gap: 6px;
   margin-top: 2px;
   font-size: 13px;
   line-height: 18px;
-  font-weight: 520;
-  color: var(--portal-muted);
+  font-weight: 570;
+  color: #38516a;
   word-break: keep-all;
 }
+.date time { display: inline-flex; align-items: center; gap: 4px; }
+.date [data-countdown] { font-size: max(12px, .9em); }
 .date svg { flex-shrink: 0; }
 @media (min-width: 1536px) {
   .nav { margin-top: 18px; }
@@ -220,3 +220,4 @@
 .library[data-large] .label { font-size: 21px; }
 .library[data-large] .sectionTitle button { font-size: 18px; }
 .library[data-large] .date, .library[data-large] .note { font-size: 17px; line-height: 1.36; }
+.library[data-large] .date svg { display: none; }

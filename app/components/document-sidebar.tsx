@@ -6,6 +6,8 @@ import {
   GripVertical, LayoutDashboard, LoaderCircle, MessagesSquare, Network, NotebookPen,
   Plus, RefreshCw, Scale, Search, X,
 } from 'lucide-react';
+import type { FolderMeeting } from '@/lib/folder-meetings';
+import ScheduleCountdown from './schedule-countdown';
 import { useDisplayToggle } from './use-display-toggle';
 import styles from './document-sidebar.module.css';
 import CategoryActions from './category-actions';
@@ -19,7 +21,8 @@ interface DocumentSidebarProps {
   selectedCategory: string;
   categories: { id: number; name: string; order_index: number }[];
   fileCount: number;
-  meetingDate: (name: string) => string | null;
+  today: string;
+  meetingDate: (name: string) => FolderMeeting | null;
   onRename: (id: number, name: string) => Promise<void>;
   onDelete: (id: number, name: string) => void;
   onCreate: (name: string) => Promise<void>;
@@ -27,6 +30,18 @@ interface DocumentSidebarProps {
   loadError: string;
   loading: boolean;
   onRefresh: () => void;
+}
+
+function MeetingDate({ meeting: { date, inferred }, today, id, largeText }: { meeting: FolderMeeting; today: string; id: number; largeText: boolean }) {
+  const [year, month, day] = date.split('-').map(Number);
+  const weekday = '일월화수목금토'[new Date(year, month - 1, day).getDay()];
+  const yearLabel = year === Number(today.slice(0, 4)) ? '' : `${year}년 `;
+  const status = inferred ? ' 예상' : date > today && !largeText && !yearLabel ? ' 예정' : '';
+  return <span id={`folder-detail-${id}`} className={styles.date}
+    title={inferred ? '팀회의 일정 미등록 · 정책결정회의가 있는 주의 월요일 기준' : undefined}>
+    <time dateTime={date}><CalendarDays size={13} aria-hidden="true" />{`${yearLabel}${month}월 ${day}일(${weekday})${status}`}</time>
+    <ScheduleCountdown date={date} today={today} />
+  </span>;
 }
 
 const normalize = (text: string) => text.normalize('NFKC').toLowerCase().replace(/\s+/gu, '');
@@ -82,7 +97,7 @@ function FolderLabel({ label }: { label: string }) {
 const iconStyle = 'grid size-9 shrink-0 place-items-center rounded-lg text-slate-600 hover:bg-slate-200 hover:text-slate-950 disabled:opacity-50';
 
 export default function DocumentSidebar({
-  open, onClose, onHome, onFolder, view, selectedCategory, categories, fileCount, meetingDate,
+  open, onClose, onHome, onFolder, view, selectedCategory, categories, fileCount, today, meetingDate,
   onRename, onDelete, onCreate, onReorder, loadError, loading, onRefresh,
 }: DocumentSidebarProps) {
   const closeButton = useRef<HTMLButtonElement>(null);
@@ -221,11 +236,11 @@ export default function DocumentSidebar({
                 {items.map(({ id, name, label, marker }) => {
                   const active = view === 'files' && selectedCategory === name;
                   const FolderIcon = marker?.Icon ?? (active ? FolderOpen : Folder);
-                  const date = meetingDate(name);
+                  const meeting = meetingDate(name);
                   const canOrder = !busy && !needle && !loadError && visible.length > 1;
                   return (
                     <div key={id} draggable={canOrder}
-                      data-scheduled={Boolean(date) || undefined} data-selected={active || undefined}
+                      data-scheduled={Boolean(meeting) || undefined} data-selected={active || undefined}
                       onDragStart={(event) => {
                         if (!canOrder) { event.preventDefault(); return; }
                         event.dataTransfer.effectAllowed = 'move';
@@ -248,7 +263,7 @@ export default function DocumentSidebar({
                       className={`group ${styles.entry} ${marker?.tone ?? ''} ${dragId === id ? 'opacity-40' : dropId === id ? 'ring-2 ring-teal-600' : ''}`}
                     >
                       <button type="button" aria-label={`📁 ${name}`} title={name} aria-current={active ? 'page' : undefined}
-                        aria-describedby={date ? `folder-detail-${id}` : undefined}
+                        aria-describedby={meeting ? `folder-detail-${id}` : undefined}
                         aria-keyshortcuts={canOrder ? 'Alt+ArrowUp Alt+ArrowDown' : undefined}
                         onClick={() => { onFolder(name); onClose(); }}
                         onKeyDown={(event) => {
@@ -266,7 +281,7 @@ export default function DocumentSidebar({
                         {canOrder && <GripVertical className={styles.grip} size={14} aria-hidden="true" />}
                         <span className={styles.description}>
                           <FolderLabel label={label} />
-                          {date && <span id={`folder-detail-${id}`} className={styles.date}><CalendarDays size={13} aria-hidden="true" />{date}</span>}
+                          {meeting && <MeetingDate meeting={meeting} today={today} id={id} largeText={largeText} />}
                         </span>
                       </button>
                       <CategoryActions name={name} onRename={(nextName) => onRename(id, nextName)} onDelete={() => onDelete(id, name)} />

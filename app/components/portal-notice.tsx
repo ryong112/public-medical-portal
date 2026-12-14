@@ -3,7 +3,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { Megaphone } from 'lucide-react';
 import { formatScheduleDateRange, type DashboardSchedule } from '@/lib/dashboard-schedules';
-import { getDayDistance } from '@/lib/schedule-proximity';
+import ScheduleCountdown from './schedule-countdown';
 import styles from './portal-notice.module.css';
 
 interface Props<T extends DashboardSchedule> {
@@ -14,13 +14,6 @@ interface Props<T extends DashboardSchedule> {
 }
 
 const ROTATE_INTERVAL = 6000;
-
-function Countdown({ date, today }: { date: string; today: string }) {
-  const days = getDayDistance(date, today);
-  if (days === null) return null;
-  const label = days < 0 ? '진행 중' : days === 0 ? 'D-Day' : `D-${days}`;
-  return <span className={styles.countdown} data-imminent={days === 0 || days === 1}>{label}</span>;
-}
 
 export default function PortalNotice<T extends DashboardSchedule>({ notices, today, titleFor, onOpen }: Props<T>) {
   const [index, setIndex] = useState(0);
@@ -59,7 +52,7 @@ export default function PortalNotice<T extends DashboardSchedule>({ notices, tod
   const line = (notice: T) => (
     <span className={styles.line}>
       <span className={styles.title}>{titleFor(notice)}</span>
-      <Countdown date={notice.date} today={today} />
+      <ScheduleCountdown className={styles.countdown} date={notice.date} today={today} />
     </span>
   );
 
@@ -102,7 +95,7 @@ export default function PortalNotice<T extends DashboardSchedule>({ notices, tod
             {notices.map((notice) => (
               <button key={notice.id} type="button" onClick={() => open(notice)}>
                 <span>{titleFor(notice)}<small>{formatScheduleDateRange(notice)}</small></span>
-                <Countdown date={notice.date} today={today} />
+                <ScheduleCountdown className={styles.countdown} date={notice.date} today={today} />
               </button>
             ))}
           </div>

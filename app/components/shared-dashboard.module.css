@@ -253,7 +253,6 @@
   display: flex;
   flex: 1 0 auto;
   flex-direction: column;
-  justify-content: center;
   min-width: 0;
 }
 .contextPanel + .contextPanel { border-top: 1px solid var(--rule); }
@@ -269,18 +268,26 @@
 .contextHeading h3 > span { font-size: 14px; font-weight: 620; }
 .contextHeading > button, .weekControls > button { display: flex; align-items: center; gap: 3px; margin-left: auto; font-size: 13px; font-weight: 600; color: var(--muted); white-space: nowrap; padding-block: 4px; }
 .contextPanel [data-context-carousel-row] + [data-context-carousel-row] { box-shadow: inset 0 1px #dbe4eb; }
-.contextPanel [data-context-carousel='absence'] [data-context-carousel-row]:nth-child(even) {
-  border-left: 1px solid #cfd9e3;
-  padding-left: clamp(6px, 2.3cqw, 10px);
-}
-.contextPanel [data-context-carousel='absence'] [data-context-carousel-row]:nth-child(odd):not(:only-child) { padding-right: clamp(6px, 2.3cqw, 10px); }
+.contextPanel [data-context-carousel='absence'] [data-context-carousel-row]:nth-child(even) { border-left: 1px solid #cfd9e3; }
 .contextPanel [data-context-carousel='absence'] [data-context-carousel-row]:nth-child(2) { box-shadow: none; }
+.contextPanel [data-context-carousel='absence'] [data-context-carousel-row]:nth-child(3):last-child { grid-column: 1 / -1; }
 .previewRow { display: flex; align-items: center; gap: 8px; min-width: 0; }
-.previewButton { display: flex; flex-direction: column; justify-content: center; flex: 1; min-width: 0; height: 100%; text-align: left; }
-.previewTitle { display: flex; align-items: center; gap: 4px; min-width: 0; font-size: 15px; line-height: 20px; font-weight: 650; }
-.previewTitle > span:last-child { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.previewMetadata { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 13px; line-height: 17px; color: var(--muted); }
-.absenceName, .absenceDate { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.previewRow:has(.completeButton) { padding-right: 37px; }
+.previewButton {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  flex: 1;
+  min-width: 0;
+  height: 100%;
+  padding-inline: 3px;
+  text-align: center;
+}
+.previewTitle { display: flex; align-items: center; gap: 5px; max-width: 100%; font-size: 15px; line-height: 20px; font-weight: 650; }
+.previewTitle [data-countdown] { font-size: 12px; }
+.previewMetadata { max-width: 100%; font-size: 13px; line-height: 17px; color: var(--muted); font-variant-numeric: tabular-nums; }
+.previewName, .previewMetadata, .absenceName, .absenceDate { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .absenceType {
   flex-shrink: 0;
   border-radius: 5px;
@@ -297,13 +304,15 @@
 .absenceWhen time { flex-shrink: 0; }
 .absenceMore { flex-shrink: 0; color: #514478; font-size: 12px; font-weight: 700; }
 @container context (width < 380px) {
+  .previewTitle { gap: 3px; }
+  .previewTitle [data-countdown] { padding-inline: 4px; }
   .absenceName { font-size: 14px; }
   .absenceType { padding-inline: 3px; }
   .absenceWhen { font-size: 12px; gap: 3px; }
   .secondDate { display: none; }
 }
 .dashboard .previewButton:focus-visible { outline-offset: -2px; border-radius: 5px; }
-.previewEmpty { padding: 5px 0; font-size: 14px; line-height: 18px; color: var(--muted); }
+.previewEmpty { text-align: center; padding: 5px 0; font-size: 14px; line-height: 18px; color: var(--muted); }
 .week { padding: 0 clamp(8px, .9cqw, 14px) 14px; }
 .weekHeading { height: 54px; padding-inline: 4px; }
 .weekHeading h3 { font-size: 18px; }
@@ -357,7 +366,7 @@
   .contextPanel[data-dashboard-context='notice'] .previewButton {
     flex-direction: row;
     align-items: center;
-    justify-content: space-between;
+    justify-content: center;
     gap: 6px;
   }
   .contextPanel[data-dashboard-context='notice'] .previewMetadata { flex: none; }

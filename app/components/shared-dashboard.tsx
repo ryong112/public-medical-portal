@@ -7,6 +7,7 @@ import { ArrowUpRight, BellRing, CalendarDays, CalendarCheck2, Check, ChevronLef
 import AnchoredPreview, { useAnchoredPreview } from './anchored-preview';
 import AbsenceMiniCalendar from './absence-mini-calendar';
 import CampusPhoto from './campus-photo';
+import ScheduleCountdown from './schedule-countdown';
 import ContextPreviewCarousel from './context-preview-carousel';
 import WeeklyDayTile from './weekly-day-tile';
 import { collectAbsencePersonEntries, getAbsencePeople, groupUpcomingAbsences, type AbsenceMember, type UpcomingAbsenceGroup } from '@/lib/absence-calendar';
@@ -220,13 +221,26 @@ function SummaryDetail({ title, items, today, onClose, onOpen, onComplete, onAbs
 function PreviewRows({ kind, items, today, paused, onOpen, onComplete }: { kind: 'notice' | 'todo'; items: Schedule[]; today: string; paused: boolean; onOpen: (schedule: Schedule) => void; onComplete: (schedule: Schedule) => void }) {
   return <ContextPreviewCarousel kind={kind} items={items} paused={paused} empty={<p className={styles.previewEmpty}>등록된 항목이 없습니다.</p>} renderRow={(schedule) => {
     const category = getScheduleCategory(schedule);
+    const deadline = kind === 'todo';
+    const date = deadline ? getScheduleEndDate(schedule) : schedule.date;
+    const detail = category === 'leave' ? getAbsenceTypeLabel(schedule) : formatScheduleTime({
+      start_time: schedule.start_time?.slice(0, 5) ?? null,
+      end_time: schedule.end_time?.slice(0, 5) ?? null,
+    });
     return <div key={schedule.id} className={styles.previewRow} data-schedule-category={category}>
       {schedule.is_todo && <button type="button" aria-label={`${schedule.title} ${schedule.is_completed ? '완료 취소' : '완료 처리'}`} aria-pressed={Boolean(schedule.is_completed)} className={`${styles.completeButton} ${schedule.is_completed ? styles.checked : ''}`} onClick={() => onComplete(schedule)}><Check size={16} /></button>}
       <button type="button" data-preview-schedule-id={schedule.id} className={styles.previewButton} title={schedule.title} onClick={() => onOpen(schedule)}>
-        <span className={styles.previewTitle}>{schedule.is_urgent && <Siren size={13} className={styles.urgent} />}{schedule.is_todo && getTodoStatus(schedule, today) === '기한 지남' && <span className={styles.overdue}>지연</span>}<span>{cleanTitle(schedule.title)}</span></span>
-        <span className={styles.previewMetadata}>{category === 'leave' ? getAbsenceTypeLabel(schedule) : <>
-          {shortDate(schedule.date)}<span className={styles.noticeExtras}> · {formatScheduleTime({ start_time: schedule.start_time?.slice(0, 5) ?? null, end_time: schedule.end_time?.slice(0, 5) ?? null })}{schedule.owner_name && ` · ${schedule.owner_name}`}</span>
-        </>}</span>
+        <span className={styles.previewTitle}>
+          {schedule.is_urgent && <Siren size={13} className={styles.urgent} />}
+          <span className={styles.previewName}>{cleanTitle(schedule.title)}</span>
+          <ScheduleCountdown date={date} today={today} deadline={deadline} />
+        </span>
+        <span className={styles.previewMetadata}>
+          {weekdayDate(date)}<span className={styles.noticeExtras}>
+            {deadline && schedule.date !== date ? ' 마감' : ` · ${detail}`}
+            {schedule.owner_name && ` · ${schedule.owner_name}`}
+          </span>
+        </span>
       </button>
     </div>;
   }} />;
@@ -255,9 +269,10 @@ function UpcomingAbsences({ groups, today, paused, onOpen, onGroup }: {
           <span className={styles.absenceName}>{label}</span>
           <span className={styles.absenceType} data-type={type}>{type}</span>
           {second && <span className={styles.absenceMore}>{items.length}건</span>}
+          <ScheduleCountdown date={schedule.date} today={today} />
         </span>
         <span className={`${styles.previewMetadata} ${styles.absenceWhen}`}>
-          <span className={styles.absenceDate}>{dayLabel(schedule)}{pair && <span className={styles.secondDate}> · {absenceDates(second)}</span>}</span>
+          <span className={styles.absenceDate}>{absenceDates(schedule)}{pair && <span className={styles.secondDate}> · {absenceDates(second)}</span>}</span>
           {time && <time>{time}</time>}
         </span>
       </button>

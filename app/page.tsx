@@ -28,6 +28,7 @@ import WeeklySchedulePrint from '@/app/components/weekly-schedule-print';
 import { useDocumentDialog, type DocumentFile, type DocumentUpdateValues } from '@/app/components/document-library';
 import DocumentWorkspace from '@/app/components/document-workspace';
 import DocumentPreviewModal from '@/app/components/document-preview-modal';
+import { createFolderMeetingLookup } from '@/lib/folder-meetings';
 import DocumentSidebar from '@/app/components/document-sidebar';
 import { createDocumentArchive, documentSnapshot } from '@/lib/document-archive';
 import { folderDocuments, saveDocumentBlob, validateCategoryName, type DocumentCategory } from '@/lib/document-folder';
@@ -241,11 +242,15 @@ export default function IntegratedPortal() {
   }, [isDedicatedKiosk]);
 
   useEffect(() => {
-    const interval = window.setInterval(() => {
-      const nextToday = getLocalDateKey();
-      setTodayStr((currentToday) => currentToday === nextToday ? currentToday : nextToday);
-    }, 60_000);
-    return () => window.clearInterval(interval);
+    const refreshToday = () => setTodayStr(getLocalDateKey());
+    const interval = window.setInterval(refreshToday, 60_000);
+    document.addEventListener('visibilitychange', refreshToday);
+    window.addEventListener('focus', refreshToday);
+    return () => {
+      window.clearInterval(interval);
+      document.removeEventListener('visibilitychange', refreshToday);
+      window.removeEventListener('focus', refreshToday);
+    };
   }, []);
 
   const handleDeviceApproved = useCallback((access: { userId: string; isAdmin: boolean }) => {
@@ -359,6 +364,7 @@ export default function IntegratedPortal() {
     });
     return () => window.cancelAnimationFrame(frame);
   }, [latestChat, lastReadChat, viewingChat]);
+  const folderMeeting = useMemo(() => createFolderMeetingLookup(schedules, todayStr), [schedules, todayStr]);
   const activeNotices = useMemo(() => schedules
     .filter(s => s.is_notice && getScheduleEndDate(s) >= todayStr)
     .sort((a, b) => a.date.localeCompare(b.date)), [schedules, todayStr]);
@@ -491,56 +497,6 @@ export default function IntegratedPortal() {
     const label = scheduleCategoryStyles[category].label;
     const title = schedule.title.replace(/^\s*(회의|출장|내부일정)\s*[)）:：·-]\s*/u, (prefix, type) => type === label ? '' : prefix);
     return title && title !== label ? `${label} · ${title}` : label;
-  };
-
-  const getCategoryScheduleKey = (categoryName: string) => {
-    if (categoryName.includes('회의록')) return null;
-    if (categoryName.includes('정책결정회의')) return '정책결정회의';
-    if (categoryName.includes('월례회의')) return '월례회의';
-    if (categoryName.includes('팀회의')) return '팀회의';
-    if (categoryName.includes('확대간부회의')) return '확대간부회의';
-
-    const normalizedName = categoryName
-      .replace(/^\s*\d{2,4}년(?:도)?\s*/u, '')
-      .replace(/\([^)]*\)/gu, '')
-      .replace(/회의록\s*$/u, '회의')
-      .replace(/(?:공유자료|공유문서|자료|문서)\s*$/u, '')
-      .trim();
-    return normalizedName.length >= 3 ? normalizedName : null;
-  };
-
-  const getNextCategoryScheduleDate = (categoryName: string) => {
-    const scheduleKey = getCategoryScheduleKey(categoryName);
-    if (!scheduleKey) return null;
-
-    const directSchedule = schedules
-      .filter((schedule) => typeof schedule.title === 'string' && schedule.title.trim().length >= 2 && (schedule.title.includes(scheduleKey) || scheduleKey.includes(schedule.title)) && getScheduleEndDate(schedule) >= todayStr)
-      .sort((first, second) => first.date.localeCompare(second.date))[0];
-    if (directSchedule) return directSchedule.date;
-
-    // 팀회의 일정이 따로 등록되지 않은 경우 정책결정회의가 있는 주의 월요일을 사용합니다.
-    if (scheduleKey === '팀회의') {
-      const policySchedule = schedules
-        .filter((schedule) => typeof schedule.title === 'string' && schedule.title.includes('정책결정회의'))
-        .map((schedule) => {
-          const policyDate = new Date(`${schedule.date}T00:00:00`);
-          const daysFromMonday = (policyDate.getDay() + 6) % 7;
-          policyDate.setDate(policyDate.getDate() - daysFromMonday);
-          return getLocalDateKey(policyDate);
-        })
-        .filter((date) => date >= todayStr)
-        .sort()[0];
-      return policySchedule ?? null;
-    }
-
-    return null;
-  };
-
-  const formatUpcomingCategoryDate = (dateKey: string) => {
-    const [year, month, day] = dateKey.split('-').map(Number);
-    const currentYear = Number(todayStr.slice(0, 4));
-    const weekday = ['일', '월', '화', '수', '목', '금', '토'][new Date(year, month - 1, day).getDay()];
-    return `${year !== currentYear ? `${year}년 ` : ''}${month}월 ${day}일(${weekday}) 예정`;
   };
 
   const queueUndoableDeletion = ({
@@ -1307,12 +1263,8 @@ export default function IntegratedPortal() {
           selectedCategory={selectedCategory}
           categories={categories}
           fileCount={files.length}
-          meetingDate={(name) => {
-            if (name.includes('회의록') || !/팀회의|정책결정회의|월례회의|확대간부회의/u.test(name)) return null;
-            const date = getNextCategoryScheduleDate(name);
-            const year = name.match(/^(\d{2}|\d{4})년/u)?.[1];
-            return date && (!year || date.slice(0, 4).endsWith(year)) ? formatUpcomingCategoryDate(date) : null;
-          }}
+          today={todayStr}
+          meetingDate={folderMeeting}
           onRename={renameCategory}
           onDelete={onDeleteCategoryWithFiles}
           onCreate={createCategory}

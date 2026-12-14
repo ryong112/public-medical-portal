@@ -35,3 +35,43 @@ test('invalid dates do not silently roll over or produce NaN labels', () => {
   assert.equal(getDayProximityLabel('bad-date', '2026-11-12'), '날짜 미정');
   assert.equal(getScheduleProximityLabel({ date: '2026-11-13' }, ''), '날짜 미정');
 });
+
+const { createFolderMeetingLookup } = load('lib/folder-meetings.ts');
+const meeting = (title, date, end_date = null) => ({ title, date, end_date });
+
+test('folder countdown handles schedule prefixes, spacing, year and the nearest meeting in each year', () => {
+  const find = createFolderMeetingLookup([
+    meeting('팀회의', '2026-12-28'), meeting('회의) 팀 회의 (본관)', '2026-12-21'),
+    meeting('제1차 팀회의', '2027-01-04'), meeting('12월 확대간부회의', '2026-12-31'),
+    meeting('회의）정책 결정 회의', '2026-12-23'), meeting('팀회의', '2026-12-12'),
+    meeting('2026년 12월 월례회의', '2026-12-22'),
+  ], '2026-12-14');
+  assert.equal(find('26년 팀회의').date, '2026-12-21');
+  assert.equal(find('2027년도 팀 회의').date, '2027-01-04');
+  assert.equal(find('28년 팀회의'), null);
+  assert.equal(find('팀회의록'), null);
+  assert.equal(find('26년 정책결정회의').date, '2026-12-23');
+  assert.equal(find('확대간부회의').date, '2026-12-31');
+  assert.equal(find('월례회의').date, '2026-12-22');
+  assert.equal(find('26년 팀회의').inferred, false);
+});
+
+test('generic titles, minutes, other teams, deadlines and invalid dates never create meeting reminders', () => {
+  const find = createFolderMeetingLookup([
+    ...['회의', '팀회의록 작성', '타팀회의', '팀회의 자료 제출', '팀회의(자료 제출)', '정책결정회의(취소)', '월례회의록'].map(title => meeting(title, '2026-12-15')),
+    meeting('팀회의', '2026-12-32'), meeting('확대간부회의', '2026-12-01', '2026-12-13'),
+  ], '2026-12-14');
+  for (const name of ['팀회의', '정책결정회의', '확대간부회의', '월례회의', '공유자료']) assert.equal(find(name), null);
+});
+
+test('a current meeting takes precedence and a fallback Monday is marked as estimated only while upcoming', () => {
+  const schedules = [meeting('정책결정회의', '2027-01-01'), meeting('팀회의', '2027-01-11')];
+  const find = createFolderMeetingLookup(schedules, '2026-12-14');
+  assert.equal(find('26년 팀회의').date, '2026-12-28');
+  assert.ok(find('26년 팀회의').inferred);
+  assert.equal(find('27년 팀회의').date, '2027-01-11');
+  assert.equal(createFolderMeetingLookup(schedules, '2026-12-29')('26년 팀회의'), null);
+  const current = createFolderMeetingLookup([...schedules, meeting('팀회의', '2026-12-13', '2026-12-15')], '2026-12-14');
+  assert.equal(current('팀회의').date, '2026-12-13');
+  assert.equal(current('팀회의').inferred, false);
+});

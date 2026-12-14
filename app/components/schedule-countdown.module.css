@@ -1,0 +1,18 @@
+.badge {
+  display: inline-block;
+  flex: none;
+  padding-inline: .48em;
+  border-radius: 5px;
+  background: #e0e9f2;
+  color: #36516a;
+  font-size: .9em;
+  font-variant-numeric: tabular-nums;
+  font-weight: 750;
+  letter-spacing: 0;
+  line-height: 1.4;
+  text-align: center;
+  white-space: nowrap;
+}
+.badge[data-tone='week'], .badge[data-tone='active'] { background: #d2eee9; color: #075b51; }
+.badge[data-tone='soon'] { background: #ffe4c8; color: #903d09; }
+.badge[data-tone='due'] { background: #a73642; color: white; }
