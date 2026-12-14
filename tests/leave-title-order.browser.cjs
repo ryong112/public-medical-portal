@@ -67,7 +67,7 @@ const schedules = [
   page.on('dialog', (dialog) => { void dialog.dismiss(); });
   await page.clock.setFixedTime(new Date('2026-11-13T01:00:00Z'));
   const cards = () => page.locator('[data-calendar-detail-category]');
-  const cell = (date) => page.locator('[role="button"]').filter({ has: page.locator(`[data-calendar-day-number="${date}"]`) });
+  const cell = (date) => page.locator(`[data-calendar-date="${date}"]`);
   const form = () => page.locator('dialog[open]');
   const choose = async (label, member) => {
     await form().getByRole('combobox', { name: label, exact: true }).fill(`@${member.handle}`);
@@ -113,7 +113,7 @@ const schedules = [
         const periodTypes = await assertGrouped(cell(date).locator('[data-calendar-category]'), `period ${date}`);
         assert.deepEqual(periodTypes, ['business_trip', 'leave'], 'period segments keep leave under work on each covered date');
         const leave = cell(date).locator('[data-calendar-category="leave"]');
-        assert.match(await leave.getAttribute('title'), new RegExp(`${periodLabel}.*휴가\\) 기간 연차`));
+        assert.match(await leave.getAttribute('title'), new RegExp(`${periodLabel}.*연차 · 기간 연차`));
       }
       await capture(`order-${viewport.width}x${viewport.height}`);
     }
@@ -148,8 +148,8 @@ const schedules = [
     assert.equal(saved.title, '김민수', 'storage keeps only the person name rather than a duplicate leave prefix');
     assert.equal(saved.start_time, '09:00'); assert.equal(saved.end_time, '18:00', 'annual leave saves the fixed workday interval without time entry');
     assert.equal(saved.owner_member_id, owner.id); assert.deepEqual(saved.attendee_member_ids, [attendee.id]);
-    await cards().getByText('휴가) 김민수', { exact: true }).waitFor();
-    assert.equal(await cards().getByText('휴가) 휴가) 김민수', { exact: true }).count(), 0);
+    await cards().getByText('연차 · 김민수', { exact: true }).waitFor();
+    assert.equal(await cards().getByText(/연차 · (?:연차 ·|휴가\)) 김민수/).count(), 0);
 
     await openNew(); await form().getByRole('button', { name: '시간 미정', exact: true }).click();
     await form().getByRole('button', { name: '휴가 (연차·조퇴·외출)', exact: true }).click();
@@ -172,7 +172,7 @@ const schedules = [
     assert.equal(saved.title, '이지영'); assert.equal(saved.owner_member_id, null);
     assert.deepEqual(saved.attendee_member_ids, [attendee.id]); assert.equal(saved.absence_type, 'outing');
     assert.equal(saved.start_time, '13:15'); assert.equal(saved.end_time, null);
-    await cards().getByText('외출) 이지영', { exact: true }).waitFor();
+    await cards().getByText('외출 · 이지영', { exact: true }).waitFor();
 
     await openNew(); await form().locator('input[name="title"]').fill('업무 원문 보존');
     await form().getByLabel('시작 시간 직접 입력', { exact: true }).fill('0810');
@@ -205,10 +205,10 @@ const schedules = [
     await assertAnnualFixedTime('09:00', '12:00');
     saved = await save();
     assert.deepEqual([saved.title, saved.schedule_type, saved.absence_type, saved.start_time, saved.end_time], ['오전반차) 김민수', 'leave', 'annual', '09:00', '12:00']);
-    await cell('2026-11-18').click();
-    const morningCard = cards().filter({ hasText: '오전반차) 김민수' });
-    await morningCard.getByText('오전반차) 김민수', { exact: true }).waitFor();
-    assert.doesNotMatch(await morningCard.innerText(), /휴가\)\s*오전반차|오전반차\)\s*오전반차/u, 'calendar renders the half-day prefix exactly once');
+    await cell('2026-11-18').locator('[data-calendar-day-number]').click();
+    const morningCard = cards().filter({ hasText: '오전반차 · 김민수' });
+    await morningCard.getByText('오전반차 · 김민수', { exact: true }).waitFor();
+    assert.doesNotMatch(await morningCard.innerText(), /(?:휴가|오전반차)\s*[)·]\s*오전반차/u, 'calendar renders the half-day prefix exactly once');
     await morningCard.click();
     await page.getByRole('dialog', { name: '일정 상세', exact: true }).getByRole('button', { name: '일정 수정', exact: true }).click();
     await form().waitFor();
@@ -221,7 +221,7 @@ const schedules = [
     await capture('afternoon-half-edit');
     saved = await save();
     assert.deepEqual([saved.title, saved.schedule_type, saved.absence_type, saved.start_time, saved.end_time], ['오후반차) 김민수', 'leave', 'annual', '13:00', '18:00']);
-    await cards().getByText('오후반차) 김민수', { exact: true }).waitFor();
+    await cards().getByText('오후반차 · 김민수', { exact: true }).waitFor();
     await assertGrouped(cards(), 'list after intended full-day and half-day saves');
     assert.equal(writes.length, 6); assert.ok(writes.slice(0, 5).every((write) => write.method === 'POST')); assert.equal(writes[5].method, 'PATCH');
     assert.deepEqual(unexpected, []); assert.deepEqual(errors, []);

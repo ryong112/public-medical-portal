@@ -176,7 +176,7 @@ const token = `${Buffer.from('{"alg":"HS256","typ":"JWT"}').toString('base64url'
     assert.deepEqual([third.title, third.date, third.start_time, third.end_time, third.absence_type, third.owner_member_id], ['오후반차) 김민수', '2026-11-15', '13:00', '18:00', 'annual', members[0].id]);
     assert.ok(writes[1].body.every((item) => item.schedule_type === 'leave' && !/^(휴가|연차|조퇴|외출)\)/u.test(item.title)));
     assert.equal(await page.evaluate(() => localStorage.getItem('schedule-draft:2026-11-13')), null, 'successful batch submission clears its draft');
-    await page.locator('[data-calendar-detail-category="leave"]').getByText('휴가) 김민수', { exact: true }).waitFor();
+    await page.locator('[data-calendar-detail-category="leave"]').getByText('연차 · 김민수', { exact: true }).waitFor();
     assert.deepEqual(unexpected, []); assert.deepEqual(errors, []);
     console.log(JSON.stringify({ passed: true, cases: ['ordinary one-item submission unchanged', 'leave-only additional input resets person and defaults to fixed annual hours', 'no partial writes or blank batch submission', 'draft switching preserves independent full-day, early and half-day times', 'remove, cancel and restore preserve half-day selection and title', '390px layout and reachable save controls', 'one final POST array with full annual, editable early and canonical half-day titles'], screenshots }, null, 2));
   } catch (error) {

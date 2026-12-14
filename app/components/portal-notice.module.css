@@ -18,23 +18,22 @@
   width: 100%;
   height: 40px;
   padding: 4px 7px 4px 4px;
-  background: #fff5df;
-  color: #202e3b;
+  background: #ffffff10;
+  color: #f4f8fc;
   border-radius: 10px;
   cursor: pointer;
-  box-shadow: 0 1px 3px #0a192d2b;
 }
 .label {
   display: inline-flex;
   flex: none;
   align-items: center;
-  height: 100%;
+  height: 28px;
   gap: 6px;
-  padding-inline: 10px;
+  padding-inline: 8px;
   border-radius: 7px;
-  background: #ffbd51;
+  background: #ffd68c;
   color: #472907;
-  font-size: 14px;
+  font-size: 13px;
   font-weight: 780;
 }
 .position {
@@ -58,15 +57,14 @@
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
-  font-weight: 700;
+  font-weight: 590;
   text-align: left;
   font-size: 15px;
   letter-spacing: -.02em;
 }
 .countdown {
   flex: none;
-  color: #fff;
-  background: #92401c;
+  color: #ffdf9d;
   border-radius: 7px;
   padding: 4px 9px;
   min-width: 44px;
@@ -76,9 +74,9 @@
   line-height: 18px;
   font-variant-numeric: tabular-nums;
 }
-.countdown[data-imminent=true] { background: #b5263c; }
+.countdown[data-imminent=true] { background: #91333c; color: white; }
 
-.trigger[aria-expanded=true] { background: #fffaf0; }
+.trigger[aria-expanded=true] { background: #ffffff20; }
 .trigger:focus-visible { outline: 3px solid #ffd182; outline-offset: 3px; }
 .panel {
   position: absolute;

@@ -7,18 +7,14 @@
   width: 100%;
   min-width: 0;
   overflow: hidden;
-  padding: 7px clamp(6px, .7cqw, 12px) 4px;
-  border: 1px solid #bdcdd9;
-  background: #f6f9fc;
-  border-radius: 9px;
-  color: #172f43;
+  padding: 9px clamp(6px, .8cqw, 12px);
+  color: var(--portal-ink, #172f43);
   text-align: left;
   cursor: pointer;
 }
-.tile[data-week-day-kind='saturday'] { background: #e4ecfa; }
-.tile[data-week-day-kind='sunday'], .tile[data-week-day-kind='holiday'] { background: #f7e9e9; }
-.tile.today { background: #cde9e4; border-color: #569d94; }
-.tile:is(:hover, [aria-expanded='true']) { box-shadow: inset 0 0 0 2px #24766f; border-color: #24766f; }
+.tile + .tile { border-left: 1px solid var(--portal-line, #cbd7df); }
+.tile.today { background: #def0ec; border-radius: 8px; }
+.tile:is(:hover, [aria-expanded='true']) { background: #e5efef; box-shadow: inset 0 0 0 2px #24766f; border-radius: 8px; }
 .tile:focus-visible { outline: 2px solid #087466; outline-offset: -2px; }
 
 .heading { display: flex; align-items: center; justify-content: space-between; gap: 4px; min-width: 0; height: 25px; flex-shrink: 0; }
@@ -47,7 +43,7 @@
 .emptyText { display: none; }
 .emptyDash { color: #859795; }
 @media (min-height: 950px) { .tile { --week-tile-row-height: 32px; padding: 10px; } }
-@media (max-height: 900px) { .tile { --week-tile-row-height: 23px; padding-block: 3px; } }
+@media (max-height: 900px) { .tile { --week-tile-row-height: 23px; padding-block: 6px; } }
 @container dashboard (max-width: 1140px) {
   .rowTime { display: none; }
 }
@@ -59,7 +55,7 @@
 @media (max-height: 760px) { .tile { --week-tile-visible-rows: 2; } }
 .kinds { display: none; }
 @container dashboard (max-width: 570px) {
-  .tile { --week-tile-visible-rows: 1; position: relative; align-items: center; padding: 3px 0; border-radius: 7px; }
+  .tile { --week-tile-visible-rows: 1; position: relative; align-items: center; padding: 3px 0; }
   .heading, .heading time { flex-direction: column; align-items: center; gap: 0; height: auto; }
   .weekday, .dayLabel { font-size: 12px; line-height: 16px; }
   .tile:has(.dayLabel) .weekday { visibility: hidden; }

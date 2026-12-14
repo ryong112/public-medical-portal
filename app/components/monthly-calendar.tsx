@@ -1,5 +1,5 @@
 import type { DragEvent, ReactNode } from 'react';
-import { CalendarDays, ChevronLeft, ChevronRight, Clock, Plus, Printer, ScanLine, Siren } from 'lucide-react';
+import { CalendarDays, ChevronDown, ChevronLeft, ChevronRight, Clock, Plus, Printer, ScanLine, Siren } from 'lucide-react';
 import { compareCalendarDaySchedules, getScheduleCategory, scheduleCategoryOrder, scheduleCategoryStyles } from '@/lib/schedule-category';
 import type { NewScheduleInput } from './schedule-form-modal';
 import { formatScheduleDateRange, formatScheduleTime, getScheduleEndDate, scheduleOccursOn } from '@/lib/dashboard-schedules';
@@ -40,6 +40,12 @@ const formatCalendarScheduleTime = (schedule: Entry, dateStr: string) => {
 
 const fullDate = new Intl.DateTimeFormat('ko-KR', { dateStyle: 'full' });
 
+const categoryKey = scheduleCategoryOrder.map((category) => (
+  <span key={category} title={category === 'internal' ? '부서 내부 협의회·간담회·업무협약식 등' : undefined}>
+    <i aria-hidden="true" className={scheduleCategoryStyles[category].dot} />{scheduleCategoryStyles[category].label}
+  </span>
+));
+
 export default function MonthlyCalendar<T extends Entry>({
   month, today, selectedDate, holidays, schedules, unreadIds, scope, news, titleFor, typeFor,
   onMove, onToday, onSelect, onAdd, onDetail, onPrint, onImport, onDragStart, onDragEnd, onDrop,
@@ -57,11 +63,24 @@ export default function MonthlyCalendar<T extends Entry>({
   return (
     <section className={styles.calendar} aria-label="일정 공유 달력">
       <div className={styles.toolbar}>
+        <div className={styles.navigation}>
+          <h3>{year}년 {monthNumber}월</h3>
+          <button type="button" onClick={() => onMove(-1)} aria-label="이전 달"><ChevronLeft size={18} /></button>
+          <button type="button" onClick={() => onMove(1)} aria-label="다음 달"><ChevronRight size={18} /></button>
+          <button type="button" className={styles.todayButton} onClick={onToday}>오늘</button>
+        </div>
         {scope}
         {news}
+        <div className={styles.key}>
+          <div aria-label="일정 분류 색상" className={styles.legend}>{categoryKey}</div>
+          <button type="button" className={styles.legendButton} popoverTarget="calendar-key">
+            유형 안내 <ChevronDown size={14} />
+          </button>
+          <div id="calendar-key" popover="auto" className={styles.legendPopup}>{categoryKey}</div>
+        </div>
         <div className={styles.actions}>
-          <button type="button" onClick={onPrint}><Printer size={16} />주간 출력</button>
-          <button type="button" className={styles.import} onClick={onImport}>
+          <button type="button" onClick={onPrint} aria-label="주간 출력" title="주간 출력"><Printer size={16} /><span>주간 출력</span></button>
+          <button type="button" onClick={onImport}>
             <ScanLine size={18} /><span className="hidden sm:inline">화이트보드 가져오기</span><span className="sm:hidden">사진 분석</span>
           </button>
         </div>
@@ -69,22 +88,6 @@ export default function MonthlyCalendar<T extends Entry>({
 
       <div className={styles.layout}>
         <div className={styles.month}>
-          <div className={styles.controls}>
-            <div className={styles.navigation}>
-              <h3>{year}년 {monthNumber}월</h3>
-              <button type="button" onClick={() => onMove(-1)} aria-label="이전 달"><ChevronLeft size={18} /></button>
-              <button type="button" onClick={() => onMove(1)} aria-label="다음 달"><ChevronRight size={18} /></button>
-              <button type="button" className={styles.todayButton} onClick={onToday}>오늘</button>
-            </div>
-            <div aria-label="일정 분류 색상" className={styles.legend}>
-              {scheduleCategoryOrder.map((category) => (
-                <span key={category} title={category === 'internal' ? '부서 내부 협의회·간담회·업무협약식 등' : undefined}>
-                  <i aria-hidden="true" className={scheduleCategoryStyles[category].dot} />{scheduleCategoryStyles[category].label}
-                </span>
-              ))}
-            </div>
-          </div>
-
           <div className={styles.weekdays}>
             {['일', '월', '화', '수', '목', '금', '토'].map((name) => <span key={name}>{name}</span>)}
           </div>
@@ -101,21 +104,17 @@ export default function MonthlyCalendar<T extends Entry>({
               const visible = entries.slice(0, 3);
               const extra = entries.length - visible.length;
               return (
-                <div key={index} className={styles.day} role="button" tabIndex={0}
-                  aria-label={`${monthNumber}월 ${day}일, 일정 ${entries.length}건`}
-                  aria-pressed={date === selectedDate} aria-current={isToday ? 'date' : undefined}
-                  aria-describedby={newCount ? `schedule-news-${date}` : undefined}
+                <div key={index} className={styles.day} data-calendar-date={date}
                   data-new-day-count={newCount || undefined} data-holiday={holiday ? true : undefined}
-                  onClick={() => onSelect(date)}
-                  onKeyDown={(event) => {
-                    if (event.currentTarget !== event.target || !['Enter', ' '].includes(event.key)) return;
-                    event.preventDefault();
-                    onSelect(date);
-                  }}
                   onDragOver={(event) => event.preventDefault()}
                   onDrop={(event) => { event.preventDefault(); onSelect(date); onDrop(date); }}
                 >
-                  <div className={styles.dayHead}>
+                  <button type="button" className={styles.dayHead}
+                    aria-label={`${monthNumber}월 ${day}일, 일정 ${entries.length}건`}
+                    aria-pressed={date === selectedDate} aria-current={isToday ? 'date' : undefined}
+                    aria-describedby={newCount ? `schedule-news-${date}` : undefined}
+                    onClick={() => onSelect(date)}
+                  >
                     <span data-calendar-day-number={date} className={isToday ? styles.today : holiday ? 'text-red-600' : weekday === 0 ? 'text-red-500' : weekday === 6 ? 'text-blue-500' : 'text-slate-800'}>{day}</span>
                     {newCount > 0 && <span className={styles.news} id={`schedule-news-${date}`} title={`새 일정 ${newCount}건`}>새 {newCount}</span>}
                     {holiday ? <span className={styles.holiday} title={holiday}>{holiday}</span>
@@ -124,11 +123,11 @@ export default function MonthlyCalendar<T extends Entry>({
                       title={extra ? `전체 ${entries.length}건 · ${extra}건 더보기` : undefined}>
                       {entries.length}<span>건</span>{extra > 0 && <ChevronRight size={13} aria-hidden="true" />}
                     </span>}
-                    <button type="button" aria-label={`${monthNumber}월 ${day}일 일정 추가`} className={styles.quickAdd}
-                      onClick={(event) => { event.stopPropagation(); onSelect(date); onAdd(date); }}>
-                      <Plus size={15} />
-                    </button>
-                  </div>
+                  </button>
+                  <button type="button" aria-label={`${monthNumber}월 ${day}일 일정 추가`} className={styles.quickAdd}
+                    onClick={() => { onSelect(date); onAdd(date); }}>
+                    <Plus size={15} />
+                  </button>
                   <div className={styles.dots} aria-hidden="true">
                     {visible.map((item) => {
                       const category = getScheduleCategory(item);
@@ -149,19 +148,20 @@ export default function MonthlyCalendar<T extends Entry>({
                         : finishes && item.end_time ? `~${item.end_time.slice(0, 5)}` : '';
                       return (
                         <button type="button" key={item.id} draggable
-                          className={`${styles.event} ${palette.chip} ${palette.accent}`}
+                          className={`${styles.event} ${category === 'leave' || end !== item.date ? palette.chip : ''}`}
                           data-calendar-category={category} data-new-schedule={unreadIds.has(item.id) || undefined}
                           data-continues-left={!starts && weekday !== 0 || undefined}
                           data-continues-right={!finishes && weekday !== 6 || undefined}
                           title={`${time} · ${label}`} aria-label={`${time} · ${label}`}
                           onDragStart={(event) => onDragStart(event, item.id)} onDragEnd={onDragEnd}
-                          onClick={(event) => { event.stopPropagation(); onSelect(date); }}
+                          onClick={() => { onSelect(date); onDetail(item); }}
                         >
+                          <i className={palette.dot} aria-hidden="true" />
                           {unreadIds.has(item.id) && <b className={styles.news}>새</b>}
                           <span className={`truncate ${item.is_completed ? 'line-through opacity-65' : ''}`}>
                             {category === 'leave' ? label : item.title}
                           </span>
-                          {compactTime && category !== 'leave' && !item.is_notice && !item.is_urgent && <time className={palette.time}>{compactTime}</time>}
+                          {compactTime && category !== 'leave' && !item.is_notice && !item.is_urgent && <time>{compactTime}</time>}
                           {item.is_urgent ? <Siren size={14} aria-label="긴급" className="shrink-0 text-red-600" />
                             : item.is_notice && <b className={styles.notice}>공지</b>}
                         </button>
@@ -193,7 +193,7 @@ export default function MonthlyCalendar<T extends Entry>({
               const palette = scheduleCategoryStyles[category];
               const range = getScheduleEndDate(item) > item.date;
               return (
-                <button key={item.id} type="button" className={`${styles.entry} ${palette.accent}`}
+                <button key={item.id} type="button" className={styles.entry}
                   data-calendar-detail-category={category} data-new-schedule={unreadIds.has(item.id) || undefined}
                   onClick={() => onDetail(item)}>
                   <span className={styles.meta}>

@@ -1,6 +1,7 @@
 'use client';
 
 import { useCallback, useEffect, useMemo, useState, useRef } from 'react';
+import shell from './portal-shell.module.css';
 import { supabase } from '@/lib/supabase';
 import SharedDashboard from '@/app/components/shared-dashboard';
 import DeviceAccessGate from '@/app/components/device-access-gate';
@@ -24,7 +25,7 @@ import PortalMobileActions from '@/app/components/portal-mobile-actions';
 import PortalNotice from '@/app/components/portal-notice';
 import PortalDesktopActions from '@/app/components/portal-desktop-actions';
 import WeeklySchedulePrint from '@/app/components/weekly-schedule-print';
-import type { DocumentFile, DocumentUpdateValues } from '@/app/components/document-library';
+import { useDocumentDialog, type DocumentFile, type DocumentUpdateValues } from '@/app/components/document-library';
 import DocumentWorkspace from '@/app/components/document-workspace';
 import DocumentPreviewModal from '@/app/components/document-preview-modal';
 import DocumentSidebar from '@/app/components/document-sidebar';
@@ -41,17 +42,33 @@ import { createDocumentUploads, createDocumentUploadRunner, getSettledDocumentUp
 import { downloadDocumentBlob, getDocumentStoragePath, getNewDocumentReference } from '@/lib/document-access';
 import { useImportantSchedules } from '@/lib/use-important-schedules';
 import { getAbsenceTypeLabel, formatScheduleTime, formatScheduleDateRange, getScheduleEndDate } from '@/lib/dashboard-schedules';
-import { ANNUAL_LEAVE_PRESETS, getHalfDayPart, stripHalfDayPrefix } from '@/lib/annual-leave-part';
+import { formatCalendarLeaveTitle } from '@/lib/leave-schedule-title';
 import { getRequiredHolidayYears, mergeHolidayYear, type KoreanHoliday } from '@/lib/korean-holidays';
 import { 
   Trash2,
-  CalendarDays, Menu, Siren, Pencil, Copy, ExternalLink, Pin
+  CalendarDays, Menu, Siren, Pencil, Copy, ExternalLink, Pin, X
 } from 'lucide-react';
 
 type PortalSchedule = NewScheduleInput & Partial<RecurrenceOccurrenceFields> & { id: number; [key: string]: unknown };
 type PortalMessage = TeamChatMessage & { [key: string]: unknown };
 
 const EXTERNAL_CALENDAR_URL = 'https://my-calendar-eta.vercel.app';
+
+function ScheduleDetailDialog({ children, onClose, busy }: {
+  children: React.ReactNode;
+  onClose: () => void;
+  busy: boolean;
+}) {
+  const dialog = useDocumentDialog(onClose, busy);
+  return (
+    <section ref={dialog} role="dialog" aria-modal="true" aria-label="일정 상세" tabIndex={-1} className={shell.detail}>
+      <button type="button" onClick={onClose} aria-label="닫기" disabled={busy} className={shell.close}>
+        <X size={20} aria-hidden="true" />
+      </button>
+      {children}
+    </section>
+  );
+}
 const EXTERNAL_CALENDAR_EMBED_URL = `${EXTERNAL_CALENDAR_URL}/?embed=1`;
 
 const getLocalDateKey = (date = new Date()) => `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`;
@@ -468,16 +485,12 @@ export default function IntegratedPortal() {
   };
 
   const formatScheduleTitle = (schedule: PortalSchedule) => {
-    if (getScheduleCategory(schedule) === 'leave' && (!schedule.absence_type || schedule.absence_type === 'annual')) {
-      const titleBody = schedule.title.replace(/^\s*(?:휴가|연차)\s*[)）]\s*/u, '');
-      const halfDay = getHalfDayPart(titleBody);
-      if (halfDay) return `${ANNUAL_LEAVE_PRESETS[halfDay].prefix}) ${stripHalfDayPrefix(titleBody)}`;
-    }
-    if (schedule.schedule_type === 'leave' && ['early', 'early_am', 'early_pm'].includes(schedule.absence_type)) return `조퇴) ${schedule.title}`;
-    if (schedule.schedule_type === 'leave' && schedule.absence_type === 'outing') return `외출) ${schedule.title}`;
-    const labels: Record<string, string> = { meeting: '회의)', business_trip: '출장)', internal: '내부일정)', leave: '휴가)' };
-    const prefix = labels[schedule.schedule_type];
-    return prefix ? `${prefix} ${schedule.title}` : schedule.title;
+    const category = getScheduleCategory(schedule);
+    if (category === 'leave') return formatCalendarLeaveTitle(schedule.title, getAbsenceTypeLabel(schedule));
+    if (category === 'general') return schedule.title;
+    const label = scheduleCategoryStyles[category].label;
+    const title = schedule.title.replace(/^\s*(회의|출장|내부일정)\s*[)）:：·-]\s*/u, (prefix, type) => type === label ? '' : prefix);
+    return title && title !== label ? `${label} · ${title}` : label;
   };
 
   const getCategoryScheduleKey = (categoryName: string) => {
@@ -1231,12 +1244,12 @@ export default function IntegratedPortal() {
   }
 
   const scheduleScope = (
-    <div className="flex min-w-0 shrink-0 items-center justify-between gap-2 sm:gap-4" data-schedule-scope>
-      <div className="flex shrink-0 items-center gap-0.5 rounded-[10px] bg-[#c4d2de] p-[3px]" aria-label="일정 표시 범위">
-        <button aria-pressed={!showMySchedules} onClick={() => setShowMySchedules(false)} className={`min-h-8 whitespace-nowrap rounded-[7px] px-2.5 text-[13px] font-semibold sm:px-4 sm:text-sm ${!showMySchedules ? 'bg-[#25455c] text-white shadow-sm' : 'text-slate-800 hover:bg-slate-200'}`}>전체 일정</button>
-        <button aria-pressed={showMySchedules} disabled={!metadataAvailable || !effectiveScheduleName.trim()} onClick={() => setShowMySchedules(true)} className={`min-h-8 whitespace-nowrap rounded-[7px] px-2.5 text-[13px] font-semibold sm:px-4 sm:text-sm disabled:cursor-not-allowed disabled:opacity-50 ${showMySchedules ? 'bg-[#25455c] text-white shadow-sm' : 'text-slate-800 hover:bg-slate-200'}`}>내 일정만</button>
+    <div className={shell.scope} data-schedule-scope>
+      <div className={shell.range} role="group" aria-label="일정 표시 범위">
+        <button type="button" aria-pressed={!showMySchedules} onClick={() => setShowMySchedules(false)}>전체 일정</button>
+        <button type="button" aria-pressed={showMySchedules} disabled={!metadataAvailable || !effectiveScheduleName.trim()} onClick={() => setShowMySchedules(true)}>내 일정만</button>
       </div>
-      {team.available && team.member ? <span aria-label="내 팀원 프로필" title={`@${team.member.handle}`} className="min-w-0 truncate text-sm font-medium text-slate-600">{team.member.display_name}<span className="ml-1 hidden text-xs text-slate-500 xl:inline">@{team.member.handle}</span></span> : <label className="flex min-w-0 items-center gap-1 whitespace-nowrap text-xs font-bold text-slate-600"><span className="hidden sm:inline">내 이름</span>
+      {team.available && team.member ? <span aria-label="내 팀원 프로필" title={`${team.member.display_name} @${team.member.handle}`} className={shell.profile}>{team.member.display_name}</span> : <label className="flex min-w-0 items-center gap-1 whitespace-nowrap text-xs font-bold text-slate-600"><span className="hidden sm:inline">내 이름</span>
         <input aria-label="내 일정 기준 이름" title="담당자 또는 참석자에 이 이름이 있는 일정만 표시합니다. 접근 권한 설정이 아닙니다." list="portal-schedule-people" maxLength={100} disabled={!metadataAvailable} value={myScheduleName} onChange={(event) => { setMyScheduleName(event.target.value); if (!event.target.value.trim()) setShowMySchedules(false); try { localStorage.setItem('portal-schedule-person', event.target.value); } catch { /* Optional preference only. */ } }} placeholder="이름" className="min-h-8 min-w-0 w-20 rounded-lg border border-slate-300 bg-white px-1.5 text-sm text-slate-900 disabled:bg-slate-100 sm:w-28 sm:px-2" />
       </label>}
       <datalist id="portal-schedule-people">{schedulePeople.map((name) => <option key={name} value={name} />)}</datalist>
@@ -1244,18 +1257,21 @@ export default function IntegratedPortal() {
   );
 
   return (
-    <div className="flex h-dvh flex-col overflow-hidden bg-[#F0F2F5] font-sans text-[#2C3E50]">
-      <header className="z-[60] flex shrink-0 items-center justify-between gap-2 border-b border-[#11283c] bg-[#1c3449] px-3 py-2 text-slate-50 shadow-sm sm:px-5 xl:h-[66px] xl:px-6">
+    <div className="flex h-dvh flex-col overflow-hidden bg-(--portal-background) font-sans text-(--portal-ink)">
+      <header className="z-[60] flex shrink-0 items-center justify-between gap-2 border-b border-[#11283c] bg-(--portal-navy) px-3 py-2 text-slate-50 shadow-sm sm:px-5 xl:h-[66px] xl:px-6">
         <div className="flex min-w-0 items-center gap-1.5 overflow-hidden sm:gap-3">
           <button aria-label="분류 메뉴" aria-expanded={isMobileSidebarOpen} onClick={() => setIsMobileSidebarOpen(!isMobileSidebarOpen)} className="shrink-0 rounded-lg p-1.5 text-slate-100 hover:bg-white/10 xl:hidden"><Menu size={22}/></button>
-          <svg aria-hidden="true" viewBox="0 0 36 36" className="hidden size-9 shrink-0 sm:block">
-            <path fill="#21ab98" d="M11 3h8c3 0 5 2 5 5v4h9v8a5 5 0 0 1-5 5H16a5 5 0 0 1-5-5Z"/>
-            <path fill="#68debf" d="M25 33h-8a5 5 0 0 1-5-5v-4H3v-8a5 5 0 0 1 5-5h12a5 5 0 0 1 5 5Z"/>
-            <path fill="#077466" d="M11 11h9a5 5 0 0 1 5 5v9h-9a5 5 0 0 1-5-5Z"/>
-            <path stroke="white" strokeWidth="2.4" strokeLinecap="round" d="M18 14.5v7m-3.5-3.5h7"/>
-          </svg>
-          <h1 className="truncate text-[15px] font-bold tracking-[-0.04em] sm:text-[19px]" aria-label="공공의료지원과 문서함">
-            <span className="hidden sm:inline">공공의료지원과 문서함</span><span className="sm:hidden">NAS</span>
+          <h1 className="min-w-0" aria-label="공공의료지원과 문서함">
+            <button type="button" className={shell.brand} aria-label="문서함 홈으로 이동" title="홈으로 이동" onClick={() => setViewMode('dashboard')}>
+              <svg aria-hidden="true" viewBox="0 0 36 36" className="size-7 shrink-0 sm:size-9">
+                <path fill="#21ab98" d="M11 3h8c3 0 5 2 5 5v4h9v8a5 5 0 0 1-5 5H16a5 5 0 0 1-5-5Z"/>
+                <path fill="#68debf" d="M25 33h-8a5 5 0 0 1-5-5v-4H3v-8a5 5 0 0 1 5-5h12a5 5 0 0 1 5 5Z"/>
+                <path fill="#077466" d="M11 11h9a5 5 0 0 1 5 5v9h-9a5 5 0 0 1-5-5Z"/>
+                <path stroke="white" strokeWidth="2.4" strokeLinecap="round" d="M18 14.5v7m-3.5-3.5h7"/>
+              </svg>
+              <span className="hidden truncate sm:inline">공공의료지원과 문서함</span>
+              <span className="hidden min-[375px]:inline sm:hidden">홈</span>
+            </button>
           </h1>
         </div>
         {activeNotices.length > 0 && (
@@ -1309,9 +1325,9 @@ export default function IntegratedPortal() {
         <section
           onDragOver={(event) => { if (event.dataTransfer.types.includes('Files')) event.preventDefault(); }}
           onDrop={(event) => event.preventDefault()}
-          className={`relative flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden ${viewMode === 'dashboard' || viewMode === 'calendar' ? 'bg-[#d9e3ea]' : viewMode === 'files' ? 'bg-[#f5f8fc]' : 'bg-white'}`}
+          className={`relative flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden ${viewMode === 'external_calendar' ? 'bg-white' : 'bg-(--portal-background)'}`}
         >
-          <div className={`flex w-full min-h-0 min-w-0 flex-1 flex-col overflow-hidden ${viewMode === 'calendar' ? 'mx-auto max-w-[1840px] p-2 sm:p-3 lg:p-4' : viewMode === 'external_calendar' ? 'mx-auto max-w-[1600px] p-0 sm:p-3 lg:p-4' : viewMode === 'dashboard' ? 'mx-auto max-w-[1840px] px-3 pb-3 pt-1 sm:px-5 sm:py-4 xl:px-6 2xl:px-8 [@media(min-width:1280px)_and_(min-height:900px)]:py-6' : 'mx-auto max-w-[1560px] p-3 sm:p-5 lg:px-8 lg:py-6'}`}>
+          <div className={`${shell.content} ${viewMode === 'external_calendar' ? shell.external : ''}`}>
 
             {scheduleLoadError && <div role="alert" className="mb-2 flex shrink-0 items-center justify-between gap-2 rounded-xl bg-amber-50 p-3 text-xs text-amber-900"><span>{scheduleLoadError}</span><button onClick={() => void fetchSchedules()} className="shrink-0 rounded-lg bg-white px-3 py-2 font-bold">다시 시도</button></div>}
             <div className={`flex-1 flex flex-col min-h-0 ${viewMode === 'calendar' ? 'overflow-y-auto' : 'overflow-hidden'}`}>
@@ -1551,15 +1567,16 @@ export default function IntegratedPortal() {
 
       {selectedSchedule && (
         <div inert={previewFile !== null} className="fixed inset-0 z-[200] flex items-center justify-center bg-black/40 p-4 backdrop-blur-sm">
-          <div role="dialog" aria-modal="true" aria-label="일정 상세" className="flex max-h-[90dvh] w-full max-w-lg flex-col items-center overflow-y-auto rounded-[28px] bg-white p-5 shadow-2xl sm:p-8">
-            <div className={`mb-4 rounded-2xl p-3 ${selectedSchedule.is_urgent ? 'bg-red-50 text-red-600' : scheduleCategoryStyles[getScheduleCategory(selectedSchedule)].icon}`}>
-              {selectedSchedule.is_urgent ? <Siren size={24} /> : <CalendarDays size={24} />}
+          <ScheduleDetailDialog busy={Boolean(scheduleShare?.busy)} onClose={() => { setSelectedSchedule(null); setScheduleShare(null); setRecurrenceScope('this'); }}>
+            <div className="mb-3 flex min-h-9 items-center gap-2 pr-10 text-sm font-semibold">
+              <span className={`rounded-md px-2.5 py-1 ring-1 ring-inset ${scheduleCategoryStyles[getScheduleCategory(selectedSchedule)].badge}`}>{getCalendarScheduleTypeLabel(selectedSchedule)}</span>
+              {selectedSchedule.is_urgent && <span className="flex items-center gap-1 text-red-700"><Siren size={16} />긴급 일정</span>}
             </div>
-            {selectedSchedule.is_urgent && <span className="mb-3 rounded-lg bg-red-500 px-3 py-1 text-[10px] font-black text-white">긴급 일정</span>}
-            <span className={`mb-3 rounded-lg px-2.5 py-1.5 text-[10px] font-black ring-1 ring-inset ${scheduleCategoryStyles[getScheduleCategory(selectedSchedule)].badge}`}>{getCalendarScheduleTypeLabel(selectedSchedule)}</span>
-            <h3 className={`mb-2 text-center text-2xl font-black leading-tight ${selectedSchedule.is_completed ? 'text-slate-400 line-through' : 'text-slate-800'}`}>{formatScheduleTitle(selectedSchedule)}</h3>
-            <p className="mb-5 text-center text-sm font-bold text-slate-600">{formatScheduleDateRange(selectedSchedule)} | {formatScheduleTime(selectedSchedule)}</p>
-            {(selectedSchedule.owner_name || selectedSchedule.attendee_names?.length || selectedSchedule.location || selectedSchedule.linked_file_ids?.length) ? <div className="mb-5 w-full space-y-3 rounded-2xl border border-slate-200 bg-slate-50 p-4 text-sm text-slate-800">
+            <h3 className={`mb-2 text-[22px] font-bold leading-snug tracking-tight [overflow-wrap:anywhere] ${selectedSchedule.is_completed ? 'text-slate-500 line-through' : 'text-(--portal-ink)'}`}>
+              {getScheduleCategory(selectedSchedule) === 'leave' ? formatScheduleTitle(selectedSchedule) : selectedSchedule.title}
+            </h3>
+            <p className="mb-5 text-[15px] font-medium text-(--portal-muted)">{formatScheduleDateRange(selectedSchedule)} · {formatScheduleTime(selectedSchedule)}</p>
+            {(selectedSchedule.owner_name || selectedSchedule.attendee_names?.length || selectedSchedule.location || selectedSchedule.linked_file_ids?.length) ? <div className="mb-5 w-full space-y-3 rounded-xl border border-(--portal-line) bg-(--portal-paper) p-4 text-sm text-slate-800 [overflow-wrap:anywhere]">
               {selectedSchedule.owner_name && <p><span className="mr-2 font-bold text-slate-600">담당자</span>{selectedSchedule.owner_name}</p>}
               {!!selectedSchedule.attendee_names?.length && <p className="break-words"><span className="mr-2 font-bold text-slate-600">참석자</span>{selectedSchedule.attendee_names.join(', ')}</p>}
               {selectedSchedule.location && <p className="break-words"><span className="mr-2 font-bold text-slate-600">장소</span>{selectedSchedule.location}</p>}
@@ -1596,13 +1613,12 @@ export default function IntegratedPortal() {
               </div>
             )}
             {!canManageOpenSchedule && <p className="mb-3 w-full text-xs font-semibold text-slate-600">공유된 중요 일정은 담당자 또는 관리자가 수정할 수 있습니다.</p>}
-            <div className="grid w-full grid-cols-3 gap-3">
-              {canManageOpenSchedule && <button onClick={() => onEditSchedule(selectedSchedule)} className="flex items-center justify-center gap-2 rounded-2xl bg-blue-50 py-4 font-black text-blue-600 transition-all hover:bg-blue-600 hover:text-white"><Pencil size={17}/> 일정 수정</button>}
-              <button onClick={() => onCopySchedule(selectedSchedule)} className={`flex items-center justify-center gap-2 rounded-2xl bg-slate-100 py-4 font-black text-slate-600 transition-all hover:bg-slate-700 hover:text-white ${canManageOpenSchedule ? '' : 'col-span-3'}`}><Copy size={17}/> 일정 복사</button>
-              {canManageOpenSchedule && <button onClick={() => isRecurringSchedule(selectedSchedule) ? onCancelRecurringSchedule(selectedSchedule) : onDeleteSchedule(Number((selectedSchedule as { id: number }).id))} className="flex items-center justify-center gap-2 rounded-2xl bg-red-50 py-4 font-black text-red-500 transition-all hover:bg-red-500 hover:text-white"><Trash2 size={18}/> {isRecurringSchedule(selectedSchedule) ? '일정 취소' : '일정 삭제'}</button>}
-              <button onClick={() => { setSelectedSchedule(null); setScheduleShare(null); setRecurrenceScope('this'); }} className="col-span-3 rounded-2xl bg-slate-900 py-4 font-black text-white transition-all hover:bg-black">닫기</button>
+            <div className={shell.actions}>
+              {canManageOpenSchedule && <button type="button" onClick={() => onEditSchedule(selectedSchedule)} className={shell.primary}><Pencil size={16}/> 일정 수정</button>}
+              <button type="button" onClick={() => onCopySchedule(selectedSchedule)}><Copy size={16}/> 일정 복사</button>
+              {canManageOpenSchedule && <button type="button" onClick={() => isRecurringSchedule(selectedSchedule) ? onCancelRecurringSchedule(selectedSchedule) : onDeleteSchedule(Number(selectedSchedule.id))} className={shell.remove}><Trash2 size={16}/> {isRecurringSchedule(selectedSchedule) ? '일정 취소' : '일정 삭제'}</button>}
             </div>
-          </div>
+          </ScheduleDetailDialog>
         </div>
       )}
 

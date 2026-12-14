@@ -2,16 +2,16 @@
   container: dashboard / inline-size;
   display: grid;
   grid-template-rows: auto auto minmax(0, 1fr) auto;
-  gap: clamp(12px, 1.8vh, 22px);
+  gap: clamp(12px, 1.65vh, 18px);
   height: 100%;
   min-height: 0;
   min-width: 0;
   overflow: hidden;
-  --ink: #172f43;
-  --accent: #087466;
-  --muted: #445b6f;
-  --rule: #b4c6d3;
-  --paper: #f3f6fa;
+  --ink: var(--portal-ink, #172f43);
+  --accent: var(--portal-accent, #076e61);
+  --muted: var(--portal-muted, #526979);
+  --rule: var(--portal-line, #cbd7df);
+  --paper: var(--portal-paper, #f8fafc);
   color: var(--ink);
   letter-spacing: -.023em;
   font-variant-numeric: tabular-nums;
@@ -28,9 +28,9 @@
   gap: clamp(9px, 1.45vh, 17px);
   height: clamp(132px, 16.5vh, 186px);
   padding: 0 clamp(22px, 2.5cqw, 42px);
-  border-radius: 15px;
-  box-shadow: inset 0 0 0 1px #24416320;
-  background: linear-gradient(112deg, #c4e3df 2%, #d5e8ec 48%, #bfd9ef);
+  border-radius: 12px;
+  box-shadow: inset 0 0 0 1px #c6d8dc;
+  background: linear-gradient(100deg, #d2e9e6, #deedf0 52%, #cfe4ef);
   overflow: hidden;
 }
 .heading h2 { font-size: 15px; font-weight: 670; color: #245752; }
@@ -66,8 +66,8 @@
   gap: 6px;
   height: 38px;
   min-width: 38px;
-  border-radius: 10px;
-  border: 1px solid #acbdca;
+  border-radius: 8px;
+  border: 1px solid #bdcdd9;
   background: var(--paper);
   color: #33484b;
   font-size: 14px;
@@ -87,66 +87,69 @@
 .toolsMenu button:hover { background: #eef5f4; }
 
 .workspace {
-  --panel-gap: clamp(12px, 1.15cqw, 18px);
   display: grid;
-  grid-template-columns: minmax(0, 2.25fr) minmax(270px, 1fr);
-  gap: var(--panel-gap);
+  grid-template-columns: minmax(0, 2.42fr) minmax(295px, 1fr);
+  gap: 16px;
   min-height: 0;
 }
 .days {
+  position: relative;
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
   grid-template-rows: minmax(0, 1fr);
   align-items: start;
-  gap: var(--panel-gap);
-  min-height: 0;
 }
-.dayPanel, .contextPanel, .week {
+.days::before {
+  content: '';
+  position: absolute;
+  inset: 0 auto 0 50%;
+  width: 1px;
+  background: var(--rule);
+}
+.days, .context, .week {
   min-width: 0;
   min-height: 0;
   background: var(--paper);
   border: 1px solid var(--rule);
-  box-shadow: 0 2px 4px #233e5110;
   overflow: hidden;
-  border-radius: 14px;
+  border-radius: 13px;
 }
 .dayPanel {
-  --day: #146864;
-  --day-paper: #e5f1ef;
+  --day: var(--accent);
+  --count-bg: #d2eee8;
   display: flex;
   flex-direction: column;
+  min-width: 0;
+  min-height: 0;
   max-height: 100%;
-  background: var(--day-paper);
-  padding-bottom: 8px;
+  padding: 0 clamp(6px, .65cqw, 10px) 4px;
 }
-.dayPanel[data-dashboard-day='tomorrow'] { --day: #38597e; --day-paper: #e7eef8; }
+.dayPanel[data-dashboard-day='tomorrow'] { --day: var(--ink); --count-bg: #e5edf3; }
 .dayHeading, .weekHeading, .contextHeading { display: flex; align-items: center; gap: 10px; flex-shrink: 0; }
 .dayHeading {
-  height: 52px;
-  padding-inline: clamp(14px, 1.3cqw, 22px) 12px;
-  margin-bottom: 8px;
-  background: var(--day);
-  color: white;
+  height: 64px;
+  padding-inline: 12px;
+  margin-bottom: 3px;
+  border-bottom: 1px solid var(--rule);
+  color: var(--day);
 }
 .dayHeading h3, .weekHeading h3, .contextHeading h3 { display: flex; align-items: center; gap: 8px; font-size: clamp(18px, 1.6cqw, 21px); font-weight: 720; letter-spacing: -.036em; white-space: nowrap; }
 .dayHeading h3 span {
   color: var(--day);
-  background: #f1f8fc;
+  background: var(--count-bg);
   display: inline-grid;
   place-items: center;
   padding-inline: 6px;
   min-width: 24px;
   height: 24px;
-  border-radius: 7px;
+  border-radius: 12px;
   font-size: 15px;
   font-weight: 760;
 }
 .dayHeading time, .weekHeading > span { font-size: 14px; font-weight: 540; letter-spacing: -.01em; }
-.dayHeading time { color: #f1fafb; }
-.weekHeading > span { color: var(--muted); }
-.dayHeading button { display: grid; place-items: center; width: 30px; height: 30px; border-radius: 7px; margin-left: auto; background: #ffffff16; }
-.dayHeading button:hover { background: #ffffff32; }
-.dashboard .dayHeading button:focus-visible { outline-color: white; }
+.dayHeading time, .weekHeading > span { color: var(--muted); }
+.dayHeading button { display: grid; place-items: center; width: 30px; height: 30px; border-radius: 7px; margin-left: auto; color: var(--muted); }
+.dayHeading button:hover { background: #e4eeef; color: var(--accent); }
 
 .pagedList { --dashboard-row-height: 64; --dashboard-nav-height: 32; --dashboard-row-limit: 4; display: flex; flex: 1; flex-direction: column; min-height: 0; min-width: 0; }
 .dayPagedList { --dashboard-row-height: 72; --dashboard-visible-rows: min(var(--dashboard-item-count), var(--dashboard-row-limit)); --dashboard-overflow: clamp(0, calc(var(--dashboard-item-count) - var(--dashboard-row-limit)), 1); flex: 0 1 auto; height: calc(var(--dashboard-visible-rows) * var(--dashboard-row-height) * 1px + (var(--dashboard-visible-rows) - 1) * 6px + var(--dashboard-overflow) * var(--dashboard-nav-height) * 1px); }
@@ -186,22 +189,20 @@
 .dotPagination button:focus-visible { outline: 2px solid #2563eb; outline-offset: -2px; }
 .srOnly { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0, 0, 0, 0); white-space: nowrap; border: 0; }
 /* The day timeline shares its paging and detail actions with the compact preview. */
-.dayPagedList { margin-inline: 8px; }
+.dayPagedList { margin-inline: clamp(4px, .5cqw, 8px); }
 .dayPagedList .scheduleRow {
-  padding: 0 clamp(8px, .8cqw, 14px);
-  border: 1px solid #c6d4de;
-  background: #f6f9fb;
-  border-radius: 9px;
+  padding: 0 6px;
+  border: 0;
+  background: transparent;
+  border-radius: 0;
 }
-.dayPagedList .scheduleRow:hover { background: #e3eef4; border-color: #8ca6b8; }
-.dayPagedList .scheduleRow.completed { background: #e6edf2; }
+.dayPagedList .scheduleRow + .scheduleRow { box-shadow: 0 -3px var(--paper), 0 -4px #dbe4eb; }
+.dayPagedList .scheduleRow:hover, .dayPagedList .scheduleRow:focus-within { background: #eaf1f5; border-radius: 7px; }
 .dayPagedList .completed .eventTitle { color: #53697a; }
 .dayPagedList .metadata > span:first-child {
-  font-size: 12px;
+  font-size: 13px;
   line-height: 18px;
-  font-weight: 680;
-  padding-inline: 6px;
-  border-radius: 5px;
+  font-weight: 620;
 }
 
 .completeButton:not(.checked) svg { opacity: 0; }
@@ -216,46 +217,58 @@
   column-gap: 11px;
 }
 .eventTime { display: flex; flex-direction: column; justify-content: center; position: relative; grid-row: 1 / 3; height: 100%; font-size: 13px; line-height: 18px; color: var(--muted); }
-.eventTime i { position: absolute; top: 50%; right: 0; transform: translateY(-50%); height: 36px; width: 4px; border-radius: 3px; }
-.eventTime strong { font-size: clamp(16px, 1.26cqw, 18px); color: var(--ink); font-weight: 680; line-height: 22px; }
-.dayPagedList .eventTitle { font-size: clamp(16px, 1.36cqw, 19px); line-height: 1.24; font-weight: 670; }
-.dayPagedList .metadata { font-size: 14px; font-weight: 500; line-height: 18px; color: var(--muted); }
+.eventTime i { position: absolute; top: 50%; right: 0; transform: translateY(-50%); height: 32px; width: 3px; border-radius: 3px; }
+.eventTime strong { font-size: clamp(16px, 1.26cqw, 17px); color: var(--ink); font-weight: 680; line-height: 22px; }
+.dayPagedList .eventTitle { font-size: clamp(16px, 1.36cqw, 18px); line-height: 1.24; font-weight: 660; }
+.dayPagedList .metadata { font-size: clamp(13px, 1cqw, 14px); font-weight: 500; line-height: 18px; color: var(--muted); }
 .dayPagedList .eventDetails { color: var(--muted); line-height: 1.15; }
 .dayPagedList .empty { gap: 9px; background: transparent; font-size: 15px; font-weight: 550; color: var(--muted); }
+.empty button {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding: 0 8px;
+  min-height: 36px;
+  color: var(--accent);
+  border-radius: 7px;
+  font-size: 14px;
+  font-weight: 650;
+  white-space: nowrap;
+}
+.empty button:hover, .empty button:focus-visible { background: #deefeb; }
+@container dashboard (max-width: 960px) {
+  .dayPagedList .empty { font-size: 14px; gap: 5px; }
+  .dayPagedList .empty > svg { display: none; }
+}
 
 .context {
   container: context / size;
   display: flex;
   flex-direction: column;
-  gap: 9px;
-  min-height: 0;
-  min-width: 0;
+  padding: 4px clamp(12px, 1.2cqw, 18px);
 }
 .contextPanel {
   --context-preview-rows: 2;
   --section-ink: #7e4018;
-  --section-bg: #f5e5d2;
   display: flex;
   flex: 1 0 auto;
   flex-direction: column;
-  padding-bottom: 4px;
-  border-radius: 12px;
+  justify-content: center;
+  min-width: 0;
 }
-.contextPanel[data-dashboard-context='todo'] { --section-ink: #155953; --section-bg: #cee7e1; }
-.contextPanel[data-dashboard-context='absence'] { --section-ink: #514478; --section-bg: #e1def0; --context-preview-columns: 2; }
+.contextPanel + .contextPanel { border-top: 1px solid var(--rule); }
+.contextPanel[data-dashboard-context='todo'] { --section-ink: #155953; }
+.contextPanel[data-dashboard-context='absence'] { --section-ink: #514478; --context-preview-columns: 2; }
 .contextHeading {
   height: 36px;
-  padding-inline: clamp(10px, 4cqw, 18px);
   gap: 4px;
-  color: var(--section-ink);
-  background: var(--section-bg);
-  border-bottom: 1px solid #182f4718;
+  color: var(--ink);
 }
 .contextHeading h3 { font-size: 16px; gap: 7px; }
+.contextHeading h3 > svg, .contextHeading h3 > span { color: var(--section-ink); }
 .contextHeading h3 > span { font-size: 14px; font-weight: 620; }
-.contextHeading > button, .weekControls > button { display: flex; align-items: center; gap: 3px; margin-left: auto; font-size: 13px; font-weight: 600; white-space: nowrap; padding-block: 4px; }
-.contextPanel [data-context-carousel] { padding-inline: clamp(10px, 4cqw, 18px); margin-block: auto; }
-.contextPanel [data-context-carousel-row] + [data-context-carousel-row] { box-shadow: inset 0 1px #cfd9e3; }
+.contextHeading > button, .weekControls > button { display: flex; align-items: center; gap: 3px; margin-left: auto; font-size: 13px; font-weight: 600; color: var(--muted); white-space: nowrap; padding-block: 4px; }
+.contextPanel [data-context-carousel-row] + [data-context-carousel-row] { box-shadow: inset 0 1px #dbe4eb; }
 .contextPanel [data-context-carousel='absence'] [data-context-carousel-row]:nth-child(even) {
   border-left: 1px solid #cfd9e3;
   padding-left: clamp(6px, 2.3cqw, 10px);
@@ -284,7 +297,6 @@
 .absenceWhen time { flex-shrink: 0; }
 .absenceMore { flex-shrink: 0; color: #514478; font-size: 12px; font-weight: 700; }
 @container context (width < 380px) {
-  .contextPanel [data-context-carousel='absence'] { padding-inline: 8px; }
   .absenceName { font-size: 14px; }
   .absenceType { padding-inline: 3px; }
   .absenceWhen { font-size: 12px; gap: 3px; }
@@ -292,13 +304,13 @@
 }
 .dashboard .previewButton:focus-visible { outline-offset: -2px; border-radius: 5px; }
 .previewEmpty { padding: 5px 0; font-size: 14px; line-height: 18px; color: var(--muted); }
-.week { padding: 0 clamp(10px, 1cqw, 16px) 12px; background: #eaf0f5; }
-.weekHeading { height: 50px; padding-inline: 4px; }
-.weekHeading h3 { color: #203f58; }
-.weekControls { margin-left: 8px; color: #234c64; }
+.week { padding: 0 clamp(8px, .9cqw, 14px) 14px; }
+.weekHeading { height: 54px; padding-inline: 4px; }
+.weekHeading h3 { font-size: 18px; }
+.weekControls { margin-left: 8px; }
 .legend { display: flex; align-items: center; gap: clamp(10px, 1.3cqw, 20px); margin-left: auto; }
 .legendItem { display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; font-size: 13px; font-weight: 600; color: #30475b; }
-.weekGrid { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: clamp(4px, .56cqw, 9px); }
+.weekGrid { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); }
 
 .peekList { display: flex; flex-direction: column; flex: 1; min-height: 0; width: 100%; }
 .peekAll { display: flex; flex-shrink: 0; align-items: center; justify-content: flex-end; gap: 4px; min-height: 34px; margin-top: 5px; border-top: 1px solid #e2e8f0; color: #087466; font-size: 12px; font-weight: 700; cursor: pointer; }
@@ -321,11 +333,8 @@
   .contextHeading { height: 38px; }
   .previewMetadata, .legendItem { font-size: 14px; }
   .weekHeading { height: 60px; }
-  .week { padding-bottom: 14px; }
 }
-@media (max-height: 950px) {
-  .dashboard { gap: 13px; }
-  .contextPanel { padding-bottom: 2px; }
+@media (max-height: 900px) {
   .contextHeading { height: 33px; }
   .weekHeading { height: 47px; }
   .week { padding-bottom: 11px; }
@@ -335,7 +344,6 @@
   .contextPanel[data-dashboard-context='todo'] { --context-preview-rows: 1; }
 }
 @container context (height < 375px) {
-  .contextPanel { padding-bottom: 0; }
   .contextHeading { height: 28px; }
   .contextHeading h3 { font-size: 15px; gap: 5px; }
   .contextPanel [data-context-carousel] { --context-carousel-row-height: 40px; }
@@ -356,21 +364,55 @@
   .contextPanel[data-dashboard-context='notice'] .noticeExtras { display: none; }
 }
 @media (max-height: 820px) {
-  .dashboard { gap: 11px; }
+  .dashboard { gap: 12px; }
   .header { height: 114px; gap: 4px; }
   .heading time { font-size: 30px; }
   .heading h2 { font-size: 14px; }
   .summaryValue strong { font-size: 19px; }
-  .dayHeading { height: 45px; }
-  .dayPagedList { --dashboard-row-height: 66; }
+  .dayHeading { height: 47px; }
+  .dayPagedList { --dashboard-row-height: 62; }
   .weekHeading { height: 43px; }
-  .week { padding-bottom: 9px; }
-  .context { gap: 6px; }
+  .week { padding-bottom: 10px; }
   .contextHeading { height: 28px; }
-  .contextPanel { padding-bottom: 0; }
+}
+/* Use the width beside the date for the four summary actions, keeping the photo clear. */
+@media (min-height: 721px) {
+  @container dashboard (width > 900px) {
+    .header {
+      flex-direction: row;
+      align-items: center;
+      justify-content: flex-start;
+      gap: clamp(24px, 6.5cqw - 44px, 56px);
+      height: clamp(94px, 16.5vh - 33px, 124px);
+      padding-inline: clamp(21px, 2cqw, 28px);
+    }
+    .heading time { margin-top: 6px; font-size: clamp(29px, 2.6cqw, 34px); }
+    .summaries {
+      gap: clamp(14px, 2cqw - 4px, 28px);
+      padding-left: clamp(18px, 2cqw, 30px);
+      margin: 0;
+      border-left: 1px solid #a3c5c7;
+    }
+    .summaryCard + .summaryCard::before { content: none; }
+    .summaryMain { flex-direction: column; align-items: flex-start; gap: 2px; }
+    .summaryLabel { color: #3f5a65; font-size: 14px; }
+    .summaryValue { color: #173f50; }
+    .summaryValue strong { font-size: 24px; font-weight: 720; }
+  }
+}
+@container dashboard (max-width: 1300px) {
+  .workspace { grid-template-columns: minmax(0, 2.16fr) minmax(295px, 1fr); }
+}
+@container dashboard (max-width: 1140px) {
+  .context { padding-inline: 12px; }
+  .previewTitle { font-size: 14px; }
+  .dayHeading h3 { font-size: 17px; }
+  .dayHeading { padding-inline: 10px; }
+  .dayPagedList .scheduleButton { grid-template-columns: 62px minmax(0, 1fr); }
+  .dayPagedList .metadata > span:first-child { font-size: 12px; }
 }
 @container dashboard (max-width: 980px) {
-  .dayPagedList { margin-inline: 6px; }
+  .dayPagedList { margin-inline: 3px; }
   .dayHeading { gap: 7px; }
   .dayPagedList .scheduleButton { grid-template-columns: 54px minmax(0, 1fr); column-gap: 9px; }
   .eventTime strong { font-size: 15px; }
@@ -399,7 +441,6 @@
   .summaryValue > span { display: inline; }
   .summaryValue strong { font-size: 18px; }
   .week { padding: 0 7px 7px; }
-  .weekGrid { gap: 3px; }
   .weekHeading { flex-wrap: wrap; gap: 3px 8px; height: auto; padding: 8px 3px; }
   .weekHeading h3 { font-size: 17px; }
   .weekHeading > span { font-size: 13px; }
@@ -408,13 +449,16 @@
   .legendItem { font-size: 12px; gap: 4px; }
 }
 @container dashboard (max-width: 570px) {
-  .days { display: flex; flex-direction: column; align-items: stretch; gap: 7px; }
+  .days { display: flex; flex-direction: column; align-items: stretch; gap: 7px; border: 0; background: transparent; }
+  .days::before { content: none; }
   .dayPanel {
     --dashboard-min-row: 50px;
     --dashboard-day-chrome: 46px;
     --dashboard-min-nav: 29px;
     min-height: calc(var(--dashboard-min-row) + var(--dashboard-day-chrome));
-    padding-bottom: 3px;
+    padding: 0 0 3px;
+    background: var(--paper);
+    border: 1px solid var(--rule);
     border-radius: 11px;
   }
   .dayPanel:has(.pagination) { min-height: calc(var(--dashboard-min-row) + var(--dashboard-day-chrome) + var(--dashboard-min-nav)); }

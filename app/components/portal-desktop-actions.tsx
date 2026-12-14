@@ -10,7 +10,6 @@ import {
   ChartColumnIncreasing,
   FolderSync,
   History,
-  LayoutDashboard,
   MessageCircle,
   MonitorPlay,
   PackageOpen,
@@ -79,25 +78,26 @@ export default function PortalDesktopActions(props: PortalDesktopActionsProps) {
       <nav className="flex items-center gap-1.5" aria-label="포털 기능">
         <button
           type="button"
-          aria-label={externalCalendarSelected ? '홈' : '손)일정확인'}
+          aria-label="손)일정확인"
+          title={externalCalendarSelected ? '다시 누르면 홈으로 이동합니다' : undefined}
           aria-pressed={externalCalendarSelected && !props.isChatOpen}
           onClick={() => props.onView(externalCalendarSelected ? 'dashboard' : 'external_calendar')}
-          className={`${styles.navItem} ${styles.personal}`}
+          className={styles.navItem}
         >
-          {externalCalendarSelected ? <LayoutDashboard size={17} aria-hidden="true" /> : <CalendarCheck2 size={17} aria-hidden="true" />}
-          <span>{externalCalendarSelected ? '홈' : '손)일정확인'}</span>
+          <CalendarCheck2 size={17} aria-hidden="true" />
+          <span>손)일정확인</span>
         </button>
         <button
           type="button"
-          aria-label={calendarSelected ? '홈' : '일정 공유'}
+          aria-label="일정 공유"
           aria-pressed={calendarSelected && !props.isChatOpen}
           aria-describedby={!calendarSelected && props.newScheduleCount ? 'new-schedule-count-desktop' : undefined}
-          title={!calendarSelected && props.newScheduleCount ? `새 일정 ${props.newScheduleCount}건 · 달력에서 모아보기` : undefined}
+          title={calendarSelected ? '다시 누르면 홈으로 이동합니다' : props.newScheduleCount ? `새 일정 ${props.newScheduleCount}건 · 달력에서 모아보기` : undefined}
           onClick={() => props.onView(calendarSelected ? 'dashboard' : 'calendar')}
-          className={`${styles.navItem} ${styles.calendar}`}
+          className={styles.navItem}
         >
-          {calendarSelected ? <LayoutDashboard size={17} aria-hidden="true" /> : <CalendarDays size={17} aria-hidden="true" />}
-          <span>{calendarSelected ? '홈' : '일정 공유'}</span>
+          <CalendarDays size={17} aria-hidden="true" />
+          <span>일정 공유</span>
           {!calendarSelected && <ScheduleCount id="new-schedule-count-desktop" count={props.newScheduleCount} />}
         </button>
         <button
@@ -105,7 +105,7 @@ export default function PortalDesktopActions(props: PortalDesktopActionsProps) {
           aria-label="정보공유방"
           aria-pressed={props.isChatOpen}
           onClick={props.onChat}
-          className={`${styles.navItem} ${styles.chat}`}
+          className={styles.navItem}
         >
           <MessageCircle size={17} aria-hidden="true" />
           <span>정보공유방</span>
@@ -117,7 +117,7 @@ export default function PortalDesktopActions(props: PortalDesktopActionsProps) {
         </button>
       </nav>
 
-      <nav className="flex items-center gap-2" aria-label="외부 업무 링크">
+      <nav className={styles.destinations} aria-label="외부 업무 링크">
         <a
           href="https://docs.google.com/spreadsheets/d/1yz_fMbsVe0__VJWe6F0ObbrV2jvnRotqi03-mrnnZUc/edit?usp=sharing"
           target="_blank"
@@ -146,8 +146,9 @@ export default function PortalDesktopActions(props: PortalDesktopActionsProps) {
 
       <div className="flex items-center gap-0.5" role="group" aria-label="포털 도구">
         {props.notificationControl}
-        <button type="button" onClick={props.onSearch} aria-label="통합 검색" title="통합 검색 · Ctrl+K" className={utilityClass}>
+        <button type="button" onClick={props.onSearch} aria-label="통합 검색" title="통합 검색 · Ctrl+K" aria-keyshortcuts="Control+K Meta+K" className={`${utilityClass} ${styles.search}`}>
           <Search size={18} aria-hidden="true" />
+          <span>통합 검색</span><kbd>Ctrl K</kbd>
         </button>
         <button type="button" onClick={props.onQuickAdd} aria-label="빠른 일정 입력" title="빠른 일정 입력" className={utilityClass}>
           <Zap size={18} aria-hidden="true" />

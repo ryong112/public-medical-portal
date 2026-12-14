@@ -355,6 +355,8 @@ const viewports = [{ width: 1920, height: 1080 }, { width: 1840, height: 960 }, 
         const opened = await currentIndex(key); await rotatingPage.clock.runFor(12000);
         assert.equal(await currentIndex(key), opened, `${key}: opening schedule details pauses its source preview`);
         await scheduleDetails.getByRole('button', { name: '닫기', exact: true }).click();
+        await rotatingPage.clock.runFor(50);
+        assert.ok(await row.evaluate(node => node === document.activeElement), `${key}: closing detail restores the opener before leaving the row`);
         await leaveReadingTarget();
         await advanceContext(key);
       }
@@ -537,6 +539,13 @@ const viewports = [{ width: 1920, height: 1080 }, { width: 1840, height: 960 }, 
       assert.equal(await dayPanel('today').getByText('오늘은 일정이 없습니다.', { exact: true }).count(), 1);
       assert.equal(await dayPanel('tomorrow').getByText('내일은 일정이 없습니다.', { exact: true }).count(), 1);
       await screenshot(`empty-${viewport.width}x${viewport.height}`);
+    }
+    for (const [day, title, date] of [['today', '오늘 일정 추가', '2026-11-12'], ['tomorrow', '내일 일정 추가', '2026-11-13']]) {
+      await dayPanel(day).getByRole('button', { name: title, exact: true }).click();
+      const form = page.locator('dialog[open]');
+      assert.equal(await form.getByLabel('일정 날짜', { exact: true }).inputValue(), date);
+      await form.getByRole('button', { name: '취소', exact: true }).click();
+      await form.waitFor({ state: 'hidden' });
     }
     await replaceFixtures(normalFixtures);
     await settleLayout(viewports[0]);
@@ -744,12 +753,14 @@ const viewports = [{ width: 1920, height: 1080 }, { width: 1840, height: 960 }, 
     await page.getByRole('button', { name: '일정 공유', exact: true }).click();
     await page.getByRole('button', { name: '다음 달', exact: true }).click();
     await page.getByRole('heading', { name: /2026년\s*12월$/ }).waitFor();
-    await page.getByRole('navigation', { name: '포털 기능', exact: true }).getByRole('button', { name: '홈', exact: true }).click();
+    const activeCalendar = page.getByRole('navigation', { name: '포털 기능', exact: true })
+      .getByRole('button', { name: '일정 공유', exact: true, pressed: true });
+    await activeCalendar.click();
     await dashboard().waitFor();
     await dayPanel('tomorrow').getByRole('button', { name: '내일 일정 달력 보기', exact: true }).click();
     await page.getByRole('heading', { name: /2026년\s*11월$/ }).waitFor();
     await page.waitForFunction(() => /2026년\s*11월\s*13일\s*금요일/.test(document.querySelector('#selected-calendar-date-heading')?.textContent || ''));
-    await page.getByRole('navigation', { name: '포털 기능', exact: true }).getByRole('button', { name: '홈', exact: true }).click();
+    await activeCalendar.click();
     await dashboard().waitFor();
     await settleLayout(viewports.at(-1));
     const todoButton = summaryTrigger('todo');
@@ -807,7 +818,12 @@ const viewports = [{ width: 1920, height: 1080 }, { width: 1840, height: 960 }, 
         const original = normalGeometry.nodes.find(({ selector }) => selector === node.selector);
         assert.ok(Math.abs(original.height - node.height) <= 1 && Math.abs(original.y - node.y) <= 1, `${viewport.width}: ${node.selector} retains its overview position when data grows`);
       }
-      for (const day of ['today', 'tomorrow']) assert.ok(await rows(dayPanel(day)).count() <= (viewport.width >= 1024 ? 4 : 3), `${viewport.width}: ${day} previews have a readable row limit`);
+      const rowLimit = viewport.width < 1024 ? 3 : viewport.height >= 1080 ? 5 : 4;
+      for (const day of ['today', 'tomorrow']) {
+        const count = await rows(dayPanel(day)).count();
+        assert.ok(count <= rowLimit, `${viewport.width}: ${day} previews have a readable row limit`);
+        if (viewport.height >= 1080) assert.equal(count, 5, `${day} makes use of the extra height below the compact summary`);
+      }
       if (viewport.width === 1920 || viewport.width === 320) {
         const todayIds = await visitAllRows(dayPanel('today'));
         const tomorrowIds = await visitAllRows(dayPanel('tomorrow'));

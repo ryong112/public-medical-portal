@@ -156,7 +156,7 @@ const notice = event(10, '11월 부서 운영자료 제출 안내', { date: '202
     assert.equal(await internal().getByText('읽지 않은 메시지 있음', { exact: true }).count(), 1);
     assert.equal(await header().locator('[class*="animate-bounce"]').count(), 0, 'Unread indicators never bounce');
     await internal().getByRole('button', { name: '일정 공유', exact: true }).click();
-    assert.equal(await internal().getByRole('button', { name: '홈', exact: true }).getAttribute('aria-pressed'), 'true');
+    assert.equal(await internal().getByRole('button', { name: '일정 공유', exact: true }).getAttribute('aria-pressed'), 'true');
     assert.equal(await internal().locator('[aria-pressed="true"]').count(), 1);
     await internal().getByRole('button', { name: '정보공유방', exact: true }).click();
     const chat = page.getByRole('dialog', { name: '정보공유방', exact: true });
@@ -167,12 +167,15 @@ const notice = event(10, '11월 부서 운영자료 제출 안내', { date: '202
     assert.equal(await internal().getByText('읽지 않은 메시지 있음', { exact: true }).count(), 0);
     await internal().getByRole('button', { name: '정보공유방', exact: true }).click();
     await chat.waitFor({ state: 'hidden' });
-    await internal().getByRole('button', { name: '홈', exact: true }).click();
+    await internal().getByRole('button', { name: '일정 공유', exact: true }).click();
     await page.locator('[data-dashboard-root]').waitFor();
     await internal().getByRole('button', { name: '손)일정확인', exact: true }).click();
-    assert.equal(await internal().getByRole('button', { name: '홈', exact: true }).getAttribute('aria-pressed'), 'true');
+    assert.equal(await internal().getByRole('button', { name: '손)일정확인', exact: true }).getAttribute('aria-pressed'), 'true');
     assert.equal(await internal().locator('[aria-pressed="true"]').count(), 1);
-    await internal().getByRole('button', { name: '홈', exact: true }).click();
+    await internal().getByRole('button', { name: '손)일정확인', exact: true }).click();
+    await page.locator('[data-dashboard-root]').waitFor();
+    await internal().getByRole('button', { name: '일정 공유', exact: true }).click();
+    await header().getByRole('button', { name: '문서함 홈으로 이동' }).click();
     await page.locator('[data-dashboard-root]').waitFor();
     checks.push('Internal navigation, calendar/home toggles, chat accent priority and quiet unread indicators work');
 
@@ -297,6 +300,11 @@ const notice = event(10, '11월 부서 운영자료 제출 안내', { date: '202
     assert.equal(await desktop().isVisible(), false);
     assert.ok(await header().getByRole('button', { name: '일정 공유', exact: true }).isVisible());
     assert.ok(await header().getByRole('button', { name: '문서함', exact: true }).isVisible());
+    const mobileCalendar = header().getByRole('button', { name: '일정 공유', exact: true });
+    await mobileCalendar.click();
+    assert.equal(await mobileCalendar.getAttribute('aria-pressed'), 'true');
+    await mobileCalendar.click();
+    await page.locator('[data-dashboard-root]').waitFor();
     const more = header().locator('summary[aria-label="더보기 메뉴"]');
     await more.click();
     const mobileMenu = more.locator('..');

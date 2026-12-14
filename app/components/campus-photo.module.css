@@ -47,6 +47,12 @@
 @media (max-height: 820px) {
   .scene { width: min(57%, 410px, calc(100% - 355px)); }
 }
+@media (min-height: 721px) {
+  @container dashboard (width > 900px) {
+    .scene { width: min(42%, 550px, calc(100% - 560px)); }
+    .photo { top: 57%; transform: translateY(-55%); opacity: .94; }
+  }
+}
 @media (max-height: 720px) {
   .scene { width: min(410px, calc(100% - 416px)); }
 }

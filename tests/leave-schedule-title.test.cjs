@@ -8,9 +8,18 @@ const source = readFileSync(path.join(__dirname, '..', 'lib/leave-schedule-title
 const output = ts.transpileModule(source, { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2020 } }).outputText;
 const loaded = { exports: {} };
 new Function('require', 'module', 'exports', output)(require, loaded, loaded.exports);
-const { getLeaveScheduleTitle } = loaded.exports;
+const { getLeaveScheduleTitle, formatCalendarLeaveTitle } = loaded.exports;
 const members = [{ id: 'a', display_name: '김민수' }, { id: 'b', display_name: '이지영' }, { id: 'c', display_name: '김민수' }];
 const base = { scheduleType: 'leave', absenceType: 'annual', manualTitle: '', ownerMemberId: null, ownerName: '', attendeeMemberIds: [], members, autoEnabled: true };
+
+test('calendar leaves show a single consistent caption for names and existing titled events', () => {
+  for (const title of ['이서현', '휴가) 이서현', '연차 · 이서현', '휴가) 연차 · 이서현']) {
+    assert.equal(formatCalendarLeaveTitle(title, '연차'), '연차 · 이서현');
+  }
+  assert.equal(formatCalendarLeaveTitle('휴가) 오전반차) 김민수', '오전반차'), '오전반차 · 김민수');
+  assert.equal(formatCalendarLeaveTitle('조퇴) 이지영', '오후 조퇴'), '오후 조퇴 · 이지영');
+  assert.equal(formatCalendarLeaveTitle('외출 대상 명단', '외출'), '외출 · 외출 대상 명단');
+});
 
 test('owner names take precedence over selected attendees and save without a prefix', () => {
   assert.deepEqual(getLeaveScheduleTitle({ ...base, ownerMemberId: 'a', attendeeMemberIds: ['b'] }), { title: '김민수', displayTitle: '휴가) 김민수', automatic: true });

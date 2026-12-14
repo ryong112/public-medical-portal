@@ -3,6 +3,13 @@
 :root {
   --background: #ffffff;
   --foreground: #171717;
+  --portal-ink: #172f43;
+  --portal-accent: #076e61;
+  --portal-line: #cbd7df;
+  --portal-paper: #f8fafc;
+  --portal-muted: #526979;
+  --portal-background: #e9eff3;
+  --portal-navy: #193449;
 }
 
 @theme inline {

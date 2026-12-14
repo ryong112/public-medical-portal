@@ -39,11 +39,12 @@ export default function PortalMobileActions(props: Props) {
   const tabClass = (active: boolean) => `flex min-h-11 items-center gap-1 rounded-xl px-2 text-xs font-bold ${styles.tool} ${active ? 'bg-[#c9eee6] text-[#114e4e]' : 'text-slate-100'}`;
   return <div className="flex shrink-0 items-center gap-1 xl:hidden">
     {props.notificationControl}
-    <button aria-label={props.view === 'calendar' ? '홈' : '일정 공유'}
+    <button aria-label="일정 공유" aria-pressed={props.view === 'calendar'}
+      title={props.view === 'calendar' ? '다시 누르면 홈으로 이동합니다' : undefined}
       aria-describedby={props.view !== 'calendar' && props.newScheduleCount ? 'new-schedule-count-mobile' : undefined}
       onClick={() => props.onView(props.view === 'calendar' ? 'dashboard' : 'calendar')}
-      className={`relative ${tabClass(props.view !== 'files')}`}>
-      <CalendarDays size={16} /><span>{props.view === 'calendar' ? '홈' : '일정'}</span>
+      className={`relative ${tabClass(props.view === 'calendar')}`}>
+      <CalendarDays size={16} /><span>일정</span>
       {props.view !== 'calendar' && <ScheduleCount id="new-schedule-count-mobile" count={props.newScheduleCount} />}
     </button>
     <button aria-label="문서함" onClick={() => props.onView('files')} aria-current={props.view === 'files' ? 'page' : undefined} className={tabClass(props.view === 'files')}><FolderOpen size={16} /><span>문서</span></button>

@@ -2,9 +2,9 @@
 
 import { useEffect, useRef, useState, type FormEvent, type KeyboardEvent } from 'react';
 import {
-  Baby, CalendarDays, CalendarRange, ChevronDown, Files, Folder, FolderOpen, Folders,
+  Baby, CalendarDays, CalendarRange, ChevronDown, Files, Folder, FolderOpen,
   GripVertical, LayoutDashboard, LoaderCircle, MessagesSquare, Network, NotebookPen,
-  Plus, RefreshCw, Scale, Search, UsersRound, X,
+  Plus, RefreshCw, Scale, Search, X,
 } from 'lucide-react';
 import { useDisplayToggle } from './use-display-toggle';
 import styles from './document-sidebar.module.css';
@@ -169,7 +169,7 @@ export default function DocumentSidebar({
     <aside
       aria-label="문서 분류"
       onKeyDown={drawerKeys}
-      className={`absolute inset-y-0 left-0 z-50 flex w-[min(23rem,95vw)] shrink-0 flex-col overflow-x-hidden border-r border-[#bfccd6] bg-[#e9eff4] text-slate-900 shadow-xl transition-transform duration-200 motion-reduce:transition-none xl:visible xl:relative xl:inset-auto xl:z-auto xl:w-[clamp(20rem,22vw,23rem)] xl:translate-x-0 xl:shadow-none ${open ? 'translate-x-0' : 'invisible -translate-x-full'}`}
+      className={`absolute inset-y-0 left-0 z-50 flex w-[min(23rem,95vw)] shrink-0 flex-col overflow-x-hidden border-r border-(--portal-line) bg-[#f1f5f8] text-slate-900 shadow-xl transition-transform duration-200 motion-reduce:transition-none xl:visible xl:relative xl:inset-auto xl:z-auto xl:w-[clamp(278px,17vw,308px)] xl:translate-x-0 xl:shadow-none ${open ? 'translate-x-0' : 'invisible -translate-x-full'}`}
     >
       <nav aria-label="주요 화면" className={styles.nav}>
         <button type="button" onClick={() => { onHome(); onClose(); }} aria-current={view === 'dashboard' ? 'page' : undefined}>
@@ -195,7 +195,7 @@ export default function DocumentSidebar({
         <div className={styles.search}>
           <Search size={16} className="shrink-0" aria-hidden="true" />
           <input ref={filterInput} aria-label="분류 검색" placeholder="분류 검색" autoComplete="off" value={filter} onChange={(event) => setFilter(event.target.value)}
-            className="h-9 min-w-0 flex-1 text-base font-medium text-slate-900 outline-none placeholder:text-slate-500 xl:text-[15px]" />
+            className="h-9 min-w-0 flex-1 text-base font-medium text-slate-900 outline-none placeholder:text-slate-500 xl:text-sm" />
           {filter && <button className={iconStyle} type="button" aria-label="분류 검색어 지우기" onClick={() => { setFilter(''); filterInput.current?.focus(); }}><X size={16} /></button>}
         </div>
         {(loadError || orderError) && <p role="alert" className="mb-2 max-h-24 shrink-0 overflow-auto rounded-lg bg-amber-50 p-3 text-sm text-amber-900 [overflow-wrap:anywhere]">{loadError || orderError}</p>}
@@ -204,7 +204,6 @@ export default function DocumentSidebar({
             if (!items.length) return null;
             const key = items[0].id;
             const shared = heading === '공유 자료';
-            const SectionIcon = shared ? Folders : UsersRound;
             return <div key={key} className={styles.section} data-shared={shared || undefined}>
               {heading && <h3 className={styles.sectionTitle}>
                 <button type="button" aria-expanded={!closed} aria-controls={`folders-${key}`} disabled={Boolean(needle)}
@@ -214,7 +213,6 @@ export default function DocumentSidebar({
                     else next.add(key);
                     return next;
                   })}>
-                  <SectionIcon size={19} aria-hidden="true" />
                   {heading}
                   {!needle && <ChevronDown className={styles.chevron} size={18} aria-hidden="true" />}
                 </button>
@@ -284,15 +282,15 @@ export default function DocumentSidebar({
         </div>
       </div>
 
-      <form aria-label="새 분류 추가" className="shrink-0 border-t border-[#bfccd6] bg-[#dfe8ef] px-3 py-2.5 2xl:p-4" onSubmit={(event) => void create(event)}>
+      <form aria-label="새 분류 추가" className="shrink-0 border-t border-(--portal-line) px-3 py-2.5 2xl:px-4 2xl:py-3" onSubmit={(event) => void create(event)}>
         <div className="flex items-center gap-2">
           <input ref={createInput} aria-label="새 분류 이름" placeholder="새 분류 이름" maxLength={200} autoComplete="off" value={draft} readOnly={saving}
             onKeyDown={(event) => {
               if (event.key === 'Enter' && (event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229)) event.preventDefault();
             }}
             onChange={(event) => { setDraft(event.target.value); setCreateError(''); }}
-            className="h-10 min-w-0 flex-1 rounded-lg border border-[#adbfcc] bg-slate-50 px-3 text-base font-medium text-slate-900 outline-none placeholder:text-slate-600 focus:border-teal-600 focus:ring-2 focus:ring-teal-50 xl:text-[15px]" />
-          <button type="submit" disabled={busy || Boolean(loadError)} aria-label="분류 추가" className="flex h-10 shrink-0 items-center gap-1 rounded-lg bg-[#087466] px-3 text-sm font-semibold text-white hover:bg-teal-800 disabled:opacity-50">
+            className="h-10 min-w-0 flex-1 rounded-lg border border-[#adbfcc] bg-slate-50 px-3 text-base font-medium text-slate-900 outline-none placeholder:text-slate-600 focus:border-teal-600 focus:ring-2 focus:ring-teal-50 xl:text-sm" />
+          <button type="submit" disabled={busy || Boolean(loadError)} aria-label="분류 추가" className="flex h-10 shrink-0 items-center gap-1 rounded-lg bg-[#d6e9e6] px-3 text-sm font-semibold text-[#085e58] hover:bg-teal-800 hover:text-white disabled:opacity-50">
             {saving ? <LoaderCircle size={16} className="animate-spin motion-reduce:animate-none" /> : <Plus size={16} />}추가
           </button>
         </div>

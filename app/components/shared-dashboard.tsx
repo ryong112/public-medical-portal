@@ -3,7 +3,7 @@
 import { useEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react';
 import { getScheduleCategory, scheduleCategoryStyles, type ScheduleCategory } from '@/lib/schedule-category';
 import { type DashboardSchedule as Schedule, formatScheduleDateRange, formatScheduleTime, getAbsenceTypeLabel, getDashboardTodos, getScheduleEndDate, getSevenDayKeys, getTodoStatus, scheduleOccursOn, scheduleOverlaps, shiftDateKey, toLocalDateKey } from '@/lib/dashboard-schedules';
-import { ArrowUpRight, BellRing, CalendarDays, CalendarCheck2, CalendarClock, CalendarRange, Check, ChevronLeft, ChevronRight, FolderOpen, MessageCircle, MoreHorizontal, Plus, ListChecks, Palmtree, Printer, Siren, X } from 'lucide-react';
+import { ArrowUpRight, BellRing, CalendarDays, CalendarCheck2, Check, ChevronLeft, ChevronRight, FolderOpen, MessageCircle, MoreHorizontal, Plus, ListChecks, Palmtree, Printer, Siren, X } from 'lucide-react';
 import AnchoredPreview, { useAnchoredPreview } from './anchored-preview';
 import AbsenceMiniCalendar from './absence-mini-calendar';
 import CampusPhoto from './campus-photo';
@@ -57,9 +57,10 @@ interface ListProps {
   proximityDate?: string;
   onOpen: (schedule: Schedule) => void;
   onComplete: (schedule: Schedule) => void;
+  onAddEmptyDay?: () => void;
   navigation?: 'arrows' | 'dots';
 }
-function SchedulePages({ items, label, listKey, today, showDate = false, showProximity = false, proximityDate, onOpen, onComplete, navigation = 'arrows' }: ListProps) {
+function SchedulePages({ items, label, listKey, today, showDate = false, showProximity = false, proximityDate, onOpen, onComplete, onAddEmptyDay, navigation = 'arrows' }: ListProps) {
   const list = useRef<HTMLDivElement>(null);
   const viewport = useRef<HTMLDivElement>(null);
   const [pageSize, setPageSize] = useState(1);
@@ -155,10 +156,14 @@ function SchedulePages({ items, label, listKey, today, showDate = false, showPro
               {schedule.is_todo && status === '기한 지남' && <span className={styles.overdue}>지연</span>}
               <span className={styles.eventTitle}>{title}</span>
             </span>
-            <span className={styles.metadata}>{listKey === 'detail' ? <span className={tone.time}>{time}</span> : <span className={tone.badge}>{dayKind}</span>}{details && <span className={styles.eventDetails}>{details}</span>}</span>
+            <span className={styles.metadata}><span className={tone.time}>{listKey === 'detail' ? time : dayKind}</span>{details && <span className={styles.eventDetails}>{details}</span>}</span>
           </button>
         </div>;
-      }) : <p className={styles.empty}>{listKey !== 'detail' && <CalendarCheck2 size={20} aria-hidden="true" />}{label === '오늘 일정' ? '오늘은 일정이 없습니다.' : label === '내일 일정' ? '내일은 일정이 없습니다.' : '등록된 일정이 없습니다.'}</p>}
+      }) : <div className={styles.empty}>
+        {listKey !== 'detail' && <CalendarCheck2 size={18} aria-hidden="true" />}
+        <span>{listKey === 'today' ? '오늘은 일정이 없습니다.' : listKey === 'tomorrow' ? '내일은 일정이 없습니다.' : '등록된 일정이 없습니다.'}</span>
+        {onAddEmptyDay && <button type="button" aria-label={`${label} 추가`} onClick={onAddEmptyDay}><Plus size={15} aria-hidden="true" />일정 추가</button>}
+      </div>}
     </div>
     {pages > 1 && navigation === 'dots' && <nav className={`${styles.dotPagination} ${pages > dotLimit ? styles.compressedDots : ''}`} data-preview-pagination data-preview-compressed={pages > dotLimit ? 'true' : undefined} aria-label={`${label} 페이지, 전체 ${pages}페이지`}>
       <span className={styles.srOnly} aria-live="polite">{visiblePage + 1} / {pages}페이지</span>
@@ -377,8 +382,12 @@ export default function SharedDashboard({ scopeControl, onAddSchedule, schedules
     <div className={styles.workspace}>
       <section className={styles.days} aria-label="오늘과 내일 일정">
       {[{ key: 'today' as const, label: '오늘 일정', date: today, items: todayItems }, { key: 'tomorrow' as const, label: '내일 일정', date: tomorrow, items: tomorrowItems }].map((day) => <section key={day.key} data-dashboard-day={day.key} className={styles.dayPanel}>
-        <header className={styles.dayHeading}><h3>{day.key === 'today' ? <CalendarCheck2 size={20} aria-hidden="true" /> : <CalendarClock size={20} aria-hidden="true" />}{day.label}<span data-dashboard-count>{day.items.length}</span></h3><time dateTime={day.date}>{weekdayDate(day.date)}</time><button type="button" aria-label={`${day.label} 달력 보기`} title="달력 보기" onClick={() => openCalendar(day.date)}><ArrowUpRight size={16} /></button></header>
-        <SchedulePages key={day.key} items={day.items} label={day.label} listKey={day.key} today={today} onOpen={openSchedule} onComplete={onToggleScheduleComplete} />
+        <header className={styles.dayHeading}>
+          <h3>{day.label}<span data-dashboard-count>{day.items.length}</span></h3>
+          <time dateTime={day.date}>{weekdayDate(day.date)}</time>
+          <button type="button" aria-label={`${day.label} 달력 보기`} title="달력 보기" onClick={() => openCalendar(day.date)}><ArrowUpRight size={16} /></button>
+        </header>
+        <SchedulePages key={day.key} items={day.items} label={day.label} listKey={day.key} today={today} onOpen={openSchedule} onComplete={onToggleScheduleComplete} onAddEmptyDay={() => onAddSchedule(day.date)} />
       </section>)}
       </section>
       <aside className={styles.context} aria-label="확인할 내용">
@@ -390,7 +399,7 @@ export default function SharedDashboard({ scopeControl, onAddSchedule, schedules
     </div>
     <section className={styles.week} data-dashboard-week aria-label="주간 일정 날짜별 보기">
       <header className={styles.weekHeading}>
-        <h3><CalendarRange size={20} aria-hidden="true" />주간 일정</h3>
+        <h3>주간 일정</h3>
         <span>{shortDate(today)}–{shortDate(weekEnd)}</span>
         <div className={styles.legend} data-dashboard-legend aria-label="일정 유형 색상 안내" role="list">
           {categoryLegend.map(({ value, label }) => <span key={value} data-dashboard-legend-category={value} className={styles.legendItem} role="listitem">

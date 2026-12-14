@@ -41,7 +41,10 @@ function calendarHelpers() {
   const current = { exports: {} };
   const source = `${declarations.join('\n')} module.exports = { formatScheduleTitle, getCalendarScheduleTypeLabel };`;
   const compiled = ts.transpileModule(source, { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } }).outputText;
-  vm.runInNewContext(compiled, { module: current, exports: current.exports, ...annual, ...category, getAbsenceTypeLabel: dashboard.getAbsenceTypeLabel });
+  vm.runInNewContext(compiled, { module: current, exports: current.exports, ...annual, ...category,
+    getAbsenceTypeLabel: dashboard.getAbsenceTypeLabel,
+    formatCalendarLeaveTitle: load('lib/leave-schedule-title.ts').formatCalendarLeaveTitle,
+  });
   return current.exports;
 }
 const calendar = calendarHelpers();
@@ -62,14 +65,16 @@ test('dashboard and kiosk label explicit annual half days without changing their
 
 test('calendar titles have only one half-day caption and matching detail badges', () => {
   const person = 'Jose\u0301';
-  for (const [title, expected] of [[`오전반차) ${person}`, `오전반차) ${person}`], [`휴가) 오전반차) ${person}`, `오전반차) ${person}`], [`오후 반차） ${person}`, `오후반차) ${person}`]]) {
+  for (const [title, expected] of [[`오전반차) ${person}`, `오전반차 · ${person}`], [`휴가) 오전반차) ${person}`, `오전반차 · ${person}`], [`오후 반차） ${person}`, `오후반차 · ${person}`]]) {
     const schedule = { title, schedule_type: 'leave', absence_type: 'annual' };
     assert.equal(calendar.formatScheduleTitle(schedule), expected);
     assert.equal(calendar.getCalendarScheduleTypeLabel(schedule), expected.startsWith('오전') ? '오전반차' : '오후반차');
   }
-  assert.equal(calendar.formatScheduleTitle({ title: '김직원', schedule_type: 'leave', absence_type: 'annual' }), '휴가) 김직원');
+  assert.equal(calendar.formatScheduleTitle({ title: '김직원', schedule_type: 'leave', absence_type: 'annual' }), '연차 · 김직원');
   assert.equal(calendar.getCalendarScheduleTypeLabel({ title: '김직원', schedule_type: 'leave', absence_type: 'annual' }), '연차');
   assert.equal(calendar.getCalendarScheduleTypeLabel({ title: '기관회의', schedule_type: 'meeting' }), '회의');
+  assert.equal(calendar.formatScheduleTitle({ title: '회의) 기관회의', schedule_type: 'meeting' }), '회의 · 기관회의');
+  assert.equal(calendar.formatScheduleTitle({ title: '출장 보고서', schedule_type: 'internal' }), '내부일정 · 출장 보고서');
 });
 
 test('kiosk separates half-day labels from people while preserving ordinary title text', () => {

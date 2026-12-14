@@ -37,16 +37,17 @@ export default function NewScheduleList<T extends Item>({ unread, typeLabel, onO
   return (
     <>
       <button type="button" aria-haspopup="dialog" aria-label={`새 일정 ${unread.length}건 모아보기`}
+        title={`${dateLabel(latest.date)} · ${latest.title}`}
         onClick={() => dialog.current?.showModal()}
-        className="flex min-h-10 w-full min-w-0 items-center gap-2 rounded-xl border border-amber-300 bg-amber-50 px-2.5 py-1.5 text-left text-sm text-amber-950 transition-colors hover:bg-amber-100 sm:px-3">
-        <span className="flex shrink-0 items-center gap-1.5 font-extrabold">
+        className="flex min-h-[34px] min-w-0 items-center gap-2 rounded-[10px] border border-amber-300 bg-amber-50 px-2 py-1.5 text-left text-[13px] text-amber-950 transition-colors hover:bg-amber-100 max-sm:w-full sm:shrink-0">
+        <span className="flex shrink-0 items-center gap-1.5 whitespace-nowrap font-bold">
           <BellRing size={16} aria-hidden="true" />새 일정
           <span className="rounded-md bg-amber-300 px-1.5 text-[13px] tabular-nums">{unread.length}건</span>
         </span>
-        <span className="min-w-0 flex-1 truncate border-l border-amber-300 pl-2 font-semibold">
+        <span className="min-w-0 flex-1 truncate border-l border-amber-300 pl-2 font-semibold sm:hidden">
           <span className="mr-1.5 text-xs text-amber-800">{dateLabel(latest.date)}</span>{latest.title}
         </span>
-        <span className="flex shrink-0 items-center gap-0.5 text-xs font-bold"><span className="hidden min-[370px]:inline">모아보기</span><ChevronRight size={16} /></span>
+        <ChevronRight size={16} className="shrink-0 sm:hidden" />
       </button>
       <dialog ref={dialog} aria-labelledby="new-schedule-heading"
         className="fixed inset-0 m-auto w-[min(540px,calc(100vw-24px))] max-w-none overflow-hidden rounded-3xl bg-white text-slate-900 shadow-2xl backdrop:bg-slate-950/45 backdrop:backdrop-blur-sm">

@@ -80,7 +80,7 @@ for (const [day, type, title, time, end] of [
     await page.goto(baseUrl);
     await page.getByRole('button', { name: '일정 공유', exact: true }).click();
     const dayNumber = (day) => page.locator(`[data-calendar-day-number="2026-12-${String(day).padStart(2, '0')}"]`);
-    const cell = (day) => page.getByRole('button', { name: `12월 ${day}일, 일정 1건`, exact: true });
+    const cell = (day) => page.locator(`[data-calendar-date="2026-12-${String(day).padStart(2, '0')}"]`);
     await dayNumber(2).waitFor();
     await page.locator('[title="테스트 성탄절"]').waitFor();
 
@@ -89,7 +89,7 @@ for (const [day, type, title, time, end] of [
     const neutralWeekday = await color(2);
     assert.ok(await hasColorClass(2, 'text-slate-800'));
     for (const day of [3, 10, 21]) {
-      await cell(day).waitFor();
+      await cell(day).getByRole('button', { name: `12월 ${day}일, 일정 1건`, exact: true }).waitFor();
       assert.equal(await color(day), neutralWeekday, `December ${day} notice or urgency must not change the date number`);
       assert.ok(await hasColorClass(day, 'text-slate-800'), `December ${day} remains an ordinary weekday`);
     }
@@ -103,8 +103,9 @@ for (const [day, type, title, time, end] of [
     for (const day of [5, 6, 25]) assert.notEqual(await color(day), neutralWeekday, `December ${day} uses a weekend or holiday color`);
 
     const details = page.locator('[data-calendar-detail-category]');
-    const busyDay = page.getByRole('button', { name: '12월 1일, 일정 5건', exact: true });
-    await busyDay.waitFor();
+    const busyDay = cell(1);
+    const busyDayButton = busyDay.getByRole('button', { name: '12월 1일, 일정 5건', exact: true });
+    await busyDayButton.waitFor();
     assert.equal(await busyDay.locator('[data-calendar-category]').count(), 3);
     assert.equal(await details.count(), 5);
     assert.doesNotMatch(await busyDay.innerText(), /시간 미정/);
@@ -112,30 +113,54 @@ for (const [day, type, title, time, end] of [
       if (!process.env.NAS_PREVIEW_DIR) return;
       await page.screenshot({ path: require('node:path').join(process.env.NAS_PREVIEW_DIR, `nas-calendar${name}.png`), animations: 'disabled' });
     };
-    for (const [width, height, name] of [[1902, 913, ''], [1366, 768, '-laptop'], [390, 844, '-mobile'], [320, 640, '-small']]) {
+    const calendar = page.getByRole('region', { name: '일정 공유 달력' });
+    const detail = page.getByRole('dialog', { name: '일정 상세' });
+    for (const [width, height, name] of [[1902, 913, ''], [1366, 768, '-laptop'], [1280, 768, '-compact'], [390, 844, '-mobile'], [320, 640, '-small']]) {
       await page.setViewportSize({ width, height });
       await page.mouse.move(1, 1);
       await page.evaluate(() => document.fonts.ready);
       await capture(name);
       assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth), true);
+      assert.ok(await calendar.evaluate((node) => node.scrollWidth <= node.clientWidth + 1), `calendar fits at ${width}`);
       assert.ok(await busyDay.evaluate((node) => node.scrollWidth <= node.clientWidth + 1), `fit busy day at ${width}`);
       if (width > 640) {
         assert.ok(await busyDay.locator('[data-calendar-category]').evaluateAll((buttons) => buttons.every((button) =>
-          parseFloat(getComputedStyle(button).fontSize) >= 12 && button.getBoundingClientRect().bottom <= button.closest('[role=button]').getBoundingClientRect().bottom)));
+          parseFloat(getComputedStyle(button).fontSize) >= 12 && button.getBoundingClientRect().bottom <= button.closest('[data-calendar-date]').getBoundingClientRect().bottom)));
+        const centers = await calendar.locator('h3, h3 ~ button, [data-schedule-scope], [aria-label="주간 출력"], [aria-label="주간 출력"] + button').evaluateAll(
+          (nodes) => nodes.map(node => node.getBoundingClientRect().top + node.offsetHeight / 2));
+        assert.equal(centers.length, 7);
+        assert.ok(Math.max(...centers) - Math.min(...centers) <= 2, `single calendar toolbar at ${width}`);
+        if (width === 1902) {
+          await calendar.getByLabel('일정 분류 색상').waitFor();
+          await busyDay.getByText('09:30', { exact: true }).waitFor();
+        } else if (width === 1280) {
+          await calendar.getByRole('button', { name: '유형 안내' }).click();
+          const key = calendar.locator('#calendar-key');
+          await key.getByText('휴가·조퇴·외출').waitFor();
+          await page.keyboard.press('Escape');
+          await key.waitFor({ state: 'hidden' });
+        }
       } else {
         assert.equal(await busyDay.locator('[data-calendar-dot-category]:visible').count(), 3);
       }
       await dayNumber(18).click();
       await details.getByText(/공공어린이재활운영단 회의/).waitFor();
-      await busyDay.click();
+      assert.ok(!await detail.isVisible(), 'selecting a date only updates the list');
+      await dayNumber(1).click();
       assert.equal(await details.count(), 5);
     }
     await page.setViewportSize({ width: 1366, height: 768 });
+    await cell(18).locator('[data-calendar-category="meeting"]').click();
+    await detail.getByText(/공공어린이재활운영단 회의/).first().waitFor();
+    await page.keyboard.press('Escape');
+    await detail.waitFor({ state: 'hidden' });
+    await page.waitForFunction(() => document.activeElement?.matches('[data-calendar-category="meeting"]'));
+    await details.getByText(/공공어린이재활운영단 회의/).waitFor();
     await page.getByRole('button', { name: '다음 달', exact: true }).click();
     await page.locator('[data-calendar-day-number="2027-01-31"]').waitFor();
     await page.getByRole('button', { name: '오늘', exact: true }).click();
-    await busyDay.waitFor();
-    assert.equal(await busyDay.getAttribute('aria-pressed'), 'true');
+    await busyDayButton.waitFor();
+    assert.equal(await busyDayButton.getAttribute('aria-pressed'), 'true');
     assert.deepEqual(errors, []);
     assert.deepEqual(unexpectedWrites, []);
     console.log('Monthly calendar colors: notice/urgent weekdays neutral; Saturday blue; Sunday and holiday red; notice and urgency markers retained.');

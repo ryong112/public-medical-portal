@@ -102,13 +102,17 @@ const assertColor = async (locator, property, category) => {
     await page.getByRole('button', { name: '일정 공유', exact: true }).click();
     await page.getByLabel('일정 분류 색상').waitFor();
     for (const category of ['internal', 'business_trip', 'meeting', 'leave', 'general']) {
-      await assertColor(page.locator(`[data-calendar-category="${category}"]`).first(), 'background-color', category);
-      await assertColor(page.locator(`[data-calendar-detail-category="${category}"]`).first(), 'border-left-color', category);
+      await assertColor(page.locator(`[data-calendar-category="${category}"] > i`).first(), 'background-color', category);
+      await assertColor(page.locator(`[data-calendar-detail-category="${category}"] > span:first-child > span:first-child`).first(), 'background-color', category);
     }
     // A period marked urgent/notice still belongs to the green trip category.
     const trip = page.locator('[data-calendar-category="business_trip"]').first();
     assert.ok(await trip.getByText('공지', { exact: true }).count() || await trip.locator('svg').count());
     await trip.click();
+    const detail = page.getByRole('dialog', { name: '일정 상세', exact: true });
+    await detail.getByText(/기간 출장/).first().waitFor();
+    await detail.getByRole('button', { name: '닫기', exact: true }).click();
+    await detail.waitFor({ state: 'hidden' });
     assert.equal(await page.getByRole('button', { name: '일정 수정', exact: true }).count(), 0);
     await page.screenshot({ path: path.join(os.tmpdir(), 'my-portal-category-calendar.png') });
     await page.setViewportSize({ width: 390, height: 844 });

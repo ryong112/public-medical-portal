@@ -3,6 +3,12 @@ interface LeaveTitleMember {
   display_name: string;
 }
 
+/** Calendar presentation only. Older titles may already have one or more explicit labels. */
+export function formatCalendarLeaveTitle(title: string, typeLabel: string) {
+  const body = title.trim().replace(/^(?:(?:휴가|연차|(?:오전|오후)\s*반차|(?:(?:오전|오후)\s*)?조퇴|외출)\s*[)）:：·\-–—]\s*)+/u, '');
+  return body && body !== typeLabel ? `${typeLabel} · ${body}` : typeLabel;
+}
+
 interface LeaveScheduleTitleInput {
   scheduleType: string;
   absenceType: string;

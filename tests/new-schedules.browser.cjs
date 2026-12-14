@@ -111,7 +111,7 @@ const capture = async (page, name) => {
     await capture(page, 'new-schedule-list');
     await page.keyboard.press('Escape');
     await banner(3).waitFor();
-    await page.getByRole('banner').getByRole('button', { name: '홈', exact: true }).click();
+    await page.getByRole('banner').getByRole('button', { name: '문서함 홈으로 이동', exact: true }).click();
     await page.locator('[data-new-schedule-count="3"]:visible').waitFor();
     const other = await makePage();
     await other.locator('[data-new-schedule-count="3"]:visible').waitFor();

@@ -82,8 +82,11 @@ async function previewHome(page, label, size) {
   const sidebar = page.getByRole('complementary', { name: '문서 분류', exact: true });
   const banner = page.locator('[data-dashboard-root] > header');
   const dayHeadings = page.locator('[data-dashboard-day] > header');
-  const colors = await dayHeadings.evaluateAll(nodes => nodes.map(node => getComputedStyle(node).backgroundColor));
-  assert.equal(new Set(colors).size, 2, 'today and tomorrow have distinct header colors');
+  const headings = dayHeadings.locator('h3');
+  const colors = await headings.evaluateAll(nodes => nodes.map(node => getComputedStyle(node).color));
+  assert.equal(new Set(colors).size, 2, 'today has a distinct title color');
+  assert.match(await headings.first().innerText(), /오늘 일정/);
+  assert.match(await headings.last().innerText(), /내일 일정/);
   const photo = banner.locator('img').first();
   const sky = banner.locator('img').last();
   const motion = banner.getByRole('button', { name: /구름 애니메이션/ });

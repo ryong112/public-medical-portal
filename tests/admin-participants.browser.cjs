@@ -52,6 +52,7 @@ const devices = [
         return reply(1);
       }
       if (url.pathname.endsWith('/team_responsibility_available')) return reply(false);
+      if (url.pathname.endsWith('/list_important_schedules')) return reply([]);
       if (url.pathname.endsWith('/get_team_chat_notice_state')) return reply({ code: 'PGRST202', message: 'Chat notice capability unavailable in this fixture' }, 404);
       if (url.pathname.endsWith('/list_device_access')) return reply(devices);
       if (url.pathname.endsWith('/list_team_member_devices')) return reply(state.capable ? mappings : mappings.map((mapping) => [adminUser, mobileUser].includes(mapping.user_id) ? { ...mapping, member_id: null } : mapping));
