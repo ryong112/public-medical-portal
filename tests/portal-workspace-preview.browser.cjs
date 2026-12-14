@@ -31,6 +31,14 @@ const schedules = [
   createSchedule(18, '2026-12-10', '확대간부회의', 'meeting'),
   createSchedule(19, '2026-11-26', '교육 자료 검토', 'internal', { start_time: '09:30', end_time: '10:30', is_todo: true }),
   createSchedule(20, '2026-11-26', '사업 실적 보고', 'general', { start_time: '16:30', end_time: '17:00', location: '본관 3층' }),
+  ...[
+    ['27', '박지우', 'early', '15:30', '18:00'],
+    ['27', '한지원', 'outing', '16:00', '16:30'],
+    ['30', '김하늘', 'annual', '09:00', '18:00'],
+  ].map(([day, name, type, start, end], index) => createSchedule(41 + index, `2026-11-${day}`, name, 'leave', {
+    owner_name: name, owner_member_id: null, attendee_names: [name], attendee_member_ids: [],
+    start_time: start, end_time: end, absence_type: type,
+  })),
 ];
 const folders = [
   ['26년 팀회의', 12], ['26년 팀회의록', 14], ['26년 정책결정회의', 24],
@@ -167,6 +175,8 @@ async function previewHome(page, label, size) {
   if (label === 'pc') {
     await page.setViewportSize({ width: 1840, height: 960 });
     await page.evaluate(() => document.fonts.ready);
+    await page.locator('[data-context-carousel="absence"][data-context-carousel-capacity="4"]').waitFor();
+    assert.equal(await page.locator('[data-context-carousel="absence"] [data-context-carousel-row]').count(), 4);
     await page.screenshot(output('home-wide'));
     await sidebar.screenshot(output('folders'));
     await banner.screenshot(output('banner'));
@@ -275,7 +285,7 @@ async function verify(browser, label, size) {
   await page.goto(origin, { waitUntil: 'domcontentloaded' });
   const dashboard = page.locator('[data-dashboard-root]');
   try {
-    await dashboard.locator('[data-dashboard-summary="absence"]').getByRole('button', { name: /이번 달 휴가 1명/ }).waitFor();
+    await dashboard.locator('[data-dashboard-summary="absence"]').getByRole('button', { name: /이번 달 휴가 4명/ }).waitFor();
   } catch (error) {
     console.error('Preview setup:', label, errors, await page.locator('body').innerText());
     throw error;
@@ -289,7 +299,7 @@ async function verify(browser, label, size) {
   await form.waitFor({ state: 'hidden' });
   await page.getByRole('button', { name: '내 일정만', exact: true }).click();
   await dashboard.locator('[data-dashboard-summary="notice"]').getByRole('button', { name: /공지사항 1건/ }).waitFor();
-  await dashboard.locator('[data-dashboard-summary="absence"]').getByRole('button', { name: /이번 달 휴가 1명/ }).waitFor();
+  await dashboard.locator('[data-dashboard-summary="absence"]').getByRole('button', { name: /이번 달 휴가 4명/ }).waitFor();
   assert.equal(await dashboard.locator('[data-dashboard-day="today"] [data-schedule-id="12"]').count(), 0);
   await page.getByRole('button', { name: '전체 일정', exact: true }).click();
 

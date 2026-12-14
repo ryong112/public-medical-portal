@@ -4,9 +4,10 @@ import { photoScheduleNeedsReview } from '@/lib/whiteboard-review';
 
 import { useEffect, useRef, useState } from 'react';
 import NextImage from 'next/image';
+import DirectTimeInput from './direct-time-input';
 import { AlertTriangle, Camera, Check, ImagePlus, LoaderCircle, Plus, ScanText, Trash2, X } from 'lucide-react';
 import { supabase } from '@/lib/supabase';
-import { checkWhiteboardLeavePeriod, compareWhiteboardSchedule, getPhotoExistingSchedules, getWhiteboardImportError, isWhiteboardDate, isWhiteboardTime } from '@/lib/whiteboard-import';
+import { checkWhiteboardLeavePeriod, compareWhiteboardSchedule, getPhotoExistingSchedules, getWhiteboardImportIssue, isWhiteboardDate, isWhiteboardTime } from '@/lib/whiteboard-import';
 import { groupConsecutiveWhiteboardLeaves } from '@/lib/whiteboard-leave-period';
 import { scheduleCategoryStyles } from '@/lib/schedule-category';
 import type { AbsenceType, NewScheduleInput } from '@/app/components/schedule-form-modal';
@@ -183,15 +184,18 @@ interface WhiteboardImportModalProps {
   teamMembersAvailable?: boolean;
   teamMembersLoading?: boolean;
   teamMembersError?: string | null;
-  onImport: (schedules: NewScheduleInput[], updates: WhiteboardScheduleUpdate[], corrections: WhiteboardCorrectionInput[]) => Promise<void>;
+  onImport: (
+    schedules: NewScheduleInput[], updates: WhiteboardScheduleUpdate[], corrections: WhiteboardCorrectionInput[],
+    onPartialSave: (inserted: boolean, updatedIds: number[]) => void,
+  ) => Promise<void>;
 }
 
 const scheduleTypes: Array<{ value: ScheduleType; label: string }> = [
-  { value: 'meeting', label: '회의)' },
-  { value: 'business_trip', label: '출장)' },
-  { value: 'internal', label: '내부일정)' },
-  { value: 'leave', label: '휴가·조퇴)' },
-  { value: 'unclassified', label: '미분류)' },
+  { value: 'meeting', label: '회의' },
+  { value: 'business_trip', label: '출장' },
+  { value: 'internal', label: '내부일정' },
+  { value: 'leave', label: '휴가·조퇴·외출' },
+  { value: 'unclassified', label: '미분류' },
 ];
 
 // These are photographed pen colors, separate from the calendar display palette.
@@ -290,6 +294,9 @@ const readReviewDetail = async (photo: File) => {
 };
 
 export default function WhiteboardImportModal({ onClose, initialMonth, existingSchedules, onImport, teamMembers = [], teamMembersAvailable = false, teamMembersLoading = false, teamMembersError }: WhiteboardImportModalProps) {
+  const analysisController = useRef<AbortController | null>(null);
+  const [invalidId, setInvalidId] = useState('');
+  const invalidRow = useRef<HTMLDivElement>(null);
   const cameraInputRef = useRef<HTMLInputElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const addedTitleRef = useRef<HTMLInputElement>(null);
@@ -298,7 +305,8 @@ export default function WhiteboardImportModal({ onClose, initialMonth, existingS
   const [previewUrl, setPreviewUrl] = useState('');
   const [drafts, setDrafts] = useState<AnalyzedSchedule[]>([]);
   const [hasAnalyzed, setHasAnalyzed] = useState(false);
-  const [reviewFilter, setReviewFilter] = useState<'all' | 'needs-review'>('all');
+  const [editingId, setEditingId] = useState('');
+  const [reviewFilter, setReviewFilter] = useState<'all' | 'needs-review' | WhiteboardDraftComparison['status']>('all');
   const [targetMonth, setTargetMonth] = useState(initialMonth || currentMonthKey());
   const [photoMonths, setPhotoMonths] = useState<string[]>([]);
   const [analysisWarnings, setAnalysisWarnings] = useState<string[]>([]);
@@ -316,6 +324,11 @@ export default function WhiteboardImportModal({ onClose, initialMonth, existingS
     addedTitleRef.current?.focus({ preventScroll: true });
     addedTitleRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' });
   }, [addedDraftId]);
+
+  useEffect(() => () => analysisController.current?.abort(), []);
+  useEffect(() => {
+    if (invalidId) invalidRow.current?.focus();
+  }, [invalidId]);
 
   const photoExistingSchedules = getPhotoExistingSchedules(existingSchedules, drafts.map((draft) => draft.date));
   const knownNames = teamMembers.map((member) => member.display_name);
@@ -395,17 +408,42 @@ export default function WhiteboardImportModal({ onClose, initialMonth, existingS
   };
   const busy = isPreparing || isAnalyzing || isSaving;
   const wrapReviews = getWrapReviews(drafts);
-  const actionableCount = drafts.filter((draft) => draft.selected && !draft.wrap_choice && compareSchedule(draft).status !== 'duplicate').length;
+  // A comparison normalizes existing titles and attendees. Reuse it across
+  // the filters, cards and save action for this exact set of drafts.
+  const comparisons = new Map(drafts.map((draft) => [draft, compareSchedule(draft)]));
+  const comparisonOf = (draft: AnalyzedSchedule) => comparisons.get(draft)!;
+  const actionableCount = drafts.filter((draft) => draft.selected && !draft.wrap_choice && comparisonOf(draft).status !== 'duplicate').length;
   const needsReview = (draft: AnalyzedSchedule) => {
-    const comparison = compareSchedule(draft);
-    return Boolean(draft.wrap_choice || draft.spelling_suggestion || comparison.periodConflict) || photoScheduleNeedsReview(draft, comparison.status);
+    if (!isWhiteboardTime(draft.start_time) || !isWhiteboardTime(draft.end_time)) return true;
+    const comparison = comparisonOf(draft);
+    return Boolean(draft.wrap_choice || draft.spelling_suggestion || comparison.periodConflict || comparison.ambiguous)
+      || photoScheduleNeedsReview(draft, comparison.status);
   };
   const reviewCount = drafts.filter(needsReview).length;
-  const visibleDrafts = reviewFilter === 'needs-review' ? drafts.filter(needsReview) : drafts;
+  const visibleDrafts = reviewFilter === 'all' ? drafts : drafts.filter((draft) =>
+    draft.id === editingId || (reviewFilter === 'needs-review' ? needsReview(draft) : comparisonOf(draft).status === reviewFilter));
+
+  const chooseFilter = (filter: typeof reviewFilter) => {
+    setEditingId('');
+    setReviewFilter(filter);
+  };
+  const clearError = () => {
+    setInvalidId('');
+    setError('');
+  };
+  const showIssue = (draft: AnalyzedSchedule, message: string) => {
+    chooseFilter('all');
+    setError(message);
+    setInvalidId(draft.id);
+    if (invalidId === draft.id) invalidRow.current?.focus();
+  };
 
   const selectFile = async (file?: File) => {
     if (!file || busy) return;
-    if (!file.type.startsWith('image/')) {
+    if (!file.type && /\.hei[cf]$/i.test(file.name)) {
+      file = new File([file], file.name, { type: `image/${file.name.slice(-4).toLowerCase()}` });
+    }
+    if (!file.size || !file.type.startsWith('image/')) {
       setError('이미지 파일만 선택할 수 있습니다.');
       return;
     }
@@ -414,7 +452,7 @@ export default function WhiteboardImportModal({ onClose, initialMonth, existingS
     setError('');
     setDrafts([]);
     setHasAnalyzed(false);
-    setReviewFilter('all');
+    chooseFilter('all');
     setPhotoMonths([]);
     setAnalysisWarnings([]);
     setAddedDraftId('');
@@ -433,28 +471,40 @@ export default function WhiteboardImportModal({ onClose, initialMonth, existingS
 
   const analyze = async () => {
     if (!analysisFile || busy) return;
+    if (!isWhiteboardDate(`${targetMonth}-01`)) {
+      setError('사진 기준 월을 선택해 주세요.');
+      return;
+    }
+    const controller = new AbortController();
+    analysisController.current = controller;
     setIsAnalyzing(true);
     setError('');
     try {
       const [imageBase64, reviewDetailBase64] = await Promise.all([fileToBase64(analysisFile), readReviewDetail(analysisFile)]);
+      if (controller.signal.aborted) return;
       const currentDate = new Intl.DateTimeFormat('sv-SE', { timeZone: 'Asia/Seoul' }).format(new Date());
       const { data, error: functionError } = await supabase.functions.invoke('analyze-whiteboard', {
+        signal: controller.signal,
         body: { imageBase64, mimeType: analysisFile.type, currentDate, targetMonth, ...(reviewDetailBase64 ? { reviewDetailBase64 } : {}) },
       });
+      if (controller.signal.aborted) return;
       if (functionError) {
         let serverMessage = '';
         const context = (functionError as { context?: Response }).context;
 
-        if (context) {
+        if (context instanceof Response && !context.bodyUsed) {
           const responseBody = await context.clone().json().catch(() => null) as { error?: string } | null;
           serverMessage = responseBody?.error ?? '';
         }
 
-        throw new Error(serverMessage || functionError.message || '사진을 분석하지 못했습니다.');
+        throw new Error(serverMessage || '분석 서버에 연결하지 못했습니다. 연결을 확인한 뒤 같은 사진으로 다시 시도해 주세요.');
       }
       if (data?.error) throw new Error(data.error);
 
-      const schedules = Array.isArray(data?.schedules) ? data.schedules : [];
+      if (!Array.isArray(data?.schedules) || data.schedules.some((row: unknown) => !row || typeof row !== 'object' || Array.isArray(row))) {
+        throw new Error('분석 결과를 읽지 못했습니다. 같은 사진으로 다시 시도해 주세요.');
+      }
+      const schedules = data.schedules;
       const visibleMonths: string[] = Array.isArray(data?.visible_months)
         ? data.visible_months.filter((month: unknown) => typeof month === 'string' && /^\d{4}-(0[1-9]|1[0-2])$/.test(month)) : [];
       const scopeMonths = visibleMonths.length > 0 ? visibleMonths : [targetMonth];
@@ -492,8 +542,8 @@ export default function WhiteboardImportModal({ onClose, initialMonth, existingS
           absence_type: schedule.absence_type === 'early' || schedule.absence_type === 'outing' ? schedule.absence_type : 'annual',
           ...(annualPart ? { annual_leave_part: annualPart } : {}),
           confidence: typeof schedule.confidence === 'number' ? schedule.confidence : 0,
-          source_text: schedule.source_text ?? '',
-          warnings: [...(Array.isArray(schedule.warnings) ? schedule.warnings : []), ...titleResult.warnings,
+          source_text: typeof schedule.source_text === 'string' ? schedule.source_text : '',
+          warnings: [...(Array.isArray(schedule.warnings) ? schedule.warnings.filter((warning) => typeof warning === 'string') : []), ...titleResult.warnings,
             ...(unavailableBinding ? ['연결 제안된 팀원을 현재 명부에서 확인할 수 없습니다. 참석 팀원을 직접 확인한 뒤 선택해 주세요.'] : []),
             ...(unnamedHalfDay ? ['반차 대상 이름을 확인한 뒤 제목이나 참석 팀원을 수정해 주세요.'] : []),
           ],
@@ -532,13 +582,18 @@ export default function WhiteboardImportModal({ onClose, initialMonth, existingS
       }));
       setHasAnalyzed(true);
     } catch (analysisError) {
+      if (controller.signal.aborted) return;
       setError(analysisError instanceof Error ? analysisError.message : '사진을 분석하지 못했습니다.');
     } finally {
-      setIsAnalyzing(false);
+      if (analysisController.current === controller) {
+        analysisController.current = null;
+        setIsAnalyzing(false);
+      }
     }
   };
 
   const updateDraft = <K extends keyof AnalyzedSchedule>(id: string, key: K, value: AnalyzedSchedule[K]) => {
+    clearError();
     setDrafts((current) => current.map((draft) => {
       if (draft.id !== id) return draft;
       let updated: AnalyzedSchedule = { ...draft, [key]: value };
@@ -643,7 +698,7 @@ export default function WhiteboardImportModal({ onClose, initialMonth, existingS
   };
 
   const addManualDraft = () => {
-    setReviewFilter('all');
+    chooseFilter('all');
     const id = `manual-${crypto.randomUUID()}`;
     const lastDate = [...drafts].reverse().find((draft) => isWhiteboardDate(draft.date) && !draft.outside_photo_month)?.date;
     setDrafts((current) => [...current, {
@@ -674,41 +729,36 @@ export default function WhiteboardImportModal({ onClose, initialMonth, existingS
     }]);
     setAddedDraftId(id);
     setHasAnalyzed(true);
-    setError('');
+    clearError();
   };
 
   const importSelected = async () => {
     const selected = drafts.filter((draft) => draft.selected && !draft.wrap_choice);
-    if (selected.some((draft) => draft.annual_leave_part && semanticLeaveTitle(draft.title))) {
-      setError('반차 대상 이름을 확인한 뒤 제목이나 참석 팀원을 수정해 주세요.');
-      return;
-    }
-    if (selected.some((draft) => compareSchedule(draft).periodConflict === 'same-person-overlap')) {
-      setError('같은 팀원의 기존 휴가와 기간이 겹칩니다. 시작 날짜와 종료 날짜를 확인해 주세요.');
-      return;
-    }
-    const actionable = selected.filter((draft) => compareSchedule(draft).status !== 'duplicate');
-    if (actionable.length === 0) {
-      setError('등록할 일정을 선택해 주십시오.');
-      return;
-    }
-    if (teamMembersAvailable && actionable.some((draft) => compareSchedule(draft).status === 'new'
-      && draft.attendee_member_ids.some((id) => !teamMembers.some((member) => member.id === id && member.active !== false)))) {
-      setError('새 일정에는 현재 명부의 팀원만 선택할 수 있습니다. ‘기존 참석자 · 목록에 없음’ 선택을 해제한 뒤 다시 반영해 주세요.');
-      return;
-    }
-    const validationError = getWhiteboardImportError(actionable.map((draft) => ({
-      ...draft,
-      end_date: draft.end_date ?? compareSchedule(draft).matched?.end_date ?? null,
-      is_urgent: draft.is_urgent ?? compareSchedule(draft).matched?.is_urgent ?? false,
-    })));
-    if (validationError) {
-      setError(validationError);
-      return;
+    const unnamed = selected.find((draft) => draft.annual_leave_part && semanticLeaveTitle(draft.title));
+    if (unnamed) return showIssue(unnamed, '반차 대상 이름을 확인한 뒤 제목이나 참석 팀원을 수정해 주세요.');
+    const overlap = selected.find((draft) => comparisonOf(draft).periodConflict === 'same-person-overlap');
+    if (overlap) return showIssue(overlap, '같은 팀원의 기존 휴가와 기간이 겹칩니다. 시작 날짜와 종료 날짜를 확인해 주세요.');
+    const actionable = selected.filter((draft) => comparisonOf(draft).status !== 'duplicate');
+    const inactive = teamMembersAvailable && actionable.find((draft) => comparisonOf(draft).status === 'new'
+      && draft.attendee_member_ids.some((id) => !teamMembers.some((member) => member.id === id && member.active !== false)));
+    if (inactive) return showIssue(inactive, '새 일정에는 현재 명부의 팀원만 선택할 수 있습니다. ‘기존 참석자 · 목록에 없음’ 선택을 해제한 뒤 다시 반영해 주세요.');
+    const issue = getWhiteboardImportIssue(actionable.map((draft) => {
+      const { matched, status } = comparisonOf(draft);
+      return {
+        ...draft,
+        end_date: draft.end_date ?? matched?.end_date ?? null,
+        is_urgent: draft.is_urgent ?? matched?.is_urgent ?? false,
+        updateId: status === 'changed' ? matched?.id : undefined,
+      };
+    }));
+    if (issue) {
+      if (issue.index < 0) return setError(issue.message);
+      return showIssue(actionable[issue.index], `선택한 일정 중 ${issue.message}`);
     }
 
     setIsSaving(true);
-    setError('');
+    let savedCount = 0;
+    clearError();
     try {
       const corrections = selected
         .filter((draft) => !draft.is_manual && !draft.skip_correction_memory && (
@@ -741,10 +791,10 @@ export default function WhiteboardImportModal({ onClose, initialMonth, existingS
         } : {}),
       });
       const inserts = selected
-        .filter((draft) => compareSchedule(draft).status === 'new')
+        .filter((draft) => comparisonOf(draft).status === 'new')
         .map(toScheduleInput);
       const updates = selected.flatMap((draft) => {
-        const comparison = compareSchedule(draft);
+        const comparison = comparisonOf(draft);
         if (comparison.status !== 'changed' || !comparison.matched) return [];
         const values = toScheduleInput(draft);
         return [{
@@ -763,10 +813,19 @@ export default function WhiteboardImportModal({ onClose, initialMonth, existingS
         }];
       });
 
-      await onImport(inserts, updates, corrections);
+      await onImport(inserts, updates, corrections, (inserted, updatedIds) => {
+        const saved = new Set(actionable.filter((draft) => {
+          const comparison = comparisonOf(draft);
+          return comparison.status === 'new' ? inserted : comparison.matched && updatedIds.includes(comparison.matched.id);
+        }).map((draft) => draft.id));
+        savedCount = saved.size;
+        setDrafts((current) => current.filter((draft) => !saved.has(draft.id)));
+        chooseFilter('all');
+      });
       onClose();
     } catch (saveError) {
-      setError(saveError instanceof Error ? saveError.message : '일정을 등록하지 못했습니다.');
+      const reason = saveError instanceof Error ? saveError.message : '일정을 등록하지 못했습니다.';
+      setError(savedCount ? `${savedCount}건을 반영했습니다. 남은 일정만 확인하고 다시 시도해 주세요. ${reason}` : reason);
       setIsSaving(false);
     }
   };
@@ -781,18 +840,27 @@ export default function WhiteboardImportModal({ onClose, initialMonth, existingS
     setPhotoMonths([]);
     setAnalysisWarnings([]);
     setAddedDraftId('');
-    setError('');
+    clearError();
   };
 
   return (
     <div className="fixed inset-0 z-[250] flex items-center justify-center bg-slate-950/60 p-3 backdrop-blur-sm md:p-6">
-      <div role="dialog" aria-modal="true" aria-labelledby="whiteboard-import-heading" className={`flex max-h-[94dvh] w-full flex-col overflow-hidden rounded-[26px] bg-white shadow-2xl [&_input]:min-w-0 [&_select]:min-w-0 [&_input:not([type=checkbox])]:w-full [&_select]:w-full [&_input]:text-base [&_select]:text-base sm:rounded-[30px] sm:[&_input]:text-xs sm:[&_select]:text-xs ${hasAnalyzed ? 'max-w-6xl' : 'max-w-4xl'}`}>
-        <div className="flex shrink-0 items-center justify-between border-b border-slate-100 px-5 py-4 md:px-7">
+      <div
+        tabIndex={-1}
+        onPaste={(event) => {
+          if (busy || analysisFile) return;
+          const photo = Array.from(event.clipboardData.files).find((file) => file.type.startsWith('image/'));
+          if (!photo) return;
+          event.preventDefault();
+          void selectFile(photo);
+        }}
+        role="dialog" aria-modal="true" aria-labelledby="whiteboard-import-heading" className={`flex max-h-[94dvh] w-full flex-col overflow-hidden rounded-2xl bg-slate-100 shadow-2xl [&_input]:min-w-0 [&_select]:min-w-0 [&_input:not([type=checkbox])]:w-full [&_select]:w-full [&_input]:text-base [&_select]:text-base sm:[&_input]:text-sm sm:[&_select]:text-sm ${hasAnalyzed ? 'max-w-6xl' : 'max-w-4xl'}`}>
+        <div className="flex shrink-0 items-center justify-between bg-[#1c3449] px-5 py-4 text-white md:px-7">
           <div>
-            <h2 id="whiteboard-import-heading" className="text-lg font-black text-slate-900 md:text-xl">화이트보드 일정 가져오기</h2>
-            <p className="mt-1 text-[11px] font-bold text-slate-400">사진을 분석한 뒤 확인한 일정만 등록합니다.</p>
+            <h2 id="whiteboard-import-heading" className="text-lg font-black md:text-xl">화이트보드 일정 가져오기</h2>
+            <p className="mt-1 text-sm font-medium text-slate-200">{hasAnalyzed ? '사진과 대조한 뒤 반영할 일정만 선택해 주세요.' : '사진 한 장으로 여러 일정을 한 번에 등록할 수 있습니다.'}</p>
           </div>
-          <button onClick={onClose} disabled={busy} aria-label="닫기" className="rounded-xl bg-slate-100 p-2 text-slate-500 hover:bg-slate-200 disabled:opacity-40"><X size={18} /></button>
+          <button onClick={onClose} disabled={busy} aria-label="닫기" className="rounded-lg bg-white/10 p-2 text-white hover:bg-white/20 disabled:opacity-40"><X size={18} /></button>
         </div>
 
         <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain p-4 custom-scrollbar sm:p-5 md:p-7">
@@ -803,41 +871,47 @@ export default function WhiteboardImportModal({ onClose, initialMonth, existingS
                   onDragOver={(event) => { event.preventDefault(); setIsDragging(true); }}
                   onDragLeave={() => setIsDragging(false)}
                   onDrop={(event) => { event.preventDefault(); setIsDragging(false); void selectFile(event.dataTransfer.files[0]); }}
-                  className={`rounded-[26px] border-2 border-dashed p-7 text-center transition-colors md:p-12 ${isDragging ? 'border-blue-500 bg-blue-50' : 'border-slate-200 bg-slate-50'}`}
+                  className={`rounded-xl border-2 border-dashed p-6 text-center transition-colors md:p-12 ${isDragging ? 'border-teal-600 bg-teal-50' : 'border-slate-300 bg-white'}`}
                 >
-                  <ImagePlus size={38} className="mx-auto mb-4 text-slate-300" />
-                  <p className="text-sm font-black text-slate-700">화이트보드 사진을 준비해 주십시오.</p>
-                  <p className="mt-2 text-xs font-bold text-slate-400">아이폰 촬영, 사진 보관함, PC 파일과 드래그 업로드를 지원합니다.</p>
+                  <ImagePlus size={38} className="mx-auto mb-4 text-teal-700" />
+                  <p className="text-lg font-black text-slate-900">화이트보드 사진을 올려 주세요</p>
+                  <p className="mt-2 text-sm font-medium text-slate-600">사진을 끌어 놓거나 <kbd className="rounded border border-slate-300 bg-slate-100 px-1.5 font-sans font-bold">Ctrl + V</kbd>로 붙여넣으세요.</p>
+                  <p className="mt-2 text-xs font-medium text-slate-600">최대 25MB · 날짜와 글씨가 선명하게 보이는 사진 한 장</p>
                   <div className="mt-6 flex flex-col justify-center gap-2 sm:flex-row">
-                    <button disabled={busy} onClick={() => cameraInputRef.current?.click()} className="flex items-center justify-center gap-2 rounded-2xl bg-blue-600 px-5 py-3 text-xs font-black text-white shadow-lg hover:bg-blue-700 disabled:opacity-40"><Camera size={16} /> 카메라로 촬영</button>
-                    <button disabled={busy} onClick={() => fileInputRef.current?.click()} className="flex items-center justify-center gap-2 rounded-2xl bg-slate-900 px-5 py-3 text-xs font-black text-white hover:bg-black disabled:opacity-40"><ImagePlus size={16} /> 사진 또는 파일 선택</button>
+                    <button disabled={busy} onClick={() => cameraInputRef.current?.click()} className="flex items-center justify-center gap-2 rounded-lg bg-teal-700 px-5 py-3 text-sm font-bold text-white hover:bg-teal-800 disabled:opacity-40"><Camera size={16} /> 카메라로 촬영</button>
+                    <button autoFocus disabled={busy} onClick={() => fileInputRef.current?.click()} className="flex items-center justify-center gap-2 rounded-lg bg-[#1c3449] px-5 py-3 text-sm font-bold text-white hover:bg-slate-800 disabled:opacity-40"><ImagePlus size={16} /> 사진 또는 파일 선택</button>
                   </div>
-                  <input ref={cameraInputRef} type="file" accept="image/*" capture="environment" className="hidden" onChange={(event) => void selectFile(event.target.files?.[0])} />
-                  <input ref={fileInputRef} type="file" accept="image/*,.heic,.heif" className="hidden" onChange={(event) => void selectFile(event.target.files?.[0])} />
+                  <input ref={cameraInputRef} type="file" accept="image/*" capture="environment" className="hidden" onChange={(event) => { void selectFile(event.currentTarget.files?.[0]); event.currentTarget.value = ''; }} />
+                  <input ref={fileInputRef} type="file" accept="image/*,.heic,.heif" className="hidden" onChange={(event) => { void selectFile(event.currentTarget.files?.[0]); event.currentTarget.value = ''; }} />
                 </div>
               ) : (
                 <div className="grid gap-5 md:grid-cols-[0.9fr_1.1fr]">
                   <div className="overflow-hidden rounded-2xl bg-slate-100"><NextImage unoptimized src={previewUrl} alt="분석할 화이트보드" width={1200} height={900} className="h-full max-h-96 w-full object-contain" /></div>
-                  <div className="flex flex-col justify-center rounded-2xl border border-slate-100 p-5">
+                  <div className="flex flex-col justify-center min-w-0 rounded-xl border border-slate-300 bg-white p-5">
                     <div className="flex items-start justify-between gap-4">
                       <div className="min-w-0">
                         <p className="truncate text-sm font-black text-slate-800">{originalFile?.name}</p>
-                        <p className="mt-2 text-xs font-bold text-slate-400">원본 {originalFile ? formatBytes(originalFile.size) : '-'} → 분석용 {formatBytes(analysisFile.size)}</p>
+                        <p className="mt-2 text-xs font-bold text-slate-600">원본 {originalFile ? formatBytes(originalFile.size) : '-'} → 분석용 {formatBytes(analysisFile.size)}</p>
                       </div>
                       <button disabled={busy} onClick={removePhoto} aria-label="사진 삭제" className="rounded-xl bg-red-50 p-2 text-red-500 hover:bg-red-100 disabled:opacity-40"><Trash2 size={16} /></button>
                     </div>
-                    <div className="mt-5 rounded-xl bg-blue-50 p-3 text-[11px] font-bold leading-relaxed text-blue-700">사진은 일정 추출에만 사용되며 Supabase Storage에는 저장하지 않습니다.</div>
+                    <div className="mt-5 rounded-xl bg-teal-50 p-3 text-xs font-medium leading-relaxed text-teal-900">사진은 일정 추출에만 사용되며 Supabase Storage에는 저장하지 않습니다.</div>
                     <label className="mt-4 text-xs font-black text-slate-700">사진 기준 월
                       <input type="month" value={targetMonth} disabled={busy} onChange={(event) => setTargetMonth(event.target.value)} className="mt-1.5 block w-full rounded-xl border border-slate-200 bg-slate-50 px-3 py-2.5 text-sm font-bold text-slate-900" />
-                      <span className="mt-1.5 block text-[10px] font-medium text-slate-500">사진에 월이 적혀 있으면 사진을 우선합니다. 월이 없을 때만 이 값을 사용합니다.</span>
+                      <span className="mt-1.5 block text-xs font-medium text-slate-600">사진에 월이 적혀 있으면 사진을 우선합니다. 월이 없을 때만 이 값을 사용합니다.</span>
                     </label>
                     <div className="mt-3 flex flex-wrap gap-1.5" aria-label="화이트보드 필기 색상 기준">
-                      <span className="rounded-lg bg-violet-50 px-2 py-1 text-[10px] font-bold text-violet-700 ring-1 ring-inset ring-violet-200">빨강·보라 · 회의</span>
-                      {['green', 'blue', 'orange'].map((key) => <span key={key} className={`rounded-lg px-2 py-1 text-[10px] font-bold ring-1 ring-inset ${inkColors[key].style}`}>{inkColors[key].label}</span>)}
+                      <span className="rounded-lg bg-violet-50 px-2 py-1 text-xs font-bold text-violet-700 ring-1 ring-inset ring-violet-200">빨강·보라 · 회의</span>
+                      {['green', 'blue', 'orange'].map((key) => <span key={key} className={`rounded-lg px-2 py-1 text-xs font-bold ring-1 ring-inset ${inkColors[key].style}`}>{inkColors[key].label}</span>)}
                     </div>
-                    <button disabled={busy} onClick={analyze} className="mt-5 flex items-center justify-center gap-2 rounded-2xl bg-blue-600 py-3.5 text-sm font-black text-white shadow-lg hover:bg-blue-700 disabled:cursor-wait disabled:opacity-60">
+                    <button disabled={busy} onClick={analyze} className="mt-5 flex items-center justify-center gap-2 rounded-lg bg-teal-700 py-3.5 text-sm font-bold text-white hover:bg-teal-800 disabled:cursor-wait disabled:opacity-60">
                       {isAnalyzing ? <LoaderCircle size={18} className="animate-spin" /> : <ScanText size={18} />}{isAnalyzing ? '글씨·색상·누락 일정 확인 중...' : '일정 분석 시작'}
                     </button>
+                    {isAnalyzing && <button type="button" onClick={() => {
+                      analysisController.current?.abort();
+                      analysisController.current = null;
+                      setIsAnalyzing(false);
+                    }} className="mt-2 rounded-xl border border-slate-300 bg-white py-2 text-sm font-bold text-slate-700 hover:bg-slate-100">분석 취소</button>}
                   </div>
                 </div>
               )}
@@ -845,69 +919,76 @@ export default function WhiteboardImportModal({ onClose, initialMonth, existingS
             </>
           ) : (
             <div className="grid items-start gap-5 lg:grid-cols-[minmax(220px,0.7fr)_minmax(0,1.5fr)]">
-              <aside className="min-w-0 space-y-3 lg:sticky lg:top-0">
-                {previewUrl && <details open className="overflow-hidden rounded-2xl border border-slate-200 bg-slate-50">
-                  <summary className="cursor-pointer px-4 py-3 text-xs font-black text-slate-700">사진 원본 확인 <span className="font-medium text-slate-500">· 누르면 펼치기/접기</span></summary>
+              <aside className="min-w-0 space-y-3 lg:sticky lg:top-0 lg:max-h-[calc(94dvh-14rem)] lg:overflow-y-auto">
+                {previewUrl && <details open className="overflow-hidden rounded-xl border border-slate-300 bg-white">
+                  <summary className="cursor-pointer px-4 py-3 text-xs font-black text-slate-700">사진 원본 확인 <span className="font-medium text-slate-600">· 누르면 펼치기/접기</span></summary>
                   <a href={previewUrl} target="_blank" rel="noopener noreferrer" aria-label="사진 크게 보기 (새 창)"><NextImage unoptimized src={previewUrl} alt="일정 대조용 화이트보드 사진" width={1200} height={900} className="max-h-44 w-full object-contain lg:max-h-[48vh]" /></a>
-                  <p className="px-4 py-2 text-[10px] font-medium text-slate-500">사진을 누르면 크게 볼 수 있습니다.</p>
+                  <p className="px-4 py-2 text-xs font-medium text-slate-600">사진을 누르면 크게 볼 수 있습니다.</p>
                 </details>}
-                <div className="rounded-2xl bg-blue-50 p-3 text-xs leading-relaxed text-blue-900">
+                <div className="rounded-xl border border-teal-200 bg-teal-50 p-3 text-sm leading-relaxed text-teal-950">
                   <p className="font-black">사진 일정 {drafts.filter((draft) => !draft.is_manual).length}건 · 직접 추가 {drafts.filter((draft) => draft.is_manual).length}건</p>
-                  <p className="mt-1 font-medium">대상 월: {photoMonths.join(', ') || targetMonth}</p>
-                  <p className="mt-1 text-[11px] font-medium text-blue-700">사진에서 읽은 항목과 직접 추가한 항목만 반영합니다.</p>
+                  <p className="mt-1 font-medium">대상 월 {photoMonths.join(', ') || targetMonth}</p>
+                  <p id="whiteboard-time-hint" className="mt-2 text-xs font-medium">시간은 숫자로 입력하세요. 1630 → 오후 4:30 · 빈칸은 미정</p>
+                  <p className="mt-1 text-xs font-medium text-teal-800">사진에서 읽은 항목과 직접 추가한 항목만 반영합니다.</p>
                 </div>
-                {analysisWarnings.length > 0 && <div role="status" className="space-y-1 rounded-xl bg-amber-50 p-3 text-[11px] font-bold leading-relaxed text-amber-800">{analysisWarnings.map((warning, index) => <p key={index}>{warning}</p>)}</div>}
+                {analysisWarnings.length > 0 && <div role="status" className="space-y-1 rounded-xl bg-amber-50 p-3 text-xs font-bold leading-relaxed text-amber-800">{analysisWarnings.map((warning, index) => <p key={index}>{warning}</p>)}</div>}
               </aside>
               <div className="min-w-0">
-              <div className="mb-4 grid grid-cols-3 gap-2">
-                {([
-                  { label: '신규', status: 'new', style: 'bg-blue-50 text-blue-700' },
-                  { label: '변경', status: 'changed', style: 'bg-amber-50 text-amber-700' },
-                  { label: '중복', status: 'duplicate', style: 'bg-slate-100 text-slate-500' },
-                ] as const).map((summary) => <div key={summary.status} className={`rounded-xl px-3 py-2.5 text-center ${summary.style}`}><span className="text-[10px] font-black">{summary.label}</span><strong className="ml-2 text-base">{drafts.filter((draft) => compareSchedule(draft).status === summary.status).length}</strong></div>)}
-              </div>
-              <div className="mb-4 flex flex-col justify-between gap-3 sm:flex-row sm:items-end">
+              <div className="flex flex-wrap items-center justify-between gap-1">
                 <div>
                   <h3 className="text-lg font-black text-slate-900">추출된 일정 확인</h3>
-                  <p className="mt-1 text-xs font-medium leading-relaxed text-slate-500">내용을 고치거나 누락된 일정을 추가한 뒤 반영할 항목을 선택해 주세요.</p>
                 </div>
                 <div className="flex flex-wrap items-center gap-2">
-                  <button disabled={busy} onClick={removePhoto} className="px-2 py-2 text-left text-xs font-black text-blue-600 sm:text-right disabled:opacity-40">다른 사진 분석</button>
+                  <button disabled={busy} onClick={removePhoto} className="px-2 py-2 text-left text-sm font-bold text-teal-800 sm:text-right disabled:opacity-40">다른 사진 분석</button>
                 </div>
               </div>
               <div className="space-y-3">
-                <div className="flex flex-wrap items-center gap-2" aria-label="사진 일정 검토 필터">
-                  <button type="button" aria-pressed={reviewFilter === 'all'} onClick={() => setReviewFilter('all')} className={`min-h-10 rounded-xl border px-3 text-xs font-bold ${reviewFilter === 'all' ? 'border-slate-900 bg-slate-900 text-white' : 'border-slate-200 bg-white text-slate-700'}`}>전체 {drafts.length}건</button>
-                  <button type="button" aria-pressed={reviewFilter === 'needs-review'} onClick={() => setReviewFilter('needs-review')} className={`min-h-10 rounded-xl border px-3 text-xs font-bold ${reviewFilter === 'needs-review' ? 'border-amber-700 bg-amber-700 text-white' : 'border-amber-200 bg-amber-50 text-amber-900'}`}>확인 필요한 일정 {reviewCount}건</button>
+                <div className="sticky top-0 z-10 grid grid-cols-6 gap-1.5 bg-slate-100 py-2 sm:flex sm:flex-wrap" role="group" aria-label="사진 일정 검토 필터">
+                  {([
+                    { label: '전체', status: 'all', count: drafts.length, style: 'border-slate-300 bg-white text-slate-800' },
+                    { label: '확인 필요한 일정', status: 'needs-review', count: reviewCount, style: 'border-amber-300 bg-amber-50 text-amber-900' },
+                    { label: '신규', status: 'new', style: 'border-teal-300 bg-teal-50 text-teal-900' },
+                    { label: '변경', status: 'changed', style: 'border-blue-300 bg-blue-50 text-blue-900' },
+                    { label: '중복', status: 'duplicate', style: 'border-slate-300 bg-slate-200 text-slate-800' },
+                  ] as const).map((filter) => {
+                    const count = 'count' in filter ? filter.count : drafts.filter((draft) => comparisonOf(draft).status === filter.status).length;
+                    return <button type="button" key={filter.status} aria-pressed={reviewFilter === filter.status} onClick={() => chooseFilter(filter.status)}
+                      className={`min-h-9 rounded-lg border px-2 text-xs font-bold sm:px-3 sm:text-sm ${filter.status === 'needs-review' ? 'col-span-4' : 'col-span-2'} ${reviewFilter === filter.status ? 'border-[#1c3449] bg-[#1c3449] text-white' : filter.style} hover:border-slate-600`}>
+                      {filter.label} {count}건
+                    </button>;
+                  })}
                 </div>
-                {reviewFilter === 'needs-review' && <p className="text-xs leading-relaxed text-slate-600">날짜·글씨·색상 확인 또는 기존 일정 변경이 필요한 항목입니다. 필터는 표시만 바꾸며 숨겨진 일정의 선택 상태도 유지됩니다. 저장 대상은 하단 전체 건수를 확인해 주세요.</p>}
-                {reviewFilter === 'needs-review' && visibleDrafts.length === 0 && drafts.length > 0 && <p role="status" className="rounded-xl bg-emerald-50 p-4 text-sm text-emerald-800">추가 확인이 필요한 항목은 없습니다. 전체 목록에서 내용을 한 번 더 확인해 주세요.</p>}
+                {reviewFilter !== 'all' && <p className="text-sm leading-relaxed text-slate-700">현재 보이지 않는 일정도 선택되어 있으면 함께 반영됩니다.</p>}
+                {visibleDrafts.length === 0 && drafts.length > 0 && <p role="status" className="rounded-xl border border-slate-300 bg-white p-4 text-sm text-slate-700">이 조건에 맞는 일정이 없습니다. <button type="button" className="font-bold text-teal-800 underline" onClick={() => chooseFilter('all')}>전체 보기</button></p>}
                 {drafts.length === 0 && <div className="rounded-2xl border border-dashed border-slate-300 px-4 py-8 text-center text-sm text-slate-600"><p className="font-black">확인할 일정이 없습니다.</p><p className="mt-2 text-xs">하단의 ‘일정 추가’로 사진에서 빠진 일정을 직접 입력할 수 있습니다.</p></div>}
                 <fieldset disabled={isSaving} className="min-w-0 space-y-3 disabled:opacity-60">
                 {visibleDrafts.map((draft) => {
-                  const comparison = compareSchedule(draft);
+                  const comparison = comparisonOf(draft);
                   const urgent = draft.is_urgent ?? comparison.matched?.is_urgent ?? false;
                   const wrapReview = wrapReviews.find((review) => review.rows.some((row) => row.id === draft.id));
                   return (
-                  <div key={draft.id} data-whiteboard-draft={draft.id} className={`rounded-2xl border p-4 transition-colors ${draft.wrap_choice ? 'border-amber-200 bg-amber-50/20' : draft.selected ? 'border-blue-200 bg-blue-50/30' : 'border-slate-100 bg-slate-50 opacity-65'}`}>
-                    {wrapReview && wrapReview.rows[0].id === draft.id && <section data-whiteboard-wrap-decision={wrapReview.id} aria-label="두 줄 일정 확인" className="mb-4 rounded-xl border border-amber-300 bg-amber-50 p-3 text-slate-900">
+                  <div key={draft.id} data-whiteboard-draft={draft.id} ref={invalidId === draft.id ? invalidRow : undefined} tabIndex={-1}
+                    onFocus={() => { if (reviewFilter !== 'all') setEditingId(draft.id); }}
+                    onBlur={(event) => { if (!event.currentTarget.contains(event.relatedTarget)) setEditingId(''); }}
+                    aria-describedby={invalidId === draft.id ? 'whiteboard-error' : undefined} className={`scroll-mt-24 rounded-xl border border-l-4 p-3 shadow-sm transition-colors sm:p-4 ${invalidId === draft.id ? 'border-red-500 bg-red-50' : draft.wrap_choice || (draft.requires_confirmation && !draft.selected) ? 'border-amber-300 border-l-amber-600 bg-amber-50' : draft.selected ? 'border-slate-300 border-l-teal-700 bg-white' : 'border-slate-300 bg-slate-50'}`}>
+                    {wrapReview && wrapReview.rows.find((row) => visibleDrafts.includes(row))?.id === draft.id && <section data-whiteboard-wrap-decision={wrapReview.id} aria-label="두 줄 일정 확인" className="mb-4 rounded-xl border border-amber-300 bg-amber-50 p-3 text-slate-900">
                       <h4 className="text-xs font-black text-amber-950">사진의 두 줄이 하나의 일정인가요?</h4>
                       <div className="mt-2 space-y-1.5">{wrapReview.rows.map((row) => <p key={row.id} className="whitespace-pre-wrap break-words rounded-lg bg-white/80 px-2.5 py-2 text-xs leading-relaxed"><span className="mr-2 font-bold text-amber-800">{row.wrap_choice?.part === 'first' ? '첫째 줄' : '둘째 줄'}</span>{row.source_text || row.title}</p>)}</div>
                       {wrapReview.first?.wrap_choice && <p className="mt-2 break-words text-xs leading-relaxed"><span className="mr-1.5 font-bold text-amber-900">합본 제안</span>{wrapReview.first.wrap_choice.title}</p>}
                       <div className="mt-3 flex flex-wrap gap-2">
-                        <button type="button" disabled={Boolean(wrapReview.mergeError)} onClick={() => resolveWrap(wrapReview.id, true)} className="min-h-10 rounded-lg bg-amber-800 px-3 py-2 text-xs font-bold text-white hover:bg-amber-900 disabled:cursor-not-allowed disabled:bg-slate-200 disabled:text-slate-500">한 건으로 합치기</button>
+                        <button type="button" disabled={Boolean(wrapReview.mergeError)} onClick={() => resolveWrap(wrapReview.id, true)} className="min-h-10 rounded-lg bg-amber-800 px-3 py-2 text-xs font-bold text-white hover:bg-amber-900 disabled:cursor-not-allowed disabled:bg-slate-200 disabled:text-slate-600">한 건으로 합치기</button>
                         <button type="button" onClick={() => resolveWrap(wrapReview.id, false)} className="min-h-10 rounded-lg border border-amber-300 bg-white px-3 py-2 text-xs font-bold text-amber-950 hover:bg-amber-100">{wrapReview.rows.length === 2 ? '두 건으로 유지' : wrapReview.rows.length === 1 ? '이 일정만 유지' : '각각 유지'}</button>
                       </div>
-                      <p className="mt-2 text-[11px] leading-relaxed text-amber-900">{wrapReview.mergeError || '선택하기 전에는 이 두 항목을 등록하지 않습니다. 원문·시간·참석 팀원은 유지됩니다.'}</p>
+                      <p className="mt-2 text-xs leading-relaxed text-amber-900">{wrapReview.mergeError || '선택하기 전에는 이 두 항목을 등록하지 않습니다. 원문·시간·참석 팀원은 유지됩니다.'}</p>
                     </section>}
                     <div className="flex items-start gap-3">
                       <button
                         disabled={Boolean(draft.wrap_choice) || comparison.status === 'duplicate' || comparison.periodConflict === 'same-person-overlap'}
                         onClick={() => updateDraft(draft.id, 'selected', !draft.selected)}
                         aria-label={draft.selected ? '일정 선택 해제' : '일정 선택'}
-                        className={`mt-1 flex h-6 w-6 shrink-0 items-center justify-center rounded-lg border-2 ${draft.selected ? 'border-blue-600 bg-blue-600 text-white' : 'border-slate-300 bg-white text-transparent'} disabled:cursor-not-allowed disabled:bg-slate-100`}
+                        className={`mt-1 flex h-6 w-6 shrink-0 items-center justify-center rounded-lg border-2 ${draft.selected ? 'border-teal-700 bg-teal-700 text-white' : 'border-slate-400 bg-white text-transparent'} disabled:cursor-not-allowed disabled:bg-slate-100`}
                       ><Check size={14} strokeWidth={3} /></button>
-                      <div className="grid min-w-0 flex-1 gap-3 md:grid-cols-[140px_1fr]">
+                      <div className="grid min-w-0 flex-1 gap-3 md:grid-cols-[164px_minmax(0,1fr)]">
                         <select aria-label="일정 유형" value={draft.schedule_type} onChange={(event) => updateDraft(draft.id, 'schedule_type', event.target.value as ScheduleType)} className={`rounded-xl border px-3 py-2.5 text-xs font-black outline-none focus:ring-2 focus:ring-blue-200 ${scheduleCategoryStyles[draft.schedule_type === 'unclassified' ? 'general' : draft.schedule_type].filter}`}>
                           {scheduleTypes.map((type) => <option key={type.value} value={type.value} className="bg-white text-slate-900">{type.label}</option>)}
                         </select>
@@ -918,7 +999,7 @@ export default function WhiteboardImportModal({ onClose, initialMonth, existingS
                           <button type="button" aria-label="맞춤법 제안 닫기" onClick={() => updateDraft(draft.id, 'spelling_suggestion', undefined)} className="min-h-9 rounded-lg px-2 py-1.5 text-blue-700 hover:bg-blue-100"><X size={14} /></button>
                         </div>}
                         {draft.schedule_type === 'leave' && (
-                          <select aria-label="휴가 구분" value={draft.absence_type} onChange={(event) => updateDraft(draft.id, 'absence_type', event.target.value as AbsenceType)} className={`rounded-xl border px-3 py-2.5 text-xs font-black outline-none focus:ring-2 focus:ring-orange-200 ${scheduleCategoryStyles.leave.filter}`}>
+                          <select aria-label="휴가 구분" value={draft.absence_type} onChange={(event) => updateDraft(draft.id, 'absence_type', event.target.value as AbsenceType)} className={`${draft.absence_type !== 'annual' ? 'md:col-span-2' : ''} rounded-xl border px-3 py-2.5 text-xs font-black outline-none focus:ring-2 focus:ring-orange-200 ${scheduleCategoryStyles.leave.filter}`}>
                             <option value="annual">연차</option>
                             <option value="early">조퇴</option>
                             <option value="outing">외출</option>
@@ -927,30 +1008,42 @@ export default function WhiteboardImportModal({ onClose, initialMonth, existingS
                         {draft.schedule_type === 'leave' && draft.absence_type === 'annual' && <select aria-label="연차 구분" value={draft.annual_leave_part ?? 'full'} onChange={(event) => updateDraft(draft.id, 'annual_leave_part', event.target.value === 'full' ? undefined : event.target.value as 'am' | 'pm')} className={`rounded-xl border px-3 py-2.5 text-xs font-black outline-none focus:ring-2 focus:ring-orange-200 ${scheduleCategoryStyles.leave.filter}`}>
                           <option value="full">연차</option><option value="am">오전반차</option><option value="pm">오후반차</option>
                         </select>}
-                        <input aria-label={draft.end_date ? '시작 날짜' : '일정 날짜'} type="date" value={draft.date} onChange={(event) => updateDraft(draft.id, 'date', event.target.value)} className="min-w-0 rounded-xl border border-slate-200 bg-white px-3 py-2.5 text-xs font-bold text-slate-700 outline-none focus:border-blue-500" />
-                        {draft.end_date && <label className="text-[10px] font-bold text-slate-500">종료 날짜<input aria-label="종료 날짜" type="date" value={draft.end_date} min={draft.date} onChange={(event) => updateDraft(draft.id, 'end_date', event.target.value || null)} className="mt-1 block w-full min-w-0 rounded-xl border border-slate-200 bg-white px-3 py-2.5 text-xs font-bold text-slate-700" /></label>}
-                        <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
-                          <input type="time" value={draft.start_time} readOnly={Boolean(draft.annual_leave_part)} onChange={(event) => updateDraft(draft.id, 'start_time', event.target.value)} aria-label="시작 시간" title={draft.annual_leave_part ? '연차 구분을 바꾸면 시간을 수정할 수 있습니다.' : undefined} className="min-w-0 rounded-xl border border-slate-200 bg-white px-3 py-2.5 text-xs font-bold text-slate-700 outline-none focus:border-blue-500 read-only:bg-slate-100 read-only:text-slate-500" />
-                          <input type="time" value={draft.end_time} readOnly={Boolean(draft.annual_leave_part)} onChange={(event) => updateDraft(draft.id, 'end_time', event.target.value)} aria-label="종료 시간" title={draft.annual_leave_part ? '연차 구분을 바꾸면 시간을 수정할 수 있습니다.' : undefined} className="min-w-0 rounded-xl border border-slate-200 bg-white px-3 py-2.5 text-xs font-bold text-slate-700 outline-none focus:border-blue-500 read-only:bg-slate-100 read-only:text-slate-500" />
+                        <label className="text-xs font-bold text-slate-600">{draft.end_date ? '시작 날짜' : '일정 날짜'}<input aria-label={draft.end_date ? '시작 날짜' : '일정 날짜'} type="date" value={draft.date} onChange={(event) => updateDraft(draft.id, 'date', event.target.value)} className="mt-1 block w-full min-w-0 rounded-xl border border-slate-200 bg-white px-3 py-2.5 text-xs font-bold text-slate-700 outline-none focus:border-blue-500" /></label>
+                        {draft.end_date && <label className="text-xs font-bold text-slate-600">종료 날짜<input aria-label="종료 날짜" type="date" value={draft.end_date} min={draft.date} onChange={(event) => updateDraft(draft.id, 'end_date', event.target.value || null)} className="mt-1 block w-full min-w-0 rounded-xl border border-slate-200 bg-white px-3 py-2.5 text-xs font-bold text-slate-700" /></label>}
+                        <div className={`grid min-w-0 grid-cols-[repeat(auto-fit,minmax(min(100%,146px),1fr))] gap-2 text-xs font-bold text-slate-600 ${draft.end_date ? 'md:col-span-2' : ''}`}>
+                          {(['start_time', 'end_time'] as const).map((field) => {
+                            const label = field === 'start_time' ? '시작 시간' : '종료 시간';
+                            const changeTime = (next: string) => updateDraft(draft.id, field, next);
+                            return draft.annual_leave_part ? (
+                              <label key={field} className="min-w-0">{label}
+                                <input type="time" value={draft[field]} readOnly aria-label={label}
+                                  title="연차 구분을 바꾸면 시간을 수정할 수 있습니다."
+                                  className="mt-1 block w-full min-w-0 rounded-xl border border-slate-200 bg-slate-100 px-3 py-2.5 text-xs font-bold text-slate-600" />
+                              </label>
+                            ) : (
+                              <DirectTimeInput key={field} label={label} ariaLabel={label} allowEmpty helpId="whiteboard-time-hint"
+                                value={draft[field]} onChange={changeTime} onInvalidValue={changeTime} />
+                            );
+                          })}
                         </div>
                       </div>
-                      <button aria-label="이 일정 제외" onClick={() => setDrafts((current) => current.filter((item) => item.id !== draft.id))} className="mt-1 shrink-0 rounded-lg p-1 text-slate-400 hover:bg-red-50 hover:text-red-500"><X size={16} /></button>
+                      <button aria-label="이 일정 제외" onClick={() => { clearError(); setDrafts((current) => current.filter((item) => item.id !== draft.id)); }} className="mt-1 shrink-0 rounded-lg p-1 text-slate-600 hover:bg-red-50 hover:text-red-500"><X size={16} /></button>
                     </div>
                     <fieldset className="mt-3 min-w-0 border-t border-slate-200/70 pt-3 sm:ml-9" disabled={isSaving || !teamMembersAvailable || teamMembersLoading} aria-label="참석 팀원 선택">
                       <legend className="sr-only">참석 팀원 선택</legend>
                       <div className="flex min-w-0 flex-wrap items-center gap-1.5">
-                        <span className="mr-1 text-[11px] font-bold text-slate-600">참석 팀원</span>
+                        <span className="mr-1 text-xs font-bold text-slate-600">참석 팀원</span>
                         {teamMembers.map((member) => <label key={member.id} title={`@${member.handle}`} className={`inline-flex min-h-9 max-w-full cursor-pointer items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-xs transition-colors ${draft.attendee_member_ids.includes(member.id) ? 'border-blue-400 bg-blue-100 text-blue-900' : 'border-slate-200 bg-white text-slate-700'} ${!teamMembersAvailable || teamMembersLoading ? 'cursor-not-allowed opacity-60' : 'hover:border-blue-300'}`}>
                           <input type="checkbox" checked={draft.attendee_member_ids.includes(member.id)} disabled={member.active === false && !draft.attendee_member_ids.includes(member.id)} onChange={(event) => updateDraft(draft.id, 'attendee_member_ids', event.target.checked ? [...draft.attendee_member_ids, member.id] : draft.attendee_member_ids.filter((id) => id !== member.id))} className="h-3.5 w-3.5 shrink-0 accent-blue-600" />
-                          <span className="min-w-0 break-words font-semibold">{member.display_name}{teamMembers.some((other) => other.id !== member.id && other.display_name === member.display_name) && <span className="ml-1 text-[10px] font-normal text-slate-500"> @{member.handle}</span>}</span>
+                          <span className="min-w-0 break-words font-semibold">{member.display_name}{teamMembers.some((other) => other.id !== member.id && other.display_name === member.display_name) && <span className="ml-1 text-xs font-normal text-slate-600"> @{member.handle}</span>}</span>
                         </label>)}
-                        {draft.attendee_member_ids.filter((id) => !teamMembers.some((member) => member.id === id)).map((id) => <label key={id} className="inline-flex min-h-9 max-w-full cursor-pointer items-center gap-1.5 rounded-lg border border-amber-200 bg-amber-50 px-2.5 py-1.5 text-xs text-amber-900"><input type="checkbox" checked onChange={() => updateDraft(draft.id, 'attendee_member_ids', draft.attendee_member_ids.filter((value) => value !== id))} className="h-3.5 w-3.5 accent-amber-700" /><span>기존 참석자 <span className="text-[10px] font-normal">목록에 없음</span></span></label>)}
-                        {!teamMembers.length && !teamMembersLoading && !teamMembersError && <span className="text-xs text-slate-500">{teamMembersAvailable ? '등록된 팀원이 없습니다.' : '팀원 선택 기능 준비 중'}</span>}
+                        {draft.attendee_member_ids.filter((id) => !teamMembers.some((member) => member.id === id)).map((id) => <label key={id} className="inline-flex min-h-9 max-w-full cursor-pointer items-center gap-1.5 rounded-lg border border-amber-200 bg-amber-50 px-2.5 py-1.5 text-xs text-amber-900"><input type="checkbox" checked onChange={() => updateDraft(draft.id, 'attendee_member_ids', draft.attendee_member_ids.filter((value) => value !== id))} className="h-3.5 w-3.5 accent-amber-700" /><span>기존 참석자 <span className="text-xs font-normal">목록에 없음</span></span></label>)}
+                        {!teamMembers.length && !teamMembersLoading && !teamMembersError && <span className="text-xs text-slate-600">{teamMembersAvailable ? '등록된 팀원이 없습니다.' : '팀원 선택 기능 준비 중'}</span>}
                       </div>
-                      {(teamMembersLoading || teamMembersError) && <p role={teamMembersError ? 'alert' : 'status'} className={`mt-2 text-xs ${teamMembersError ? 'text-amber-800' : 'text-slate-500'}`}>{teamMembersError || '팀원 목록을 불러오는 중입니다.'}</p>}
+                      {(teamMembersLoading || teamMembersError) && <p role={teamMembersError ? 'alert' : 'status'} className={`mt-2 text-xs ${teamMembersError ? 'text-amber-800' : 'text-slate-600'}`}>{teamMembersError || '팀원 목록을 불러오는 중입니다.'}</p>}
                     </fieldset>
-                    {draft.schedule_type === 'leave' && draft.suggested_attendee_member_ids?.some((id) => draft.attendee_member_ids.includes(id)) && <p data-whiteboard-leave-alias className="mt-2 break-words pl-9 text-[11px] font-medium text-orange-800"><span className="font-bold">사진 표기</span> {draft.person_labels.length ? draft.person_labels.join(', ') : draft.original_title} <span aria-hidden="true">→</span> {teamMembers.filter((member) => draft.suggested_attendee_member_ids?.includes(member.id) && draft.attendee_member_ids.includes(member.id)).map((member) => member.display_name).join(', ')}<span className="ml-1 text-orange-700">· 선택한 팀원 확인</span></p>}
-                    <div className="mt-3 flex flex-wrap items-center gap-2 pl-9 text-[10px] font-bold">
+                    {draft.schedule_type === 'leave' && draft.suggested_attendee_member_ids?.some((id) => draft.attendee_member_ids.includes(id)) && <p data-whiteboard-leave-alias className="mt-2 break-words pl-9 text-xs font-medium text-orange-800"><span className="font-bold">사진 표기</span> {draft.person_labels.length ? draft.person_labels.join(', ') : draft.original_title} <span aria-hidden="true">→</span> {teamMembers.filter((member) => draft.suggested_attendee_member_ids?.includes(member.id) && draft.attendee_member_ids.includes(member.id)).map((member) => member.display_name).join(', ')}<span className="ml-1 text-orange-700">· 선택한 팀원 확인</span></p>}
+                    <div className="mt-3 flex flex-wrap items-center gap-2 pl-9 text-xs font-bold">
                       {(() => {
                         if (comparison.status === 'duplicate') return <span className="rounded-lg bg-slate-200 px-2 py-1 text-slate-600">기존 일정과 동일 · 등록 제외</span>;
                         if (comparison.status === 'changed') return <span className="rounded-lg bg-amber-100 px-2 py-1 text-amber-700">기존 일정 변경 · {comparison.changedFields.join(', ')}</span>;
@@ -963,14 +1056,14 @@ export default function WhiteboardImportModal({ onClose, initialMonth, existingS
                         ? <span className="rounded-lg bg-blue-50 px-2 py-1 text-blue-600">직접 추가</span>
                         : <span className={`rounded-lg px-2 py-1 ${draft.confidence >= 0.8 ? 'bg-emerald-50 text-emerald-600' : draft.confidence >= 0.55 ? 'bg-amber-50 text-amber-600' : 'bg-red-50 text-red-600'}`}>인식 신뢰도 {Math.round(draft.confidence * 100)}%</span>}
                       {!draft.is_manual && <span className={`rounded-lg px-2 py-1 ring-1 ring-inset ${(inkColors[draft.ink_color] || inkColors.unknown).style}`}>{(inkColors[draft.ink_color] || inkColors.unknown).label}{draft.color_confidence < 0.8 ? ' · 확인 필요' : ''}</span>}
-                      <button type="button" aria-pressed={urgent} onClick={() => updateDraft(draft.id, 'is_urgent', !urgent)} className={`rounded-lg px-2 py-1 ${urgent ? 'bg-red-500 text-white' : 'bg-slate-100 text-slate-500'}`}>긴급 {urgent ? '예' : '아니오'}</button>
-                      <button onClick={() => updateDraft(draft.id, 'is_todo', !draft.is_todo)} className={`rounded-lg px-2 py-1 ${draft.is_todo ? 'bg-blue-600 text-white' : 'bg-slate-100 text-slate-500'}`}>TO DO {draft.is_todo ? '예' : '아니오'}</button>
+                      <button type="button" aria-pressed={urgent} onClick={() => updateDraft(draft.id, 'is_urgent', !urgent)} className={`rounded-lg px-2 py-1 ${urgent ? 'bg-red-500 text-white' : 'bg-slate-100 text-slate-600'}`}>긴급 {urgent ? '예' : '아니오'}</button>
+                      <button onClick={() => updateDraft(draft.id, 'is_todo', !draft.is_todo)} className={`rounded-lg px-2 py-1 ${draft.is_todo ? 'bg-blue-600 text-white' : 'bg-slate-100 text-slate-600'}`}>TO DO {draft.is_todo ? '예' : '아니오'}</button>
                     </div>
-                    {draft.outside_photo_month && <p className="mt-2 pl-9 text-[11px] font-bold text-amber-800"><AlertTriangle size={12} className="mr-1 inline" />사진 기준 월과 다릅니다. 사진의 날짜를 확인한 뒤 선택해 주세요.</p>}
-                    {comparison.periodConflict && <p className="mt-2 pl-9 text-[11px] font-bold text-amber-800">{comparison.periodConflict === 'same-person-overlap' ? '같은 팀원의 기존 휴가와 기간이 겹칩니다. 날짜를 조정해 주세요.' : '이 기간에 기존 휴가가 있습니다. 다른 사람의 휴가인지 확인한 뒤 선택해 주세요.'}</p>}
-                    {draft.requires_confirmation && !draft.selected && !draft.wrap_choice && <p className="mt-2 pl-9 text-[11px] font-bold text-amber-800">두 판독 결과가 다릅니다. 사진을 확인한 뒤 왼쪽 선택 칸을 눌러야 반영됩니다.</p>}
-                    {(draft.warnings.length > 0 || !draft.date) && <div className="mt-2 space-y-1 pl-9 text-[11px] font-medium text-amber-800">{(draft.warnings.length > 0 ? draft.warnings : ['날짜를 확인해 주십시오.']).map((warning, index) => <p key={index}><AlertTriangle size={11} className="mr-1 inline" />{warning}</p>)}</div>}
-                    {!draft.is_manual && draft.source_text && <details className="mt-2 pl-9 text-[11px] text-slate-600"><summary className="cursor-pointer font-bold">사진에서 읽은 원문</summary><p className="mt-1 whitespace-pre-wrap rounded-lg bg-slate-50 p-2 leading-relaxed">{draft.source_text}</p></details>}
+                    {draft.outside_photo_month && <p className="mt-2 pl-9 text-xs font-bold text-amber-800"><AlertTriangle size={12} className="mr-1 inline" />사진 기준 월과 다릅니다. 사진의 날짜를 확인한 뒤 선택해 주세요.</p>}
+                    {comparison.periodConflict && <p className="mt-2 pl-9 text-xs font-bold text-amber-800">{comparison.periodConflict === 'same-person-overlap' ? '같은 팀원의 기존 휴가와 기간이 겹칩니다. 날짜를 조정해 주세요.' : '이 기간에 기존 휴가가 있습니다. 다른 사람의 휴가인지 확인한 뒤 선택해 주세요.'}</p>}
+                    {draft.requires_confirmation && !draft.selected && !draft.wrap_choice && <p className="mt-2 pl-9 text-xs font-bold text-amber-800">사진과 내용을 확인한 뒤 왼쪽 선택 칸을 눌러야 반영됩니다.</p>}
+                    {(draft.warnings.length > 0 || !draft.date) && <div className="mt-2 space-y-1 pl-9 text-xs font-medium text-amber-800">{(draft.warnings.length > 0 ? draft.warnings : ['날짜를 확인해 주십시오.']).map((warning, index) => <p key={index}><AlertTriangle size={11} className="mr-1 inline" />{warning}</p>)}</div>}
+                    {!draft.is_manual && draft.source_text && <details className="mt-2 pl-9 text-xs text-slate-600"><summary className="cursor-pointer font-bold">사진에서 읽은 원문</summary><p className="mt-1 whitespace-pre-wrap rounded-lg bg-slate-50 p-2 leading-relaxed">{draft.source_text}</p></details>}
                   </div>
                   );
                 })}
@@ -979,14 +1072,14 @@ export default function WhiteboardImportModal({ onClose, initialMonth, existingS
               </div>
             </div>
           )}
-          {error && <p role="alert" className="mt-4 rounded-xl bg-red-50 px-4 py-3 text-xs font-bold text-red-600">{error}</p>}
         </div>
+        {error && <p id="whiteboard-error" role="alert" className="max-h-[20dvh] shrink-0 overflow-y-auto border-t border-red-200 bg-red-50 px-5 py-3 text-sm font-bold text-red-800">{error}</p>}
 
         {hasAnalyzed && (
           <div className="grid shrink-0 grid-cols-[auto_minmax(0,1fr)] gap-2 border-t border-slate-200 bg-white p-3 shadow-[0_-4px_16px_rgba(15,23,42,0.04)] sm:grid-cols-[auto_auto_minmax(0,1fr)] sm:gap-3 md:px-7">
             <button disabled={isSaving} onClick={onClose} className="hidden rounded-xl bg-slate-100 px-5 py-3.5 text-xs font-black text-slate-600 hover:bg-slate-200 disabled:opacity-40 sm:block">취소</button>
-            <button disabled={isSaving} onClick={addManualDraft} className="flex items-center justify-center gap-1.5 rounded-xl border border-blue-200 bg-blue-50 px-4 py-3.5 text-xs font-black text-blue-700 hover:bg-blue-100 disabled:opacity-40"><Plus size={16} /> 일정 추가</button>
-            <button disabled={isSaving || actionableCount === 0} onClick={importSelected} className="flex min-w-0 items-center justify-center gap-2 rounded-xl bg-blue-600 px-3 py-3.5 text-xs font-black text-white shadow-md hover:bg-blue-700 disabled:opacity-50 sm:text-sm">{isSaving && <LoaderCircle size={16} className="animate-spin" />}{isSaving ? '반영 중...' : `선택 일정 ${actionableCount}건 반영`}</button>
+            <button disabled={isSaving} onClick={addManualDraft} className="flex items-center justify-center gap-1.5 rounded-xl border border-blue-200 bg-blue-50 px-4 py-3.5 text-sm font-bold text-blue-800 hover:bg-blue-100 disabled:opacity-40"><Plus size={16} /> 일정 추가</button>
+            <button disabled={isSaving || actionableCount === 0} onClick={importSelected} className="flex min-w-0 items-center justify-center gap-2 rounded-xl bg-teal-700 px-3 py-3.5 text-xs font-bold text-white shadow-md hover:bg-teal-800 disabled:opacity-50 sm:text-sm">{isSaving && <LoaderCircle size={16} className="animate-spin" />}{isSaving ? '반영 중...' : `선택 일정 ${actionableCount}건 반영`}</button>
           </div>
         )}
       </div>

@@ -110,6 +110,9 @@ test('dashboard exposes a seven-day hub, noninteractive category legend and dire
   assert.equal((html.match(/data-dashboard-context=/g) ?? []).length, 3);
   assert.equal((html.match(/data-context-carousel-capacity=/g) ?? []).length, 3);
   assert.match(html, /data-context-count[^>]*>예정 1명</);
+  const absence = html.slice(html.indexOf('data-dashboard-context="absence"'));
+  assert.match(absence, /data-preview-schedule-id="2"[^>]+aria-label="김직원 · 연차 · 오늘 · [^"]+"/);
+  assert.match(absence, /data-type="연차">연차<\/span>/);
   const week = html.slice(html.indexOf('data-dashboard-week='));
   assert.match(week, /data-dashboard-week-date=/);
   assert.doesNotMatch(week, /data-week-autoplay-control|일시정지|일시중지/);

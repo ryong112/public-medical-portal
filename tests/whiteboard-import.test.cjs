@@ -19,6 +19,14 @@ function load(filename) {
 }
 const helpers = load(path.join(__dirname, '..', 'lib', 'whiteboard-import.ts'));
 const { checkWhiteboardLeavePeriod, compareWhiteboardSchedule, getPhotoExistingSchedules, getWhiteboardImportError, isWhiteboardDate, isWhiteboardTime } = helpers;
+test('highlights the second conflicting edit before one update can overwrite the other', () => {
+  const first = schedule({ updateId: 14 });
+  const second = schedule({ updateId: 14, start_time: '09:00', end_time: '11:00' });
+  const issue = helpers.getWhiteboardImportIssue([first, second]);
+  assert.equal(issue.index, 1);
+  assert.match(issue.message, /같은 기존 일정/u);
+  assert.equal(helpers.getWhiteboardImportIssue([first, { ...second, updateId: 15 }]), null);
+});
 const schedule = (overrides = {}) => ({
   title: '정책결정회의', date: '2026-11-04', end_date: null,
   start_time: '10:00', end_time: '11:00', schedule_type: 'meeting',

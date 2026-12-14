@@ -116,21 +116,27 @@ export const compareWhiteboardSchedule = <T extends WhiteboardComparableSchedule
   return { status: 'changed', matched, changedFields: differences(matched) };
 };
 
-export const getWhiteboardImportError = (drafts: WhiteboardComparableSchedule[]): string | null => {
-  if (drafts.length === 0) return '등록할 일정을 선택해 주십시오.';
+export const getWhiteboardImportIssue = (drafts: (WhiteboardComparableSchedule & { updateId?: number })[]) => {
+  if (drafts.length === 0) return { index: -1, message: '등록할 일정을 선택해 주십시오.' };
   const seen = new Set<string>();
+  const updates = new Map<number, number>();
   for (const [index, draft] of drafts.entries()) {
-    const label = `${index + 1}번째 일정`;
-    if (!draft.title.trim()) return `${label}의 제목을 입력해 주십시오.`;
-    if (!isWhiteboardDate(draft.date)) return `${label}의 날짜를 확인해 주십시오.`;
-    if (draft.end_date && !isWhiteboardDate(draft.end_date)) return `${label}의 종료 날짜를 확인해 주십시오.`;
-    if (draft.end_date && draft.end_date < draft.date) return `${label}의 종료 날짜는 시작 날짜보다 빠를 수 없습니다.`;
-    if (draft.schedule_type === 'leave' && annualPart(draft) && draft.end_date && draft.end_date !== draft.date) return `${label}의 반차는 하루 일정으로 등록해 주십시오.`;
+    const issue = (reason: string) => ({ index, message: `${index + 1}번째 일정${reason}` });
+    if (!draft.title.trim()) return issue('의 제목을 입력해 주십시오.');
+    if (!isWhiteboardDate(draft.date)) return issue('의 날짜를 확인해 주십시오.');
+    if (draft.end_date && !isWhiteboardDate(draft.end_date)) return issue('의 종료 날짜를 확인해 주십시오.');
+    if (draft.end_date && draft.end_date < draft.date) return issue('의 종료 날짜는 시작 날짜보다 빠를 수 없습니다.');
+    if (draft.schedule_type === 'leave' && annualPart(draft) && draft.end_date && draft.end_date !== draft.date) return issue('의 반차는 하루 일정으로 등록해 주십시오.');
     if (!isWhiteboardTime(draft.start_time ?? '') || !isWhiteboardTime(draft.end_time ?? '')) {
-      return `${label}의 시간을 확인해 주십시오.`;
+      return issue('의 시간을 확인해 주십시오.');
     }
     if ((!draft.end_date || draft.end_date === draft.date) && draft.start_time && draft.end_time && draft.end_time < draft.start_time) {
-      return `${label}의 종료 시간은 시작 시간보다 빠를 수 없습니다.`;
+      return issue('의 종료 시간은 시작 시간보다 빠를 수 없습니다.');
+    }
+    if (draft.updateId != null) {
+      const previous = updates.get(draft.updateId);
+      if (previous !== undefined) return issue(`과 ${previous + 1}번째 일정이 같은 기존 일정을 변경합니다. 한 건만 선택해 주세요.`);
+      updates.set(draft.updateId, index);
     }
     const key = JSON.stringify([
       normalizeTitle(draft.title), draft.date, draft.end_date || draft.date,
@@ -139,8 +145,11 @@ export const getWhiteboardImportError = (drafts: WhiteboardComparableSchedule[])
       draft.schedule_type === 'leave' ? annualPart(draft) : '',
       attendeeKey(draft.schedule_type === 'leave' ? leavePersonIds(draft) : draft.attendee_member_ids),
     ]);
-    if (seen.has(key)) return `${label}이 선택한 다른 일정과 중복됩니다. 한 건만 선택해 주십시오.`;
+    if (seen.has(key)) return issue('이 선택한 다른 일정과 중복됩니다. 한 건만 선택해 주십시오.');
     seen.add(key);
   }
   return null;
 };
+
+export const getWhiteboardImportError = (drafts: WhiteboardComparableSchedule[]): string | null =>
+  getWhiteboardImportIssue(drafts)?.message ?? null;

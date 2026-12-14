@@ -176,10 +176,10 @@ export default function DocumentWorkspace({
         </label>
       </div>
       <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 px-3 py-3 sm:px-5 sm:py-4">
-        <div role="group" aria-label="파일 형식" className="grid w-full grid-cols-3 gap-1.5 sm:flex sm:w-auto sm:flex-wrap">
+        <div role="group" aria-label="파일 형식" className="grid w-full grid-cols-3 gap-1.5 min-[360px]:grid-cols-4 sm:flex sm:w-auto sm:flex-wrap">
           {documentTypes.map((item) => <button key={item} type="button" aria-pressed={type === item}
             onClick={() => { if (type !== item) { setType(item); resetList(); } }}
-            className={`flex min-h-8 items-center justify-center gap-1.5 rounded-lg px-1 text-xs font-bold sm:px-3 sm:text-sm ${type === item ? 'bg-[#183457] text-white' : 'bg-slate-100 text-slate-700 hover:bg-blue-50 hover:text-blue-700'}`}>
+            className={`flex min-h-8 cursor-pointer flex-wrap items-center justify-center gap-x-1.5 rounded-lg px-1 text-xs font-bold first:col-span-3 min-[360px]:first:col-span-2 sm:px-3 sm:text-sm ${type === item ? 'bg-[#183457] text-white' : 'bg-slate-100 text-slate-700 hover:bg-blue-50 hover:text-blue-700'}`}>
             {item}<span className={`tabular-nums ${type === item ? 'text-blue-100' : 'text-slate-600'}`}>{counts.get(item) ?? 0}</span>
           </button>)}
         </div>

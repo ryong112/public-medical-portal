@@ -90,7 +90,7 @@ const assertColor = async (locator, property, category) => {
     for (let turns = 0; turns < 20; turns += 1) {
       for (const row of await panel.locator('[data-schedule-id]').all()) {
         const category = await row.getAttribute('data-schedule-category');
-        await assertColor(row, 'border-left-color', category);
+        await assertColor(row.locator('[data-schedule-dot]'), 'background-color', category);
         seen.add(category);
       }
       const next = panel.getByRole('button', { name: '오늘 일정 다음 페이지', exact: true });

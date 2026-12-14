@@ -78,12 +78,10 @@
 }
 .section {
   --bar: #205e5e;
-  --accent: #175858;
   --tint: #c9e4e1;
 }
 .section[data-shared] {
   --bar: #405b7a;
-  --accent: #344e72;
   --tint: #d1e0f2;
 }
 .section + .section { margin-top: 12px; }
@@ -120,6 +118,12 @@
   border-radius: 7px;
   transition: background-color .14s;
 }
+.team { --bar: #245fa6; --tint: #d0e2fb; }
+.minutes { --bar: #5f4b9e; --tint: #e3ddf8; }
+.policy { --bar: #894d0a; --tint: #f7e3c6; }
+.executives { --bar: #8e3e5a; --tint: #f4dce5; }
+.monthly { --bar: #12665b; --tint: #c9e8e0; }
+.children { --bar: #126080; --tint: #c9e6f2; }
 .entry + .entry::before {
   content: '';
   position: absolute;
@@ -129,7 +133,7 @@
 }
 .entry:hover, .entry:focus-within { background: #d9e4ec; }
 .entry[data-selected] { background: var(--tint); box-shadow: inset 4px 0 var(--bar); }
-.entry[data-selected] .label { color: var(--accent); }
+.entry[data-selected] .label { color: var(--bar); }
 .folder {
   display: flex;
   align-items: center;
@@ -143,12 +147,20 @@
   cursor: pointer;
 }
 .folder:focus-visible { outline: 2px solid var(--bar); outline-offset: -2px; }
-.folderIcon, .grip { flex-shrink: 0; color: var(--bar); }
-.folderIcon { fill: var(--tint); stroke-width: 1.7; }
-.entry[data-selected] .folderIcon { fill: var(--bar); }
-.grip { display: none; cursor: grab; }
+.folderIcon, .topicIcon {
+  display: grid;
+  place-items: center;
+  width: 30px;
+  height: 30px;
+  flex-shrink: 0;
+  border-radius: 8px;
+  color: var(--bar);
+}
+.folderIcon svg { fill: var(--tint); stroke-width: 1.7; }
+.topicIcon { background: var(--tint); }
+.entry[data-selected] .topicIcon { background: var(--bar); color: white; }
+.grip { position: absolute; left: -2px; display: none; color: var(--bar); cursor: grab; }
 @media (hover: hover) {
-  .entry[draggable='true'] .folder:hover .folderIcon { display: none; }
   .folder:hover .grip { display: block; }
 }
 .description { min-width: 0; flex: 1; }
@@ -172,11 +184,11 @@
   margin-top: 2px;
   padding-inline: 6px;
   border-radius: 5px;
-  background: #c9e6e0;
+  background: var(--tint);
   font-size: 14px;
   line-height: 18px;
   font-weight: 640;
-  color: #075649;
+  color: var(--bar);
   word-break: keep-all;
 }
 .date svg { flex-shrink: 0; }
@@ -211,7 +223,7 @@
   .library:not([data-large]) .date { font-size: 13px; line-height: 17px; }
 }
 @media (max-width: 380px) {
-  .folder { gap: 4px; padding-left: 9px; }
+  .folder { gap: 5px; }
   .label, .sectionTitle button { font-size: 16px; }
 }
 .library[data-large] .folder { padding-block: 9px; min-height: 54px; }

@@ -292,7 +292,8 @@ const viewports = [{ width: 1920, height: 1080 }, { width: 1840, height: 960 }, 
       const bounds = viewport.getBoundingClientRect();
       return [...element.querySelectorAll('[data-preview-schedule-id]')].filter((row) => {
         const rect = row.getBoundingClientRect();
-        return rect.top >= bounds.top - 1 && rect.bottom <= bounds.bottom + 1 && rect.height > 0;
+        return rect.top >= bounds.top - 1 && rect.bottom <= bounds.bottom + 1 && rect.height > 0
+          && rect.left >= bounds.left - 1 && rect.right <= bounds.right + 1 && rect.width > 0;
       }).map((row) => Number(row.dataset.previewScheduleId));
     });
     const advanceContext = async (key) => {
@@ -366,7 +367,36 @@ const viewports = [{ width: 1920, height: 1080 }, { width: 1840, height: 960 }, 
       const file = path.join(os.tmpdir(), 'my-portal-hub-dashboard-context-carousel-1366x768.png');
       await rotatingPage.addStyleTag({ content: 'nextjs-portal { display: none !important; }' });
       await rotatingPage.screenshot({ path: file }); screenshots.push(file);
+      await rotatingPage.setViewportSize({ width: 1902, height: 913 });
+      await rotatingPage.clock.runFor(600);
+      await panel('absence').locator('[data-context-carousel-capacity="4"]').waitFor();
+      await rotatingPage.waitForTimeout(250);
+      const wideAbsences = carousel('absence').locator('[data-preview-schedule-id]');
+      assert.equal(new Set(await visibleContextIds('absence')).size, 4, 'both columns show two distinct upcoming absences');
+      const cells = await wideAbsences.evaluateAll(buttons => buttons.map(button => button.getBoundingClientRect().toJSON()));
+      assert.ok(cells[0].right < cells[1].left && cells[0].top === cells[1].top && cells[0].bottom <= cells[2].top
+        && cells[2].left === cells[0].left && cells[3].left === cells[1].left, 'absence entries form two rows with a clear gutter');
+      assert.equal(await panel('absence').locator('[data-context-count]').innerText(), '예정 6명');
+      assert.ok(await wideAbsences.evaluateAll(buttons => buttons.every(button =>
+        button.clientHeight >= button.scrollHeight && button.querySelector('[data-type]').scrollWidth <= button.querySelector('[data-type]').clientWidth
+      )), 'absence names and type labels stay inside each cell');
+      const wideFile = path.join(os.tmpdir(), 'my-portal-hub-dashboard-context-carousel-1902x913.png');
+      await rotatingPage.screenshot({ path: wideFile }); screenshots.push(wideFile);
       await rotatingPage.emulateMedia({ reducedMotion: 'no-preference' }); await rotatingPage.waitForTimeout(50);
+      await advanceContext('absence');
+      await wideAbsences.nth(1).hover();
+      const beforePause = await visibleContextIds('absence');
+      await rotatingPage.clock.runFor(10000);
+      assert.deepEqual(await visibleContextIds('absence'), beforePause, 'hovering the second column pauses all four cells');
+      await wideAbsences.nth(1).click();
+      const details = rotatingPage.getByRole('dialog', { name: '일정 상세', exact: true });
+      await details.waitFor();
+      assert.match(await details.getByRole('heading').innerText(), /휴가직원/);
+      await details.getByRole('button', { name: '닫기', exact: true }).click();
+      await leaveReadingTarget();
+      await rotatingPage.setViewportSize({ width: 1366, height: 768 });
+      await rotatingPage.clock.runFor(600);
+      await panel('absence').locator('[data-context-carousel-capacity="2"]').waitFor();
       await advanceContext('notice');
       await rotatingPage.getByRole('button', { name: '일정 공유', exact: true }).click();
       assert.equal(await rotatingPage.locator('[data-context-carousel-index]').count(), 0, 'leaving home unmounts every context carousel');

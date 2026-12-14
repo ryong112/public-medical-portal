@@ -1,0 +1,63 @@
+.navItem, .external {
+  display: inline-flex;
+  align-items: center;
+  position: relative;
+  flex-shrink: 0;
+  height: 40px;
+  gap: 7px;
+  padding-inline: 11px;
+  border-radius: 9px;
+  font-size: 15px;
+  font-weight: 650;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.personal { --accent: #c7bbff; }
+.calendar { --accent: #8ce7d7; }
+.chat { --accent: #93d4ff; }
+.navItem { background: #ffffff0d; color: #f5f9ff; }
+.navItem > svg { color: var(--accent); }
+.navItem::after {
+  content: '';
+  position: absolute;
+  inset: auto 12px 2px;
+  height: 2px;
+  border-radius: 2px;
+  background: var(--accent);
+  transform: scaleX(0);
+}
+.navItem:is(:hover, :focus-visible) { background: #ffffff20; }
+.navItem:is(:hover, :focus-visible)::after { transform: scaleX(1); }
+.navItem[aria-pressed='true'] { background: var(--accent); color: #122e42; }
+.navItem[aria-pressed='true'] > svg { color: inherit; }
+
+.supplies { background: #f4deb9; color: #643c10; }
+.results { background: #bde9dc; color: #104b43; }
+.external { font-size: 14px; gap: 6px; }
+.external:is(:hover, :focus-visible) { filter: brightness(1.07); box-shadow: 0 3px 8px #08192755; }
+.tool { cursor: pointer; }
+.tool:is(:hover, :focus-visible) { color: white; background: #ffffff20; }
+.tool:focus-visible, .external:focus-visible, .navItem:focus-visible {
+  outline: 2px solid #99f6e4;
+  outline-offset: 2px;
+}
+@media (min-width: 1280px) and (max-width: 1535px) {
+  .navItem, .external { padding-inline: 8px; gap: 5px; }
+}
+@media (max-width: 1279px) {
+  .external { height: 44px; width: 100%; margin-top: 4px; }
+  .external > svg:last-child { margin-left: auto; }
+  .external:focus-visible { outline-color: #176558; }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .navItem, .tool { transition: color .16s, background-color .16s; }
+  .external { transition: filter .16s, box-shadow .16s; }
+  .navItem::after, .navItem > svg, .tool > svg, .external > svg {
+    transition: transform .22s cubic-bezier(.2, .8, .3, 1);
+  }
+  .navItem:is(:hover, :focus-visible) > svg, .tool:is(:hover, :focus-visible) > svg {
+    transform: translateY(-2px) scale(1.1);
+  }
+  .external:is(:hover, :focus-visible) > svg:first-child { transform: scale(1.12); }
+  .external:is(:hover, :focus-visible) > svg:last-child { transform: translate(2px, -2px); }
+}

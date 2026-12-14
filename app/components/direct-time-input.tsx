@@ -8,6 +8,10 @@ interface DirectTimeInputProps {
   value: string;
   helpId?: string;
   disabled?: boolean;
+  allowEmpty?: boolean;
+  ariaLabel?: string;
+  /** A filtered list can unmount the field. Keep a rejected draft in its row for correction. */
+  onInvalidValue?: (value: string) => void;
   minimumTime?: string;
   durationFrom?: string;
   onChange: (value: string) => void;
@@ -64,6 +68,9 @@ export default function DirectTimeInput({
   value,
   helpId,
   disabled = false,
+  allowEmpty = false,
+  ariaLabel,
+  onInvalidValue,
   minimumTime,
   durationFrom,
   onChange,
@@ -72,7 +79,9 @@ export default function DirectTimeInput({
   const displayTime = /^(\d{2}:\d{2})(?::\d{2}(?:\.\d+)?)?$/u.exec(value)?.[1] ?? value;
   // A rejected edit must stay visible until corrected or explicitly cancelled.
   const [draft, setDraft] = useState<string | null>(null);
-  const [error, setError] = useState('');
+  const timeError = '시간은 0~23시, 분은 0~59분으로 입력해 주세요.';
+  const [error, setError] = useState(() => onInvalidValue && displayTime && !parseDirectTime(displayTime) ? timeError : '');
+  const beforeEdit = useRef(value);
   const cancelEdit = useRef(false);
   const inputRef = useRef<HTMLInputElement>(null);
   const editing = draft !== null;
@@ -89,9 +98,16 @@ export default function DirectTimeInput({
       return;
     }
     if (disabled || draft === null) return;
+    if (allowEmpty && !draft.trim()) {
+      setDraft(null);
+      setError('');
+      if (displayTime) onChange('');
+      return;
+    }
     const parsed = parseDirectTime(draft);
     if (!parsed) {
-      setError('시간은 0~23시, 분은 0~59분으로 입력해 주세요.');
+      setError(timeError);
+      onInvalidValue?.(draft);
       return;
     }
     if (minimumTime && toMinutes(parsed) <= toMinutes(minimumTime)) {
@@ -128,13 +144,16 @@ export default function DirectTimeInput({
           autoComplete="off"
           disabled={disabled}
           value={disabled ? '' : draft ?? formatTwelveHourTime(displayTime)}
-          placeholder={disabled ? '선택 안 함' : '예: 1030'}
-          aria-label={`${label} 시간 직접 입력`}
+          placeholder={disabled ? '선택 안 함' : allowEmpty ? '미정' : '예: 1030'}
+          aria-label={ariaLabel ?? `${label} 시간 직접 입력`}
           aria-invalid={!disabled && Boolean(error)}
           aria-describedby={`${helpId ?? `${inputId}-help`}${!disabled && error ? ` ${inputId}-error` : ''}`}
           onFocus={(event) => {
             if (editing) event.currentTarget.select();
-            else setDraft(displayTime);
+            else {
+              beforeEdit.current = value;
+              setDraft(displayTime);
+            }
           }}
           onChange={(event) => {
             setDraft(event.target.value);
@@ -151,7 +170,8 @@ export default function DirectTimeInput({
               event.stopPropagation();
               cancelEdit.current = true;
               setDraft(null);
-              setError('');
+              if (onInvalidValue && value !== beforeEdit.current) onChange(beforeEdit.current);
+              setError(onInvalidValue && beforeEdit.current && !parseDirectTime(beforeEdit.current) ? timeError : '');
               event.currentTarget.blur();
             }
           }}

@@ -1,7 +1,11 @@
 'use client';
 
 import { useEffect, useRef, useState, type FormEvent, type KeyboardEvent } from 'react';
-import { CalendarDays, ChevronDown, Files, Folder, FolderOpen, Folders, GripVertical, LayoutDashboard, LoaderCircle, Plus, RefreshCw, Search, UsersRound, X } from 'lucide-react';
+import {
+  Baby, CalendarDays, CalendarRange, ChevronDown, Files, Folder, FolderOpen, Folders,
+  GripVertical, LayoutDashboard, LoaderCircle, MessagesSquare, Network, NotebookPen,
+  Plus, RefreshCw, Scale, Search, UsersRound, X,
+} from 'lucide-react';
 import { useDisplayToggle } from './use-display-toggle';
 import styles from './document-sidebar.module.css';
 import CategoryActions from './category-actions';
@@ -27,13 +31,24 @@ interface DocumentSidebarProps {
 
 const normalize = (text: string) => text.normalize('NFKC').toLowerCase().replace(/\s+/gu, '');
 
+// Use the meeting name so its visual cue survives year changes, filtering and reordering.
+const meetingTopics = new Map([
+  ['팀회의', { Icon: MessagesSquare, tone: styles.team }],
+  ['팀회의록', { Icon: NotebookPen, tone: styles.minutes }],
+  ['정책결정회의', { Icon: Scale, tone: styles.policy }],
+  ['확대간부회의', { Icon: Network, tone: styles.executives }],
+  ['월례회의', { Icon: CalendarRange, tone: styles.monthly }],
+  ['공공어린이재활운영단', { Icon: Baby, tone: styles.children }],
+]);
+
 // Keep adjacent folders in their saved order for both drag and Alt+Arrow.
 function folderSections(folders: DocumentSidebarProps['categories'], searching: boolean) {
   const rows = folders.map(({ id, name }) => {
     const label = name.replace(/^\s*\d{2}(?:\d{2})?년(?:도)?\s*/u, '');
     const topic = normalize(label).replace(/\([^()]*\)$/u, '');
-    const meeting = /회의(?:록)?$/u.test(topic) || topic === '공공어린이재활운영단';
-    return { id, name, label: meeting ? label : name, meeting };
+    const marker = meetingTopics.get(topic);
+    const meeting = Boolean(marker) || /회의(?:록)?$/u.test(topic);
+    return { id, name, label: meeting ? label : name, meeting, marker };
   });
   if (searching || !rows.some(row => row.meeting)) {
     return [{ heading: null, items: rows.map(row => ({ ...row, label: row.name })) }];
@@ -205,9 +220,9 @@ export default function DocumentSidebar({
                 </button>
               </h3>}
               <div id={`folders-${key}`} hidden={closed}>
-                {items.map(({ id, name, label }) => {
+                {items.map(({ id, name, label, marker }) => {
                   const active = view === 'files' && selectedCategory === name;
-                  const FolderIcon = active ? FolderOpen : Folder;
+                  const FolderIcon = marker?.Icon ?? (active ? FolderOpen : Folder);
                   const date = meetingDate(name);
                   const canOrder = !busy && !needle && !loadError && visible.length > 1;
                   return (
@@ -232,7 +247,7 @@ export default function DocumentSidebar({
                         setDropId(null);
                         if (dragId !== null && event.dataTransfer.getData('application/x-portal-category') === String(dragId)) void reorder(dragId, id);
                       }}
-                      className={`group ${styles.entry} ${dragId === id ? 'opacity-40' : dropId === id ? 'ring-2 ring-teal-600' : ''}`}
+                      className={`group ${styles.entry} ${marker?.tone ?? ''} ${dragId === id ? 'opacity-40' : dropId === id ? 'ring-2 ring-teal-600' : ''}`}
                     >
                       <button type="button" aria-label={`📁 ${name}`} title={name} aria-current={active ? 'page' : undefined}
                         aria-describedby={date ? `folder-detail-${id}` : undefined}
@@ -247,8 +262,10 @@ export default function DocumentSidebar({
                         }}
                         className={styles.folder}
                       >
-                        <FolderIcon className={styles.folderIcon} size={17} aria-hidden="true" />
-                        {canOrder && <GripVertical className={styles.grip} size={17} aria-hidden="true" />}
+                        <span className={marker ? styles.topicIcon : styles.folderIcon} aria-hidden="true">
+                          <FolderIcon size={18} />
+                        </span>
+                        {canOrder && <GripVertical className={styles.grip} size={14} aria-hidden="true" />}
                         <span className={styles.description}>
                           <FolderLabel label={label} />
                           {date && <span id={`folder-detail-${id}`} className={styles.date}><CalendarDays size={13} aria-hidden="true" />{date}</span>}

@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useRef, useState, useSyncExternalStore, type CSSProperties, type ReactNode } from 'react';
+import { useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
 import { canRotateWeekCarousel, getWeekCarouselIndices, nextWeekCarouselIndex, normalizeWeekCarouselIndex } from '@/lib/week-carousel';
 import styles from './context-preview-carousel.module.css';
 
@@ -51,8 +51,10 @@ export default function ContextPreviewCarousel<T extends { id: number }>({ items
     const target = element.current;
     if (!target) return;
     const measure = () => {
-      const value = Number.parseInt(getComputedStyle(target).getPropertyValue('--context-preview-capacity'), 10);
-      setCapacity(Number.isFinite(value) ? Math.max(1, value) : 2);
+      const style = getComputedStyle(target);
+      const rows = Number.parseInt(style.getPropertyValue('--context-preview-rows'), 10) || 2;
+      const columns = Number.parseInt(style.getPropertyValue('--context-preview-columns'), 10) || 1;
+      setCapacity(rows * columns);
       const bounds = target.getBoundingClientRect();
       setVisible(bounds.width > 0 && bounds.height > 0);
     };
@@ -76,10 +78,9 @@ export default function ContextPreviewCarousel<T extends { id: number }>({ items
       if (!element.current?.contains(document.activeElement)) setKeyboardFocused(false);
     });
     return () => cancelAnimationFrame(frame);
-  }, [signature]);
+  }, [signature, capacity]);
 
   return <div ref={element} className={`${styles.carousel} ${items.length ? '' : styles.empty}`}
-    style={{ '--context-carousel-visible-count': Math.max(1, indices.length) } as CSSProperties}
     data-context-carousel={kind} data-context-carousel-viewport data-context-carousel-capacity={capacity} data-context-carousel-index={effectiveIndex}
     data-context-carousel-paused={String(!canRotate)} data-dashboard-upcoming-absences={kind === 'absence' ? true : undefined}
     aria-live="off"

@@ -13,6 +13,7 @@ test('review filter finds uncertain text/color, missing dates and changed events
   assert.equal(photoScheduleNeedsReview(draft, 'new'), false);
   for (const patch of [{ date: '' }, { confidence: 0.5 }, { color_confidence: 0.5 }, { ink_color: 'teal' }, { warnings: ['색상 확인'] }, { outside_photo_month: true }]) assert.equal(photoScheduleNeedsReview({ ...draft, ...patch }, 'new'), true);
   assert.equal(photoScheduleNeedsReview(draft, 'changed'), true);
+  assert.equal(photoScheduleNeedsReview({ ...draft, requires_confirmation: true }, 'new'), true);
 });
 test('manual schedule is not falsely uncertain due to no ink, but required fields still reviewed', () => {
   assert.equal(photoScheduleNeedsReview({ ...draft, is_manual: true, ink_color: 'unknown', color_confidence: 0 }, 'new'), false);

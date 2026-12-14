@@ -142,11 +142,44 @@ const writes = [];
     await button('선택 해제').waitFor();
     assert.ok(await button('선택 0개 ZIP 다운로드').isDisabled());
     await button('선택 해제').click();
+
+    const meeting = '26년 확대간부회의';
+    rows.categories.splice(2, 0, { id: 8, name: meeting });
+    rows.categories.forEach((row, index) => { row.order_index = index; });
+    const slides = Array.from({ length: 10 }, (_, i) => ({
+      id: 11 + i, name: `2026년_${10 - i}월_공공의료지원과.${i === 1 ? 'PPTX' : 'ppt'}`,
+      category: meeting, size: 292000, created_at: `2026-11-${24 - i}T01:00:00Z`, url: `storage://files/file-${11 + i}`,
+    }));
+    files.push(...slides);
+    await button('문서 새로고침').click();
+    const filters = page.getByRole('group', { name: '파일 형식' });
+    const filter = (name, count) => filters.getByRole('button', { name: new RegExp(`^${name}\\s*${count}$`) });
+    await filter('PPT', 10).waitFor();
+    await filter('기타', 2).click();
+    assert.deepEqual((await ids()).sort(), [8, 9]);
+    await button(`📁 ${meeting}`).click();
+    await filter('전체', 10).waitFor();
+    await filter('기타', 0).waitFor();
+    await filter('PPT', 10).click();
+    assert.equal(await filter('PPT', 10).getAttribute('aria-pressed'), 'true');
+    assert.deepEqual(await ids(), slides.map(file => file.id));
+    assert.equal(await table.locator('svg.lucide-presentation').count(), 10);
+    await page.mouse.move(1, 1);
+    await preview('nas-ppt');
+    await search.fill('9월');
+    await filter('PPT', 1).waitFor();
+    assert.deepEqual(await ids(), [12]);
+    await download(button('검색 결과 1개 ZIP 다운로드'), [12]);
+    await search.clear();
+    await search.blur();
+    await filter('PPT', 10).waitFor();
     for (const [width, height] of [[320, 568], [390, 844]]) {
       await page.setViewportSize({ width, height });
       const cards = page.locator('article[data-document-file-id]');
       await cards.first().waitFor();
-      if (width === 390) await preview('nas-mobile');
+      assert.equal(await cards.count(), 10);
+      assert.ok(await filters.evaluate(group => group.scrollWidth <= group.clientWidth + 1));
+      if (width === 390) await preview('nas-ppt-mobile');
       else assert.equal(await page.evaluate(() => document.documentElement.scrollWidth > innerWidth), false);
       await cards.last().scrollIntoViewIfNeeded();
       const bounds = await cards.last().boundingBox();

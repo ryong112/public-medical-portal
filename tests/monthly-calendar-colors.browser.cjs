@@ -18,6 +18,26 @@ const schedules = [3, 10, 21].map((day, index) => ({
   is_notice: true, is_urgent: day === 10, is_todo: false, is_completed: false,
 }));
 
+for (const [day, type, title, time, end] of [
+  [1, 'meeting', '재활센터 운영 회의', '09:30'], [1, 'business_trip', '협력기관 방문', '14:00'],
+  [1, 'internal', '교육 자료 검토'], [1, 'leave', '이하늘'], [1, 'leave', '김서연'],
+  [4, 'business_trip', '찾아가는 건강 상담', '10:30'], [7, 'internal', '교육 일정 조율'],
+  [7, 'meeting', '팀회의', '10:00'], [8, 'business_trip', '방문 재활', '13:30'],
+  [7, 'leave', '정지우', null, 9], [9, 'meeting', '정책결정회의', '12:30'],
+  [11, 'internal', '연말 실적 취합'], [14, 'meeting', '사업 평가회', '13:00'],
+  [15, 'internal', '운영계획 초안 작성'], [15, 'meeting', '간담회', '14:00'], [15, 'leave', '최서진'],
+  [16, 'business_trip', '학교 적응 지원', '14:30'], [17, 'internal', '주간 보고'],
+  [18, 'meeting', '공공어린이재활운영단 회의', '09:30'], [22, 'internal', '자료 배포'],
+  [23, 'business_trip', '의료 지원', '09:00'], [24, 'leave', '김서연'], [28, 'general', '기록물 정리'],
+  [29, 'meeting', '월례회의', '16:00'], [31, 'general', '연간 업무 마감'],
+]) {
+  schedules.push({
+    ...schedules[0], id: schedules.length + 1, schedule_type: type, title, is_notice: false,
+    date: `2026-12-${String(day).padStart(2, '0')}`, end_date: end ? `2026-12-${String(end).padStart(2, '0')}` : null,
+    start_time: time ?? null, end_time: null, location: day === 1 && type === 'meeting' ? '본관 2층 회의실' : '',
+  });
+}
+
 (async () => {
   const browser = await chromium.launch({ headless: true });
   try {
@@ -82,6 +102,40 @@ const schedules = [3, 10, 21].map((day, index) => ({
     assert.ok(await hasColorClass(25, 'text-red-600'), 'Synthetic public holiday is red');
     for (const day of [5, 6, 25]) assert.notEqual(await color(day), neutralWeekday, `December ${day} uses a weekend or holiday color`);
 
+    const details = page.locator('[data-calendar-detail-category]');
+    const busyDay = page.getByRole('button', { name: '12월 1일, 일정 5건', exact: true });
+    await busyDay.waitFor();
+    assert.equal(await busyDay.locator('[data-calendar-category]').count(), 3);
+    assert.equal(await details.count(), 5);
+    assert.doesNotMatch(await busyDay.innerText(), /시간 미정/);
+    const capture = async (name) => {
+      if (!process.env.NAS_PREVIEW_DIR) return;
+      await page.screenshot({ path: require('node:path').join(process.env.NAS_PREVIEW_DIR, `nas-calendar${name}.png`), animations: 'disabled' });
+    };
+    for (const [width, height, name] of [[1902, 913, ''], [1366, 768, '-laptop'], [390, 844, '-mobile'], [320, 640, '-small']]) {
+      await page.setViewportSize({ width, height });
+      await page.mouse.move(1, 1);
+      await page.evaluate(() => document.fonts.ready);
+      await capture(name);
+      assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth), true);
+      assert.ok(await busyDay.evaluate((node) => node.scrollWidth <= node.clientWidth + 1), `fit busy day at ${width}`);
+      if (width > 640) {
+        assert.ok(await busyDay.locator('[data-calendar-category]').evaluateAll((buttons) => buttons.every((button) =>
+          parseFloat(getComputedStyle(button).fontSize) >= 12 && button.getBoundingClientRect().bottom <= button.closest('[role=button]').getBoundingClientRect().bottom)));
+      } else {
+        assert.equal(await busyDay.locator('[data-calendar-dot-category]:visible').count(), 3);
+      }
+      await dayNumber(18).click();
+      await details.getByText(/공공어린이재활운영단 회의/).waitFor();
+      await busyDay.click();
+      assert.equal(await details.count(), 5);
+    }
+    await page.setViewportSize({ width: 1366, height: 768 });
+    await page.getByRole('button', { name: '다음 달', exact: true }).click();
+    await page.locator('[data-calendar-day-number="2027-01-31"]').waitFor();
+    await page.getByRole('button', { name: '오늘', exact: true }).click();
+    await busyDay.waitFor();
+    assert.equal(await busyDay.getAttribute('aria-pressed'), 'true');
     assert.deepEqual(errors, []);
     assert.deepEqual(unexpectedWrites, []);
     console.log('Monthly calendar colors: notice/urgent weekdays neutral; Saturday blue; Sunday and holiday red; notice and urgency markers retained.');

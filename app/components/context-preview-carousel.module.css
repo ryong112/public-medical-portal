@@ -1,7 +1,16 @@
-.carousel { --context-carousel-row-height: 45px; width: 100%; min-width: 0; height: calc(var(--context-carousel-visible-count, 1) * var(--context-carousel-row-height)); max-height: calc(var(--context-preview-capacity, 2) * var(--context-carousel-row-height)); overflow: hidden; }
+.carousel {
+  --context-carousel-row-height: 45px;
+  display: grid;
+  grid-template-columns: repeat(var(--context-preview-columns, 1), minmax(0, 1fr));
+  width: 100%;
+  min-width: 0;
+  max-height: calc(var(--context-preview-rows, 2) * var(--context-carousel-row-height));
+  overflow: hidden;
+}
 .row { width: 100%; min-width: 0; height: var(--context-carousel-row-height); animation: contextRowEntry 220ms cubic-bezier(.22, 1, .36, 1) both; }
+.row:only-child { grid-column: 1 / -1; }
 .row > * { height: 100%; }
-.empty { height: auto; max-height: none; }
+.empty { display: block; max-height: none; }
 @keyframes contextRowEntry {
   from { opacity: .65; transform: translateY(3px); }
   to { opacity: 1; transform: translateY(0); }

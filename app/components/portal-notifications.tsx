@@ -162,8 +162,8 @@ export default function PortalNotifications({
         changeOpen(true);
         requestAnimationFrame(() => panel.current?.querySelector<HTMLButtonElement>('button')?.focus());
       }
-    }} className="relative flex h-10 w-10 shrink-0 items-center justify-center rounded-xl text-slate-200 transition-colors hover:bg-white/10 hover:text-white focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sky-300 disabled:cursor-not-allowed disabled:opacity-40">
-      <Bell size={18} aria-hidden="true" />
+    }} className="group relative flex h-10 w-10 shrink-0 cursor-pointer items-center justify-center rounded-xl text-slate-200 motion-safe:transition-colors hover:bg-white/10 hover:text-white focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sky-300 disabled:cursor-not-allowed disabled:opacity-40">
+      <Bell size={18} aria-hidden="true" className="motion-safe:transition-transform motion-safe:group-hover:-rotate-12 motion-safe:group-focus-visible:-rotate-12" />
       {count > 0 && <span aria-hidden="true" className="absolute right-0 top-0 min-w-4 rounded-full bg-amber-300 px-1 text-center text-[10px] font-bold leading-4 text-slate-900 ring-2 ring-[#1c3449]">{count > 99 ? '99+' : count}</span>}
     </button>
     {visible && createPortal(<div ref={panel} id={`${id}-panel`} role="region" aria-label="개인 알림" style={position} className="fixed z-[180] flex flex-col overflow-hidden rounded-2xl border border-slate-200 bg-white text-slate-800 shadow-2xl">

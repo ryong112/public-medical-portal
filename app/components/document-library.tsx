@@ -1,7 +1,7 @@
 'use client';
 
 import { useEffect, useId, useRef, useState } from 'react';
-import { CircleAlert, Download, Eye, FileImage, FileText, FolderOpen, LoaderCircle, Pencil, RotateCcw, Trash2, X } from 'lucide-react';
+import { CircleAlert, Download, Eye, FileImage, FileText, FolderOpen, LoaderCircle, Pencil, Presentation, RotateCcw, Trash2, X } from 'lucide-react';
 import { getDocumentListRows, type UploadItem } from '@/lib/document-upload';
 import { documentType } from '@/lib/document-folder';
 import { getDocumentStoragePath } from '@/lib/document-access';
@@ -182,15 +182,17 @@ export default function DocumentLibrary({ files, selection, allFiles = files, ca
     const kind = getDocumentPreviewKind(file);
     const owner = file.owner_member_id ? owners.get(file.owner_member_id) : null;
     const extension = file.name.match(/\.([a-z0-9]+)$/i)?.[1]?.toUpperCase() || 'FILE';
+    const type = documentType(file.name);
+    const Icon = type === 'PPT' ? Presentation : kind === 'image' ? FileImage : FileText;
     const tone = {
       '한글': 'bg-blue-50 text-blue-700', PDF: 'bg-red-50 text-red-700', '엑셀': 'bg-emerald-50 text-emerald-800',
-      '이미지': 'bg-violet-50 text-violet-700', '기타': 'bg-slate-100 text-slate-700',
-    }[documentType(file.name)];
+      PPT: 'bg-orange-100 text-orange-800', '이미지': 'bg-violet-50 text-violet-700', '기타': 'bg-slate-100 text-slate-700',
+    }[type];
     return <div className="flex min-w-0 items-center gap-2 sm:gap-3">
       {selection && <input type="checkbox" className="size-4 shrink-0 cursor-pointer accent-blue-600" checked={selection.checked.has(file.id)}
         aria-label={`${file.name} 선택`} onChange={() => selection.toggle(file.id)} />}
       <button type="button" onClick={() => onPreview(file)} className="flex min-w-0 items-center gap-3 text-left focus-visible:rounded-xl focus-visible:ring-2 focus-visible:ring-blue-500" title={kind ? '미리보기' : '문서 열기'}>
-        <span className={`flex size-11 shrink-0 flex-col items-center justify-center rounded-xl ${tone}`}>{kind === 'image' ? <FileImage size={18} /> : <FileText size={18} />}<span className="mt-0.5 max-w-9 truncate text-[10px] font-bold leading-none">{extension}</span></span>
+        <span className={`flex size-11 shrink-0 flex-col items-center justify-center rounded-xl ${tone}`}><Icon size={18} /><span className="mt-0.5 max-w-9 truncate text-[10px] font-bold leading-none">{extension}</span></span>
         <span className="min-w-0">
           <span className="block break-all text-sm font-bold text-slate-900 hover:text-blue-700 lg:text-[15px]">{file.name}</span>
           {file.owner_member_id && <span data-document-owner={file.owner_member_id} className="mt-1 block text-xs font-medium text-slate-600" title={owner ? `@${owner.handle}` : '현재 팀원 목록에 없는 기존 담당자입니다.'}>담당 {owner?.display_name ?? '기존 담당자'}</span>}

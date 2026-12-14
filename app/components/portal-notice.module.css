@@ -1,0 +1,114 @@
+.strip {
+  display: none;
+  flex: 1;
+  min-width: 0;
+  max-width: 470px;
+  margin-inline: 14px;
+  position: relative;
+  container: notices / inline-size;
+}
+@media (min-width: 96rem) {
+  .strip { display: block; }
+}
+
+.trigger {
+  display: flex;
+  align-items: center;
+  gap: 11px;
+  width: 100%;
+  height: 40px;
+  padding: 4px 7px 4px 4px;
+  background: #fff5df;
+  color: #202e3b;
+  border-radius: 10px;
+  cursor: pointer;
+  box-shadow: 0 1px 3px #0a192d2b;
+}
+.label {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  height: 100%;
+  gap: 6px;
+  padding-inline: 10px;
+  border-radius: 7px;
+  background: #ffbd51;
+  color: #472907;
+  font-size: 14px;
+  font-weight: 780;
+}
+.title {
+  flex: 1;
+  min-width: 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  font-weight: 700;
+  text-align: left;
+  font-size: 15px;
+  letter-spacing: -.02em;
+}
+.countdown {
+  flex: none;
+  color: #fff;
+  background: #92401c;
+  border-radius: 7px;
+  padding: 4px 9px;
+  min-width: 44px;
+  text-align: center;
+  font-size: 13px;
+  font-weight: 750;
+  line-height: 18px;
+  font-variant-numeric: tabular-nums;
+}
+.countdown[data-imminent=true] { background: #b5263c; }
+
+.trigger[aria-expanded=true] { background: #fffaf0; }
+.trigger:focus-visible { outline: 3px solid #ffd182; outline-offset: 3px; }
+.panel {
+  position: absolute;
+  left: 0;
+  top: 100%;
+  z-index: 100;
+  width: max(100%, 380px);
+  padding-top: 6px;
+  color: #1e3447;
+  filter: drop-shadow(0 9px 14px #10233930);
+}
+.panel > p {
+  border-radius: 12px 12px 0 0;
+  padding: 10px 15px;
+  font-size: 13px;
+  font-weight: 700;
+  color: #71360e;
+  background: #ffe9bd;
+}
+.list { max-height: min(45dvh, 340px); overflow-y: auto; overscroll-behavior: contain; border-radius: 0 0 12px 12px; background: #fff; }
+.list button {
+  display: flex;
+  width: 100%;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 11px 15px;
+  text-align: left;
+  overflow-wrap: anywhere;
+  font-size: 15px;
+  font-weight: 650;
+  cursor: pointer;
+}
+.list button + button { border-top: 1px solid #d3dde4; }
+.list button:is(:hover,:focus-visible) { background: #fff6e3; outline-offset: -3px; }
+.list small { display: block; margin-top: 3px; font-size: 13px; color: #526677; font-weight: 500; }
+
+@container notices (max-width: 360px) {
+  .trigger { gap: 7px; }
+  .label { gap: 4px; padding-inline: 7px; font-size: 13px; }
+  .title { font-size: 14px; }
+  .countdown { padding-inline: 6px; }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .trigger { transition: background-color 160ms ease; }
+  .label svg { transition: transform 200ms ease; }
+  .trigger[aria-expanded=true] .label svg { transform: rotate(-12deg) scale(1.1); }
+}

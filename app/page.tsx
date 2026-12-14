@@ -11,15 +11,17 @@ import WhiteboardImportModal, { type WhiteboardCorrectionInput, type WhiteboardS
 import CommandPalette from '@/app/components/command-palette';
 import ActivityHistoryModal, { type ActivityLogRow } from '@/app/components/activity-history-modal';
 import DashboardKiosk from '@/app/components/dashboard-kiosk';
+import MonthlyCalendar from '@/app/components/monthly-calendar';
 import MonthlyAbsenceBoard from '@/app/components/monthly-absence-board';
 import QuickScheduleInput from '@/app/components/quick-schedule-input';
 import YearlyDocumentCleanupModal, { type YearlyCleanupCategory, type YearlyCleanupFile, type YearlyDocumentCleanupTarget } from '@/app/components/yearly-document-cleanup-modal';
 import { attachRecurrenceMetadata, createRecurrenceGroupId, isRecurringSchedule, type RecurrenceOccurrenceFields, type RecurrenceScope } from '@/lib/schedule-recurrence';
-import { compareCalendarDaySchedules, getScheduleCategory, scheduleCategoryOrder, scheduleCategoryStyles } from '@/lib/schedule-category';
+import { getScheduleCategory, scheduleCategoryStyles } from '@/lib/schedule-category';
 import { findDuplicateSchedules, getSchedulePeople, scheduleMatchesPerson, type WorkflowSchedule } from '@/lib/schedule-workflow';
 import { useUnreadSchedules } from '@/lib/use-unread-schedules';
 import NewScheduleList from '@/app/components/new-schedule-list';
 import PortalMobileActions from '@/app/components/portal-mobile-actions';
+import PortalNotice from '@/app/components/portal-notice';
 import PortalDesktopActions from '@/app/components/portal-desktop-actions';
 import WeeklySchedulePrint from '@/app/components/weekly-schedule-print';
 import type { DocumentFile, DocumentUpdateValues } from '@/app/components/document-library';
@@ -38,13 +40,12 @@ import useTeamChatNotice from '@/lib/use-team-chat-notice';
 import { createDocumentUploads, createDocumentUploadRunner, getSettledDocumentUploadIds, type UploadItem } from '@/lib/document-upload';
 import { downloadDocumentBlob, getDocumentStoragePath, getNewDocumentReference } from '@/lib/document-access';
 import { useImportantSchedules } from '@/lib/use-important-schedules';
-import { getAbsenceTypeLabel } from '@/lib/dashboard-schedules';
+import { getAbsenceTypeLabel, formatScheduleTime, formatScheduleDateRange, getScheduleEndDate } from '@/lib/dashboard-schedules';
 import { ANNUAL_LEAVE_PRESETS, getHalfDayPart, stripHalfDayPrefix } from '@/lib/annual-leave-part';
 import { getRequiredHolidayYears, mergeHolidayYear, type KoreanHoliday } from '@/lib/korean-holidays';
 import { 
   Trash2,
-  Plus,
-  ChevronLeft, ChevronRight, Clock, CalendarDays, Menu, Siren, Pencil, ScanLine, Copy, ExternalLink, Pin
+  CalendarDays, Menu, Siren, Pencil, Copy, ExternalLink, Pin
 } from 'lucide-react';
 
 type PortalSchedule = NewScheduleInput & Partial<RecurrenceOccurrenceFields> & { id: number; [key: string]: unknown };
@@ -161,10 +162,6 @@ export default function IntegratedPortal() {
   const chatNotice = useTeamChatNotice(isAuthenticated && isChatOpen, team.member ? `member:${team.member.id}` : myId ? `user:${myId}` : '');
   
   const [lastReadChat, setLastReadChat] = useState(() => readSeenId('last_seen_chat_id'));
-
-  // [신규 추가] 공지사항 관련 상태 관리
-  const [noticeIndex, setNoticeIndex] = useState(0);
-  const [isNoticeHovered, setIsNoticeHovered] = useState(false);
 
   const [selectedCategoryId, setSelectedCategoryId] = useState<number | null>(null);
   const [uploading, setUploading] = useState(false);
@@ -346,15 +343,8 @@ export default function IntegratedPortal() {
     return () => window.cancelAnimationFrame(frame);
   }, [latestChat, lastReadChat, viewingChat]);
   const activeNotices = useMemo(() => schedules
-    .filter(s => s.is_notice && (s.end_date && s.end_date >= s.date ? s.end_date : s.date) >= todayStr)
+    .filter(s => s.is_notice && getScheduleEndDate(s) >= todayStr)
     .sort((a, b) => a.date.localeCompare(b.date)), [schedules, todayStr]);
-  const displayedNotice = noticeIndex < activeNotices.length ? noticeIndex : 0;
-  useEffect(() => {
-    if (activeNotices.length <= 1 || isNoticeHovered) return;
-    const interval = setInterval(() => setNoticeIndex(prev => ((prev < activeNotices.length ? prev : 0) + 1) % activeNotices.length), 4000);
-    return () => clearInterval(interval);
-  }, [activeNotices.length, isNoticeHovered]);
-
   useEffect(() => {
     if (isAuthenticated) {
       chatReconciler.reset();
@@ -440,43 +430,6 @@ export default function IntegratedPortal() {
   }, [files, uploadItems, uploadRunner]);
 
   // [신규 추가] 정밀 디데이 계산기 함수
-  const getDDay = (dateStr: string) => {
-    const today = new Date(); today.setHours(0, 0, 0, 0);
-    const target = new Date(dateStr); target.setHours(0, 0, 0, 0);
-    const diffTime = target.getTime() - today.getTime();
-    const diffDays = Math.ceil(diffTime / (1000 * 60 * 60 * 24));
-    if (diffDays === 0) return 'D-Day';
-    return `D-${diffDays}`;
-  };
-
-  const getScheduleDDay = (schedule: PortalSchedule) => {
-    const endDate = schedule.end_date && schedule.end_date >= schedule.date ? schedule.end_date : schedule.date;
-    if (schedule.date <= todayStr && endDate >= todayStr) return schedule.date === todayStr ? 'D-Day' : '진행 중';
-    return getDDay(schedule.date);
-  };
-
-  const formatScheduleTime = (schedule: PortalSchedule) => {
-    if (schedule.start_time && schedule.end_time) return `${schedule.start_time} - ${schedule.end_time}`;
-    if (schedule.start_time) return `${schedule.start_time}부터`;
-    if (schedule.end_time) return `${schedule.end_time}까지`;
-    return '시간 미정';
-  };
-
-  const getScheduleEndDate = (schedule: PortalSchedule) => schedule.end_date && schedule.end_date >= schedule.date ? schedule.end_date : schedule.date;
-
-  const formatScheduleDateRange = (schedule: PortalSchedule) => {
-    const endDate = getScheduleEndDate(schedule);
-    return endDate === schedule.date ? schedule.date : `${schedule.date} ~ ${endDate}`;
-  };
-
-  const formatCalendarScheduleTime = (schedule: PortalSchedule, dateStr: string) => {
-    const endDate = getScheduleEndDate(schedule);
-    if (endDate === schedule.date) return formatScheduleTime(schedule);
-    if (dateStr === schedule.date) return schedule.start_time ? `${schedule.start_time}부터` : '일정 시작';
-    if (dateStr === endDate) return schedule.end_time ? `${schedule.end_time}까지` : '일정 종료';
-    return '기간 일정';
-  };
-
   const effectiveScheduleName = team.member?.display_name ?? myScheduleName;
   const currentPublication = importantSchedules.items.find((entry) => entry.schedule_id === Number(selectedSchedule?.id));
   const canManageOpenSchedule = !currentPublication || isDeviceAdmin || Boolean(team.member && selectedSchedule?.owner_member_id === team.member.id);
@@ -484,20 +437,6 @@ export default function IntegratedPortal() {
     ? (Array.isArray(schedule.attendee_member_ids) && schedule.attendee_member_ids.includes(team.member.id)) || (schedule.owner_member_id ? schedule.owner_member_id === team.member.id : schedule.owner_name === team.member.display_name)
     : scheduleMatchesPerson(schedule, myScheduleName)) : schedules;
   const schedulePeople = [...new Set([...getSchedulePeople(schedules), ...team.members.map((member) => member.display_name)])];
-  const getCalendarSchedulesForDate = (dateStr: string) => visibleSchedules
-    .filter((schedule) => schedule.date <= dateStr && getScheduleEndDate(schedule) >= dateStr)
-    .sort(compareCalendarDaySchedules);
-
-  const formatCalendarDateHeading = (dateStr: string) => {
-    const [year, month, day] = dateStr.split('-').map(Number);
-    return new Intl.DateTimeFormat('ko-KR', {
-      year: 'numeric',
-      month: 'long',
-      day: 'numeric',
-      weekday: 'long',
-    }).format(new Date(year, month - 1, day));
-  };
-
   const getCalendarScheduleTypeLabel = (schedule: (typeof schedules)[number]) => {
     if (getScheduleCategory(schedule) === 'leave') return getAbsenceTypeLabel(schedule);
     return scheduleCategoryStyles[getScheduleCategory(schedule)].label;
@@ -1111,22 +1050,37 @@ export default function IntegratedPortal() {
     importedSchedules: NewScheduleInput[],
     updates: WhiteboardScheduleUpdate[],
     corrections: WhiteboardCorrectionInput[],
+    onPartialSave: (inserted: boolean, updatedIds: number[]) => void,
   ) => {
     await confirmScheduleDuplicates([...importedSchedules, ...updates.map((update) => update.values)], updates.map((update) => update.id));
-    if (importedSchedules.length > 0) {
-      const { error } = await supabase.from('schedules').insert(importedSchedules);
-      if (error) throw new Error(`일정을 등록하지 못했습니다: ${error.message}`);
+    // Inserts are one batch, followed by individual changes. Do not resubmit
+    // a confirmed write when a subsequent request fails.
+    let inserted = false;
+    const updatedIds: number[] = [];
+    try {
+      if (importedSchedules.length > 0) {
+        const { error } = await supabase.from('schedules').insert(importedSchedules);
+        if (error) throw new Error(`일정을 등록하지 못했습니다. ${error.message}`);
+        inserted = true;
+      }
+      for (const update of updates) {
+        const { error } = await supabase.from('schedules').update(update.values).eq('id', update.id);
+        if (error) throw new Error(`기존 일정을 변경하지 못했습니다. ${error.message}`);
+        updatedIds.push(update.id);
+      }
+    } catch (error) {
+      if (inserted || updatedIds.length > 0) onPartialSave(inserted, updatedIds);
+      await fetchSchedules();
+      throw error;
     }
-    for (const update of updates) {
-      const { error } = await supabase.from('schedules').update(update.values).eq('id', update.id);
-      if (error) throw new Error(`기존 일정을 변경하지 못했습니다: ${error.message}`);
-    }
-
     if (corrections.length > 0) {
-      const { error: correctionError } = await supabase.rpc('save_whiteboard_corrections', {
-        p_corrections: corrections,
-      });
-      if (correctionError) console.error('화이트보드 교정 기록을 저장하지 못했습니다:', correctionError.message);
+      try {
+        const { error } = await supabase.rpc('save_whiteboard_corrections', { p_corrections: corrections });
+        if (error) throw error;
+      } catch (error) {
+        // The schedules have already been saved. Feedback is best effort.
+        console.error('화이트보드 교정 기록을 저장하지 못했습니다.', error);
+      }
     }
 
     await fetchSchedules();
@@ -1255,8 +1209,6 @@ export default function IntegratedPortal() {
     kioskWindow.focus();
   };
 
-  const selectedCalendarSchedules = getCalendarSchedulesForDate(selectedCalendarDate);
-  const selectedCalendarHolidayNames = koreanHolidays[selectedCalendarDate] ?? [];
   const notificationControl = team.available ? <PortalNotifications
     items={team.notifications}
     loading={team.notificationLoading}
@@ -1306,39 +1258,9 @@ export default function IntegratedPortal() {
             <span className="hidden sm:inline">공공의료지원과 문서함</span><span className="sm:hidden">NAS</span>
           </h1>
         </div>
-        <div
-          className={`relative mx-4 hidden h-10 max-w-sm flex-1 items-center gap-2 text-sm ${activeNotices.length ? '2xl:flex' : ''}`}
-          onMouseEnter={() => setIsNoticeHovered(true)}
-          onMouseLeave={() => setIsNoticeHovered(false)}
-          onBlur={(event) => { if (!event.currentTarget.contains(event.relatedTarget)) setIsNoticeHovered(false); }}
-          onKeyDown={(event) => { if (event.key === 'Escape') setIsNoticeHovered(false); }}
-        >
-          {activeNotices[displayedNotice] ? (
-            <>
-              <button type="button" onFocus={() => setIsNoticeHovered(true)} onClick={() => openListedSchedule(activeNotices[displayedNotice])}
-                className="flex w-full min-w-0 items-center gap-2 rounded-lg bg-white/10 px-3 py-2 text-left hover:bg-white/15">
-                <span className="shrink-0 text-xs font-bold text-teal-200">공지사항</span>
-                <span className="min-w-0 flex-1 truncate text-slate-100">{formatScheduleTitle(activeNotices[displayedNotice])}</span>
-                <span className="shrink-0 text-xs font-semibold text-teal-200">{getScheduleDDay(activeNotices[displayedNotice])}</span>
-              </button>
-              {isNoticeHovered && (
-                <div className="absolute left-0 top-full z-[100] w-full rounded-xl border border-slate-200 bg-white p-3 text-slate-800 shadow-xl">
-                  <p className="mb-2 text-xs font-semibold text-slate-500">진행 중인 모든 부서 공지 ({activeNotices.length}건)</p>
-                  <div className="max-h-52 space-y-1 overflow-y-auto">
-                    {activeNotices.map((notice) => (
-                      <button key={notice.id} type="button" className="flex w-full items-center gap-2 rounded-lg p-2 text-left hover:bg-teal-50"
-                        onClick={() => { setIsNoticeHovered(false); openListedSchedule(notice); }}>
-                        <span className="min-w-0 flex-1 truncate">{formatScheduleTitle(notice)}</span>
-                        <span className="shrink-0 text-xs text-slate-600">{notice.date}</span>
-                        <span className="shrink-0 text-xs font-bold text-teal-800">{getScheduleDDay(notice)}</span>
-                      </button>
-                    ))}
-                  </div>
-                </div>
-              )}
-            </>
-          ) : null}
-        </div>
+        {activeNotices.length > 0 && (
+          <PortalNotice notices={activeNotices} today={todayStr} titleFor={formatScheduleTitle} onOpen={showScheduleDetail} />
+        )}
         <PortalDesktopActions
           currentView={viewMode}
           onView={setViewMode}
@@ -1387,29 +1309,12 @@ export default function IntegratedPortal() {
         <section
           onDragOver={(event) => { if (event.dataTransfer.types.includes('Files')) event.preventDefault(); }}
           onDrop={(event) => event.preventDefault()}
-          className={`relative flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden ${viewMode === 'dashboard' ? 'bg-[#d9e3ea]' : viewMode === 'files' ? 'bg-[#f5f8fc]' : 'bg-white'}`}
+          className={`relative flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden ${viewMode === 'dashboard' || viewMode === 'calendar' ? 'bg-[#d9e3ea]' : viewMode === 'files' ? 'bg-[#f5f8fc]' : 'bg-white'}`}
         >
-          <div className={`flex w-full min-h-0 min-w-0 flex-1 flex-col overflow-hidden ${viewMode === 'calendar' ? 'mr-auto max-w-[1600px] p-2 sm:p-3 lg:p-4' : viewMode === 'external_calendar' ? 'mx-auto max-w-[1600px] p-0 sm:p-3 lg:p-4' : viewMode === 'dashboard' ? 'mx-auto max-w-[1840px] px-3 pb-3 pt-1 sm:px-5 sm:py-4 xl:px-6 2xl:px-8 [@media(min-width:1280px)_and_(min-height:900px)]:py-6' : 'mx-auto max-w-[1560px] p-3 sm:p-5 lg:px-8 lg:py-6'}`}>
+          <div className={`flex w-full min-h-0 min-w-0 flex-1 flex-col overflow-hidden ${viewMode === 'calendar' ? 'mx-auto max-w-[1840px] p-2 sm:p-3 lg:p-4' : viewMode === 'external_calendar' ? 'mx-auto max-w-[1600px] p-0 sm:p-3 lg:p-4' : viewMode === 'dashboard' ? 'mx-auto max-w-[1840px] px-3 pb-3 pt-1 sm:px-5 sm:py-4 xl:px-6 2xl:px-8 [@media(min-width:1280px)_and_(min-height:900px)]:py-6' : 'mx-auto max-w-[1560px] p-3 sm:p-5 lg:px-8 lg:py-6'}`}>
 
-            {viewMode === 'calendar' && (
-              <div className="mb-2 flex shrink-0 flex-col gap-2 lg:flex-row lg:items-center lg:justify-between lg:gap-5">
-                {scheduleScope}
-                <NewScheduleList
-                  unread={unread}
-                  typeLabel={getCalendarScheduleTypeLabel}
-                  onReadAll={() => markRead(unread.map((item) => item.id))}
-                  onOpen={(item) => {
-                    if (visibleSchedules.includes(item)) {
-                      setCurrentMonth(new Date(`${item.date}T12:00:00`));
-                      setSelectedCalendarDate(item.date);
-                    }
-                    showScheduleDetail(item);
-                  }}
-                />
-              </div>
-            )}
             {scheduleLoadError && <div role="alert" className="mb-2 flex shrink-0 items-center justify-between gap-2 rounded-xl bg-amber-50 p-3 text-xs text-amber-900"><span>{scheduleLoadError}</span><button onClick={() => void fetchSchedules()} className="shrink-0 rounded-lg bg-white px-3 py-2 font-bold">다시 시도</button></div>}
-            <div className={`flex-1 flex flex-col min-h-0 ${viewMode === 'calendar' ? 'overflow-y-auto xl:overflow-hidden' : 'overflow-hidden'}`}>
+            <div className={`flex-1 flex flex-col min-h-0 ${viewMode === 'calendar' ? 'overflow-y-auto' : 'overflow-hidden'}`}>
               
               {viewMode === 'dashboard' ? (
                 <SharedDashboard
@@ -1456,234 +1361,41 @@ export default function IntegratedPortal() {
                 </div>
 
               ) : viewMode === 'calendar' ? (
-                <div className="flex w-full shrink-0 flex-col pb-3 sm:pb-4 lg:pb-5 xl:min-h-0 xl:flex-1">
-                  <div className="mb-2 grid shrink-0 grid-cols-[minmax(0,1fr)_auto] items-end gap-2 sm:mb-3 sm:flex sm:flex-wrap sm:items-center sm:gap-4 md:gap-5">
-                    <div className="min-w-0 sm:flex sm:items-center sm:gap-4">
-                      <div className="min-w-0">
-                      <p className="text-[9px] font-black uppercase tracking-[0.16em] text-blue-600 sm:text-[10px]">일정 공유 달력</p>
-                      <h3 className="mt-0.5 text-lg font-black tracking-tight text-slate-800 sm:text-xl md:text-2xl">{currentMonth.getFullYear()}년 {currentMonth.getMonth() + 1}월</h3>
-                      </div>
-                      <div className="mt-1.5 flex gap-1.5 sm:mt-0 sm:gap-2">
-                        <button type="button" onClick={() => moveCalendarMonth(-1)} aria-label="이전 달" className="rounded-xl bg-slate-100 p-2 transition-colors hover:bg-slate-200 md:p-3"><ChevronLeft size={18}/></button>
-                        <button type="button" onClick={() => moveCalendarMonth(1)} aria-label="다음 달" className="rounded-xl bg-slate-100 p-2 transition-colors hover:bg-slate-200 md:p-3"><ChevronRight size={18}/></button>
-                        <button type="button" onClick={moveCalendarToToday} className="rounded-xl bg-slate-900 px-3 py-2 text-[10px] font-bold text-white shadow-md sm:px-5 sm:text-xs">오늘</button>
-                      </div>
-                    </div>
-                    <div className="flex items-center justify-end gap-1.5 sm:ml-auto sm:gap-2">
-                      <button onClick={() => setIsWeeklyPrintOpen(true)} className="min-h-10 rounded-xl border border-slate-200 bg-white px-3 text-xs font-bold text-slate-700 hover:bg-slate-50">주간 출력</button>
-                      <button onClick={() => setIsWhiteboardImportOpen(true)} className="flex items-center gap-1.5 rounded-xl bg-blue-600 px-2.5 py-2.5 text-[9px] font-black text-white shadow-md transition-colors hover:bg-blue-700 sm:gap-2 sm:px-3 sm:text-[10px] md:px-4 md:text-xs"><ScanLine size={15} /> <span className="hidden sm:inline">화이트보드 가져오기</span><span className="sm:hidden">사진 분석</span></button>
-                    </div>
-                  </div>
-
-                  <div aria-label="일정 분류 색상" className="mb-2 flex shrink-0 flex-wrap items-center gap-x-3 gap-y-1 px-0.5 text-[9px] font-bold text-slate-600 sm:mb-3 sm:text-[10px]">
-                    {scheduleCategoryOrder.map((category) => (
-                      <span key={category} className="inline-flex items-center gap-1.5" title={category === 'internal' ? '부서 내부 협의회·간담회·업무협약식 등' : undefined}>
-                        <span aria-hidden="true" className={`h-2 w-2 rounded-full ${scheduleCategoryStyles[category].dot}`} />{category === 'leave' ? '휴가·조퇴·외출' : scheduleCategoryStyles[category].label}
-                      </span>
-                    ))}
-                  </div>
-
-                  <div className="grid gap-3 xl:min-h-0 xl:flex-1 xl:grid-cols-[minmax(0,1fr)_300px] 2xl:grid-cols-[minmax(0,1fr)_360px]">
-                    <div className="min-w-0 rounded-[16px] xl:overflow-hidden xl:rounded-[28px]">
-                      <div className="flex min-h-[410px] min-w-0 flex-col overflow-hidden rounded-[16px] border border-slate-200 bg-slate-200 shadow-xl sm:min-h-[560px] xl:h-full xl:min-h-0 xl:rounded-[28px]">
-                        <div className="grid shrink-0 grid-cols-7 border-b border-slate-200 bg-slate-50">
-                          {['일', '월', '화', '수', '목', '금', '토'].map((d, index) => (
-                            <div
-                              key={d}
-                              className={`p-1.5 text-center text-[9px] font-black uppercase tracking-widest sm:p-2 sm:text-[10px] md:p-3 md:text-xs ${index === 0 ? 'text-red-500' : index === 6 ? 'text-blue-500' : 'text-slate-800'}`}
-                            >
-                              {d}
-                            </div>
-                          ))}
-                        </div>
-
-                        <div className="grid min-h-0 flex-1 auto-rows-fr grid-cols-7 gap-px bg-slate-200">
-                          {Array.from({length: new Date(currentMonth.getFullYear(), currentMonth.getMonth(), 1).getDay()}).map((_, i) => <div key={`empty-${i}`} className="bg-slate-50/50" />)}
-                          {Array.from({length: new Date(currentMonth.getFullYear(), currentMonth.getMonth() + 1, 0).getDate()}).map((_, i) => {
-                            const day = i + 1;
-                            const dateStr = `${currentMonth.getFullYear()}-${String(currentMonth.getMonth() + 1).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
-                            const daySchedules = getCalendarSchedulesForDate(dateStr);
-                            const newCount = daySchedules.filter((schedule) => unreadIds.has(schedule.id)).length;
-                            const visibleLimit = 3;
-                            const visibleSchedules = daySchedules.slice(0, visibleLimit);
-                            const hiddenScheduleCount = Math.max(0, daySchedules.length - visibleSchedules.length);
-                            const isToday = dateStr === todayStr;
-                            const isSelectedDay = dateStr === selectedCalendarDate;
-                            const holidayNames = koreanHolidays[dateStr] ?? [];
-                            const isHoliday = holidayNames.length > 0;
-                            const weekday = new Date(currentMonth.getFullYear(), currentMonth.getMonth(), day).getDay();
-                            return (
-                              <div
-                                key={day}
-                                role="button"
-                                tabIndex={0}
-                                aria-label={`${currentMonth.getMonth() + 1}월 ${day}일, 일정 ${daySchedules.length}건`}
-                                aria-pressed={isSelectedDay}
-                                aria-describedby={newCount ? `schedule-news-${dateStr}` : undefined}
-                                data-new-day-count={newCount || undefined}
-                                onClick={() => setSelectedCalendarDate(dateStr)}
-                                onKeyDown={(event) => {
-                                  if (event.currentTarget !== event.target || !['Enter', ' '].includes(event.key)) return;
-                                  event.preventDefault();
-                                  setSelectedCalendarDate(dateStr);
-                                }}
-                                onDragOver={(event) => event.preventDefault()}
-                                onDrop={(event) => {
-                                  event.preventDefault();
-                                  setSelectedCalendarDate(dateStr);
-                                  void onDayDrop(dateStr);
-                                }}
-                                className={`group relative flex min-h-0 cursor-pointer flex-col border-b border-r border-slate-100 p-1 outline-none transition-all hover:bg-blue-50/50 focus-visible:z-20 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-blue-500 ${isToday ? 'z-10 bg-blue-50/80 ring-2 ring-inset ring-blue-500' : isSelectedDay ? 'z-[9] bg-sky-50/70 ring-2 ring-inset ring-sky-300' : isHoliday ? 'bg-red-50/25' : 'bg-white'}`}
-                              >
-                                <div className="mb-1 flex shrink-0 items-start justify-between gap-0.5 sm:gap-1">
-                                  <div className="flex min-w-0 items-center gap-0.5 2xl:gap-1">
-                                    <span data-calendar-day-number={dateStr} className={`flex h-5 min-w-5 shrink-0 items-center justify-center rounded-md px-0.5 text-[10px] font-black sm:h-6 sm:min-w-6 sm:rounded-lg sm:px-1 sm:text-xs md:h-7 md:min-w-7 md:text-sm ${isToday ? 'bg-blue-600 text-white shadow-md' : isHoliday ? 'bg-red-50 text-red-600' : weekday === 0 ? 'text-red-500' : weekday === 6 ? 'text-blue-500' : 'text-slate-800'}`}>{day}</span>
-                                    {daySchedules.length > 0 && <span className={`shrink-0 whitespace-nowrap rounded-md px-1 py-0.5 text-[8px] font-black tabular-nums max-sm:absolute max-sm:right-0.5 max-sm:top-1 max-sm:px-0.5 2xl:text-[9px] ${isToday ? 'bg-blue-100 text-blue-700' : 'bg-slate-100 text-slate-500'}`}>
-                                      {daySchedules.length}<span className="hidden 2xl:inline">건</span>
-                                    </span>}
-                                    {newCount > 0 && <span id={`schedule-news-${dateStr}`} title={`새 일정 ${newCount}건`}
-                                      className="shrink-0 whitespace-nowrap rounded-md bg-amber-300 px-1 py-0.5 text-[9px] font-black leading-tight text-amber-950 max-sm:absolute max-sm:left-1 max-sm:top-6">
-                                      새 {newCount}건
-                                    </span>}
-                                    {isToday && !newCount && <span className="hidden shrink-0 whitespace-nowrap rounded-md bg-blue-100 px-1 py-0.5 text-[8px] font-black text-blue-700 sm:inline md:text-[9px]">오늘</span>}
-                                    {isHoliday && <span title={holidayNames.join(', ')} className="hidden truncate text-[8px] font-extrabold text-red-500 lg:block md:text-[9px]">{holidayNames.join(' · ')}</span>}
-                                  </div>
-                                  <button
-                                    type="button"
-                                    onClick={(event) => {
-                                      event.stopPropagation();
-                                      setSelectedCalendarDate(dateStr);
-                                      onAddSchedule(dateStr);
-                                    }}
-                                    aria-label={`${currentMonth.getMonth() + 1}월 ${day}일 일정 추가`}
-                                    className="absolute right-1 top-1 z-20 hidden rounded-md bg-slate-900 p-1 text-white opacity-0 transition-all hover:bg-blue-600 focus-visible:opacity-100 sm:block sm:group-hover:opacity-100"
-                                  >
-                                    <Plus size={10}/>
-                                  </button>
-                                </div>
-
-                                <div className="mt-auto flex min-h-4 flex-wrap items-end gap-0.5 px-0.5 pb-0.5 sm:hidden" aria-hidden="true">
-                                  {daySchedules.slice(0, 3).map((schedule) => {
-                                    const category = getScheduleCategory(schedule);
-                                    return <span key={schedule.id} data-calendar-dot-category={category} className={`h-1.5 w-1.5 rounded-full ${scheduleCategoryStyles[category].dot} ${schedule.is_urgent ? 'ring-1 ring-red-500 ring-offset-1' : ''}`} />;
-                                  })}
-                                  {daySchedules.length > 3 && <span className="ml-0.5 text-[7px] font-black leading-none text-slate-500">+{daySchedules.length - 3}</span>}
-                                </div>
-
-                                <div className="hidden min-h-0 flex-1 space-y-1 overflow-hidden sm:block">
-                                  {visibleSchedules.map((schedule) => {
-                                    const category = getScheduleCategory(schedule);
-                                    const categoryStyle = scheduleCategoryStyles[category];
-                                    const endDate = getScheduleEndDate(schedule);
-                                    const isRange = endDate > schedule.date;
-                                    const weekday = new Date(`${dateStr}T00:00:00`).getDay();
-                                    const segmentStartsHere = dateStr === schedule.date || weekday === 0;
-                                    const segmentEndsHere = dateStr === endDate || weekday === 6;
-                                    const rangeEdges = isRange
-                                      ? `${segmentStartsHere ? 'ml-1 rounded-l-lg border-l' : 'rounded-l-none border-l-0'} ${segmentEndsHere ? 'mr-1 rounded-r-lg border-r' : 'rounded-r-none border-r-0'}`
-                                      : 'mx-1 rounded-lg';
-                                    return (
-                                      <button
-                                        type="button"
-                                        key={schedule.id}
-                                        data-calendar-category={category}
-                                        data-new-schedule={unreadIds.has(schedule.id) || undefined}
-                                        draggable
-                                        title={`${formatCalendarScheduleTime(schedule, dateStr)} · ${formatScheduleTitle(schedule)}`}
-                                        onDragStart={(event) => onScheduleDragStart(event, schedule.id)}
-                                        onClick={(event) => {
-                                          event.stopPropagation();
-                                          setSelectedCalendarDate(dateStr);
-                                        }}
-                                        className={`relative z-[1] grid min-h-6 min-w-0 grid-cols-[minmax(0,1fr)_auto] items-center gap-1 border px-1 py-0.5 text-left font-bold shadow-sm transition-all lg:grid-cols-[auto_minmax(0,1fr)_auto] xl:grid-cols-[minmax(0,1fr)_auto] 2xl:grid-cols-[auto_minmax(0,1fr)_auto] ${rangeEdges} ${categoryStyle.chip} ${schedule.is_urgent ? 'ring-1 ring-red-400' : ''}`}
-                                      >
-                                        <span className={`hidden max-w-[68px] truncate text-[9px] font-black tabular-nums lg:block xl:hidden 2xl:block ${categoryStyle.time}`}>{formatCalendarScheduleTime(schedule, dateStr)}</span>
-                                        <span className={`min-w-0 truncate text-[9px] font-extrabold ${schedule.is_completed ? 'text-slate-500 line-through opacity-60' : ''}`}>
-                                          {unreadIds.has(schedule.id) && <span className="mr-1 rounded bg-amber-300 px-1 py-0.5 text-amber-950">새</span>}
-                                          {formatScheduleTitle(schedule)}
-                                        </span>
-                                        {schedule.is_urgent ? <Siren size={10} className="shrink-0 text-red-500" /> : schedule.is_notice ? <span className="rounded bg-red-500 px-1 text-[7px] font-black text-white">공지</span> : null}
-                                      </button>
-                                    );
-                                  })}
-                                  {hiddenScheduleCount > 0 && (
-                                    <button
-                                      type="button"
-                                      onClick={(event) => {
-                                        event.stopPropagation();
-                                        setSelectedCalendarDate(dateStr);
-                                      }}
-                                      className="mx-1 flex items-center justify-center rounded-md bg-slate-100/90 px-2 py-1 text-[8px] font-black text-slate-500 transition-colors hover:bg-blue-100 hover:text-blue-700 md:text-[9px]"
-                                    >
-                                      +{hiddenScheduleCount}건 더보기
-                                    </button>
-                                  )}
-                                </div>
-                              </div>
-                            );
-                          })}
-                        </div>
-                      </div>
-                    </div>
-
-                    <aside aria-labelledby="selected-calendar-date-heading" aria-live="polite" className="flex min-h-0 max-h-[68dvh] flex-col overflow-hidden rounded-[20px] border border-slate-200 bg-white shadow-xl sm:max-h-[70dvh] xl:h-full xl:max-h-none xl:rounded-[24px]">
-                      <div className="shrink-0 border-b border-slate-100 bg-gradient-to-br from-slate-50 to-white p-3 sm:p-4">
-                        <div className="flex items-start justify-between gap-3">
-                          <div className="min-w-0">
-                            <p className="text-[9px] font-black uppercase tracking-[0.18em] text-blue-600">선택한 날짜</p>
-                            <h4 id="selected-calendar-date-heading" className="mt-1 break-keep text-lg font-black leading-tight text-slate-900 2xl:text-xl">{formatCalendarDateHeading(selectedCalendarDate)}</h4>
-                          </div>
-                          <span className="shrink-0 rounded-xl bg-slate-900 px-2.5 py-1.5 text-[10px] font-black text-white">{selectedCalendarSchedules.length}건</span>
-                        </div>
-                        {selectedCalendarHolidayNames.length > 0 && (
-                          <div className="mt-2 flex flex-wrap gap-1.5">
-                            {selectedCalendarHolidayNames.map((holidayName) => <span key={holidayName} className="rounded-lg bg-red-50 px-2 py-1 text-[9px] font-black text-red-600">{holidayName}</span>)}
-                          </div>
-                        )}
-                        <button type="button" onClick={() => onAddSchedule(selectedCalendarDate)} className="mt-3 flex w-full items-center justify-center gap-1.5 rounded-xl bg-blue-600 px-3 py-2.5 text-xs font-black text-white shadow-sm transition-colors hover:bg-blue-700"><Plus size={14}/> 이 날짜에 일정 추가</button>
-                      </div>
-
-                      <div className="min-h-0 flex-1 touch-pan-y space-y-2.5 overflow-y-auto overscroll-contain p-3 custom-scrollbar [-webkit-overflow-scrolling:touch]">
-                        {selectedCalendarSchedules.length === 0 ? (
-                          <div className="flex h-full min-h-44 flex-col items-center justify-center rounded-2xl border border-dashed border-slate-200 bg-slate-50 px-5 text-center">
-                            <CalendarDays size={30} className="text-slate-300" />
-                            <p className="mt-3 text-sm font-black text-slate-600">등록된 일정이 없습니다.</p>
-                            <p className="mt-1 text-[10px] font-bold text-slate-400">날짜 칸의 + 또는 위 버튼으로 바로 추가할 수 있습니다.</p>
-                          </div>
-                        ) : selectedCalendarSchedules.map((schedule) => {
-                          const isRange = getScheduleEndDate(schedule) > schedule.date;
-                          const category = getScheduleCategory(schedule);
-                          const categoryStyle = scheduleCategoryStyles[category];
-                          return (
-                            <button
-                              type="button"
-                              key={schedule.id}
-                              data-calendar-detail-category={category}
-                              data-new-schedule={unreadIds.has(schedule.id) || undefined}
-                              onClick={() => showScheduleDetail(schedule)}
-                              className={`w-full rounded-2xl border border-l-4 p-3.5 text-left shadow-sm transition-all hover:-translate-y-0.5 hover:shadow-md ${categoryStyle.chip} ${categoryStyle.accent} ${schedule.is_urgent ? 'ring-1 ring-red-400' : ''}`}
-                            >
-                              <div className="flex flex-wrap items-center justify-between gap-2">
-                                <span className={`flex items-center gap-1.5 text-sm font-black tabular-nums ${categoryStyle.time}`}><Clock size={14}/>{formatScheduleTime(schedule)}</span>
-                                <div className="flex flex-wrap justify-end gap-1">
-                                  {unreadIds.has(schedule.id) && <span className="rounded-md bg-amber-300 px-1.5 py-0.5 text-[11px] font-extrabold text-amber-950">새 일정</span>}
-                                  <span className={`rounded-md px-1.5 py-1 text-[8px] font-black ring-1 ring-inset ${categoryStyle.badge}`}>{getCalendarScheduleTypeLabel(schedule)}</span>
-                                  {isRange && <span className="rounded-md bg-white/80 px-1.5 py-1 text-[8px] font-black text-slate-600">기간</span>}
-                                  {schedule.is_notice && <span className="rounded-md bg-red-500 px-1.5 py-1 text-[8px] font-black text-white">공지</span>}
-                                  {schedule.is_urgent && <span className="rounded-md bg-red-100 px-1.5 py-1 text-[8px] font-black text-red-600">긴급</span>}
-                                </div>
-                              </div>
-                              <p className={`mt-2 break-keep text-sm font-extrabold leading-5 text-slate-900 ${schedule.is_completed ? 'text-slate-400 line-through opacity-70' : ''}`}>{formatScheduleTitle(schedule)}</p>
-                              <p className="mt-1.5 text-xs font-medium text-slate-600">{formatScheduleDateRange(schedule)}</p>
-                              {(schedule.owner_name || schedule.location) && <p className="mt-1.5 text-xs font-medium text-slate-700">{[schedule.owner_name && `담당 ${schedule.owner_name}`, schedule.location].filter(Boolean).join(' · ')}</p>}
-                              {!!schedule.linked_file_ids?.length && <p className="mt-1 text-xs font-bold text-blue-700">관련 문서 {schedule.linked_file_ids.length}개</p>}
-                            </button>
-                          );
-                        })}
-                      </div>
-                    </aside>
-                  </div>
-                </div>
+                <MonthlyCalendar
+                  month={currentMonth}
+                  today={todayStr}
+                  selectedDate={selectedCalendarDate}
+                  holidays={koreanHolidays}
+                  schedules={visibleSchedules}
+                  unreadIds={unreadIds}
+                  scope={scheduleScope}
+                  news={unread.length > 0 && (
+                    <NewScheduleList
+                      unread={unread}
+                      typeLabel={getCalendarScheduleTypeLabel}
+                      onReadAll={() => markRead(unread.map((item) => item.id))}
+                      onOpen={(item) => {
+                        if (visibleSchedules.includes(item)) {
+                          setCurrentMonth(new Date(`${item.date}T12:00:00`));
+                          setSelectedCalendarDate(item.date);
+                        }
+                        showScheduleDetail(item);
+                      }}
+                    />
+                  )}
+                  titleFor={formatScheduleTitle}
+                  typeFor={getCalendarScheduleTypeLabel}
+                  onMove={moveCalendarMonth}
+                  onToday={moveCalendarToToday}
+                  onSelect={setSelectedCalendarDate}
+                  onAdd={onAddSchedule}
+                  onDetail={showScheduleDetail}
+                  onPrint={() => setIsWeeklyPrintOpen(true)}
+                  onImport={() => setIsWhiteboardImportOpen(true)}
+                  onDragStart={onScheduleDragStart}
+                  onDragEnd={() => setDraggedScheduleId(null)}
+                  onDrop={onDayDrop}
+                />
 
               ) : (
                 <DocumentWorkspace

@@ -7,16 +7,19 @@ import {
   ArrowUpRight,
   CalendarDays,
   CalendarCheck2,
+  ChartColumnIncreasing,
   FolderSync,
   History,
   LayoutDashboard,
   MessageCircle,
   MonitorPlay,
+  PackageOpen,
   Search,
   ShieldCheck,
   X,
   Zap,
 } from 'lucide-react';
+import styles from './portal-actions.module.css';
 
 type PortalView = 'files' | 'calendar' | 'external_calendar' | 'dashboard';
 
@@ -38,9 +41,7 @@ export interface PortalDesktopActionsProps {
   notificationControl?: ReactNode;
 }
 
-const focusClass = 'focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-teal-200';
-const utilityClass = `flex size-9 shrink-0 items-center justify-center rounded-lg text-slate-200 transition-colors hover:bg-white/10 hover:text-white ${focusClass}`;
-const externalClass = `flex h-9 items-center gap-1 whitespace-nowrap rounded-lg px-2 text-sm font-medium text-slate-200 transition-colors hover:bg-white/10 hover:text-white ${focusClass}`;
+const utilityClass = `flex size-9 shrink-0 items-center justify-center rounded-lg text-slate-200 ${styles.tool}`;
 const adminActionClass = `flex min-h-10 w-full items-center gap-2.5 rounded-lg px-3 py-2 text-left text-sm font-semibold text-slate-700 transition-colors hover:bg-slate-100 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-teal-700`;
 export default function PortalDesktopActions(props: PortalDesktopActionsProps) {
   const adminMenu = useRef<HTMLDetailsElement>(null);
@@ -69,10 +70,6 @@ export default function PortalDesktopActions(props: PortalDesktopActionsProps) {
     if (adminMenu.current) adminMenu.current.open = false;
     action();
   };
-  const navigationClass = (selected: boolean) =>
-    `relative flex h-10 shrink-0 items-center gap-2 whitespace-nowrap rounded-lg px-2.5 text-[15px] font-semibold transition-colors 2xl:px-3 ${focusClass} ${selected
-      ? 'bg-teal-100 text-teal-950'
-      : 'text-slate-50 hover:bg-white/10 hover:text-white'}`;
   const calendarSelected = props.currentView === 'calendar';
   const externalCalendarSelected = props.currentView === 'external_calendar';
 
@@ -85,7 +82,7 @@ export default function PortalDesktopActions(props: PortalDesktopActionsProps) {
           aria-label={externalCalendarSelected ? '홈' : '손)일정확인'}
           aria-pressed={externalCalendarSelected && !props.isChatOpen}
           onClick={() => props.onView(externalCalendarSelected ? 'dashboard' : 'external_calendar')}
-          className={navigationClass(externalCalendarSelected && !props.isChatOpen)}
+          className={`${styles.navItem} ${styles.personal}`}
         >
           {externalCalendarSelected ? <LayoutDashboard size={17} aria-hidden="true" /> : <CalendarCheck2 size={17} aria-hidden="true" />}
           <span>{externalCalendarSelected ? '홈' : '손)일정확인'}</span>
@@ -97,7 +94,7 @@ export default function PortalDesktopActions(props: PortalDesktopActionsProps) {
           aria-describedby={!calendarSelected && props.newScheduleCount ? 'new-schedule-count-desktop' : undefined}
           title={!calendarSelected && props.newScheduleCount ? `새 일정 ${props.newScheduleCount}건 · 달력에서 모아보기` : undefined}
           onClick={() => props.onView(calendarSelected ? 'dashboard' : 'calendar')}
-          className={navigationClass(calendarSelected && !props.isChatOpen)}
+          className={`${styles.navItem} ${styles.calendar}`}
         >
           {calendarSelected ? <LayoutDashboard size={17} aria-hidden="true" /> : <CalendarDays size={17} aria-hidden="true" />}
           <span>{calendarSelected ? '홈' : '일정 공유'}</span>
@@ -108,7 +105,7 @@ export default function PortalDesktopActions(props: PortalDesktopActionsProps) {
           aria-label="정보공유방"
           aria-pressed={props.isChatOpen}
           onClick={props.onChat}
-          className={navigationClass(props.isChatOpen)}
+          className={`${styles.navItem} ${styles.chat}`}
         >
           <MessageCircle size={17} aria-hidden="true" />
           <span>정보공유방</span>
@@ -120,17 +117,18 @@ export default function PortalDesktopActions(props: PortalDesktopActionsProps) {
         </button>
       </nav>
 
-      <nav className="flex items-center gap-0.5 border-x border-white/25 px-3" aria-label="외부 업무 링크">
+      <nav className="flex items-center gap-2" aria-label="외부 업무 링크">
         <a
           href="https://docs.google.com/spreadsheets/d/1yz_fMbsVe0__VJWe6F0ObbrV2jvnRotqi03-mrnnZUc/edit?usp=sharing"
           target="_blank"
           rel="noopener noreferrer"
           aria-label="홍보물품 반출대장 (새 탭)"
           title="홍보물품 반출대장 · 새 탭에서 열기"
-          className={externalClass}
+          className={`${styles.external} ${styles.supplies}`}
         >
+          <PackageOpen size={17} aria-hidden="true" />
           <span>홍보물품 반출대장</span>
-          <ArrowUpRight size={12} className="text-slate-300" aria-hidden="true" />
+          <ArrowUpRight size={14} aria-hidden="true" />
         </a>
         <a
           href="https://docs.google.com/spreadsheets/d/1lDD-otVP5s7h-94deku3hLRF4buztn0lO0MBqzNN17M/edit?usp=sharing"
@@ -138,10 +136,11 @@ export default function PortalDesktopActions(props: PortalDesktopActionsProps) {
           rel="noopener noreferrer"
           aria-label="실적공유 (새 탭)"
           title="실적공유 · 새 탭에서 열기"
-          className={externalClass}
+          className={`${styles.external} ${styles.results}`}
         >
+          <ChartColumnIncreasing size={17} aria-hidden="true" />
           <span>실적공유</span>
-          <ArrowUpRight size={12} className="text-slate-300" aria-hidden="true" />
+          <ArrowUpRight size={14} aria-hidden="true" />
         </a>
       </nav>
 

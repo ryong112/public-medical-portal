@@ -38,6 +38,9 @@ test('Korean search accepts mixed spacing, prefixes, punctuation, normalized Uni
 test('recognize common office formats without misclassifying double extensions', () => {
   for (const [file, label] of [
     ['안건.HWPX', '한글'], ['목록.csv', '엑셀'], ['현황.Xlsm', '엑셀'], ['자료.PDF', 'PDF'],
+    ['확대간부회의.ppt', 'PPT'], ['회의.자료.PpTx', 'PPT'], ['발표.PPTM', 'PPT'],
+    ['발표.pps', 'PPT'], ['발표.PPSX', 'PPT'], ['발표.ppsm', 'PPT'],
+    ['발표.ppt.zip', '기타'], ['결과.pptx.pdf', 'PDF'], ['ppt', '기타'],
     ['방문.heic', '이미지'], ['자료.pdf.zip', '기타'], ['사진', '기타'],
   ]) assert.equal(documentType(file), label);
 });

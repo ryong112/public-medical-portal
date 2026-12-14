@@ -13,8 +13,12 @@ const externalLinks = [
 ];
 const categories = [
   { id: 501, name: '26년 팀회의', order_index: 0 },
-  { id: 502, name: '26년 정책결정회의', order_index: 1 },
-  { id: 503, name: '공유자료', order_index: 2 },
+  { id: 504, name: '26년 팀회의록', order_index: 1 },
+  { id: 502, name: '26년 정책결정회의', order_index: 2 },
+  { id: 505, name: '26년 확대간부회의', order_index: 3 },
+  { id: 506, name: '26년 월례회의', order_index: 4 },
+  { id: 507, name: '공공어린이재활운영단(2주에 한 번)', order_index: 5 },
+  { id: 503, name: '공유자료', order_index: 6 },
 ];
 const event = (id, title, overrides = {}) => ({ id, title, date: '2026-11-13', end_date: null, start_time: '10:00', end_time: '11:00', schedule_type: 'internal', is_notice: false, is_urgent: false, is_todo: false, is_completed: false, owner_name: '김담당', attendee_names: [], location: '회의실', linked_file_ids: [], ...overrides });
 const normalSchedules = [
@@ -32,7 +36,7 @@ const notice = event(10, '11월 부서 운영자료 제출 안내', { date: '202
   const token = `${Buffer.from('{"alg":"HS256","typ":"JWT"}').toString('base64url')}.${Buffer.from(JSON.stringify({ sub: userId, exp: 2100000000, role: 'authenticated' })).toString('base64url')}.local-test-only`;
   const createPage = async (isAdmin, withNotice = false) => {
     const context = await browser.newContext({ viewport: { width: 1600, height: 1000 }, timezoneId: 'Asia/Seoul', serviceWorkers: 'block' });
-    const state = { withNotice };
+    const state = { withNotice, notices: [notice] };
     await context.route('**/*', async (route) => {
       const request = route.request(), url = new URL(request.url());
       const reply = (body, status = 200) => route.fulfill({ status, contentType: 'application/json', body: JSON.stringify(body) });
@@ -52,7 +56,7 @@ const notice = event(10, '11월 부서 운영자료 제출 안내', { date: '202
           return reply({ message: 'Read-only header QA blocks all mutation requests' }, 403);
         }
         if (url.pathname.endsWith('/categories')) return reply(categories);
-        if (url.pathname.endsWith('/schedules')) return reply(state.withNotice ? [...normalSchedules, notice] : normalSchedules);
+        if (url.pathname.endsWith('/schedules')) return reply(state.withNotice ? [...normalSchedules, ...state.notices] : normalSchedules);
         if (url.pathname.endsWith('/files')) return reply([{ id: 1, name: '11월 팀회의 자료.pdf', category: '26년 팀회의', size: 1234, created_at: '2026-11-12T01:00:00Z', url: 'https://portal-test.invalid/header-fixture.pdf' }]);
         if (url.pathname.endsWith('/messages')) return reply([{ id: 1, content: '운영자료 확인 부탁드립니다.', sender_id: 'fixture-sender', created_at: '2026-11-13T00:30:00Z' }]);
         return reply([]);
@@ -129,6 +133,24 @@ const notice = event(10, '11월 부서 운영자료 제출 안내', { date: '202
     }
     checks.push('1280/1366/1600/1920 desktop groups fit; exact external URLs, new-tab safety and outbound indicators remain visible');
 
+    const meetingCues = await Promise.all(categories.slice(0, 6).map(({ name }) =>
+      page.getByRole('button', { name: '📁 ' + name, exact: true }).locator('svg').first().evaluate(icon =>
+        ({ glyph: icon.getAttribute('class'), color: getComputedStyle(icon).color }))));
+    assert.equal(new Set(meetingCues.map(cue => cue.glyph)).size, 6);
+    assert.equal(new Set(meetingCues.map(cue => cue.color)).size, 6);
+    const links = desktop().getByRole('link');
+    const fills = await links.evaluateAll(nodes => nodes.map(node => getComputedStyle(node).backgroundColor));
+    assert.equal(new Set(fills).size, 2, 'external destinations have different backgrounds');
+    const arrow = links.first().locator('svg.lucide-arrow-up-right');
+    await page.emulateMedia({ reducedMotion: 'no-preference' });
+    await links.first().hover();
+    await arrow.evaluate(node => Promise.all(node.getAnimations().map(animation => animation.finished)));
+    assert.notEqual(await arrow.evaluate(node => getComputedStyle(node).transform), 'none');
+    await page.emulateMedia({ reducedMotion: 'reduce' });
+    assert.equal(await arrow.evaluate(node => getComputedStyle(node).transform), 'none');
+    await page.mouse.move(1, 1);
+    await page.emulateMedia({ reducedMotion: 'no-preference' });
+
     assert.equal(await internal().locator('[aria-pressed="true"]').count(), 0);
     assert.equal(await internal().getByText('새 일정 있음', { exact: true }).count(), 1);
     assert.equal(await internal().getByText('읽지 않은 메시지 있음', { exact: true }).count(), 1);
@@ -200,13 +222,50 @@ const notice = event(10, '11월 부서 운영자료 제출 안내', { date: '202
       await fitHeader(page, width, `admin-${width}-notice`);
       if (width >= 1536) {
         assert.ok(await header().getByText(notice.title, { exact: false }).isVisible(), `${width}: real notice content is visible`);
+        await header().getByText('D-3', { exact: true }).waitFor();
         await capture(page, `${width}-notice`);
+        if (width === 1920) await header().screenshot({ path: path.join(os.tmpdir(), 'nas-notice-header.png'), animations: 'disabled' });
       }
     }
     await header().getByText(notice.title, { exact: false }).hover();
     await header().getByText('진행 중인 모든 부서 공지 (1건)', { exact: true }).waitFor();
     await page.mouse.move(1, 1);
     checks.push('Empty notice strip is hidden; populated notice and hover list remain available without overlap');
+
+    const longTitle = '공공어린이재활운영단 정기회의 및 유관기관 협력 사업 운영계획 검토를 위한 사전 자료 제출 안내';
+    admin.state.notices = [
+      { ...notice, id: 11, date: '2026-11-12', end_date: '2026-11-14', title: longTitle },
+      { ...notice, id: 12, date: '2026-11-13', title: '부서 업무 협의회' },
+      { ...notice, id: 13, date: '2026-11-14', title: '내년도 사업계획 검토' },
+      notice,
+    ];
+    await page.reload();
+    const strip = header().getByRole('button', { name: /공지사항/ });
+    await strip.waitFor();
+    await page.mouse.move(1, 1);
+    await fitHeader(page, 1536, 'long-notice');
+    await strip.focus();
+    const expanded = header().getByText('진행 중인 모든 부서 공지 (4건)', { exact: true });
+    await expanded.waitFor();
+    const panel = expanded.locator('..');
+    const wrapped = panel.getByText(longTitle, { exact: false });
+    assert.ok(await wrapped.evaluate(node => node.scrollWidth <= node.clientWidth + 1 && getComputedStyle(node).whiteSpace !== 'nowrap'));
+    for (const label of ['D-Day', 'D-1', '진행 중', 'D-3']) {
+      const badge = panel.getByText(label, { exact: true });
+      await badge.waitFor();
+      assert.equal(await badge.getAttribute('data-imminent'), String(['D-Day', 'D-1'].includes(label)));
+    }
+    await page.screenshot({ path: path.join(os.tmpdir(), 'nas-notice-open.png'), clip: { x: 0, y: 0, width: 1536, height: 445 }, animations: 'disabled' });
+    await page.keyboard.press('Tab');
+    await page.keyboard.press('Escape');
+    await expanded.waitFor({ state: 'hidden' });
+    assert.ok(await strip.evaluate(button => button === document.activeElement));
+    await strip.hover();
+    await panel.getByText('부서 업무 협의회', { exact: false }).click();
+    const noticeDetail = page.getByRole('dialog', { name: '일정 상세', exact: true });
+    await noticeDetail.getByText('부서 업무 협의회', { exact: false }).waitFor();
+    await noticeDetail.getByRole('button', { name: '닫기', exact: true }).click();
+    checks.push('Long titles wrap in notice list, D-Day and D-1 stand out, keyboard and detail navigation work');
 
     const regular = await createPage(false);
     page = regular.page;
@@ -221,7 +280,7 @@ const notice = event(10, '11월 부서 운영자료 제출 안내', { date: '202
     const more = header().locator('summary[aria-label="더보기 메뉴"]');
     await more.click();
     const mobileMenu = more.locator('..');
-    for (const [name, href] of externalLinks) assert.equal(await mobileMenu.getByRole('link', { name: `${name} ↗`, exact: true }).getAttribute('href'), href);
+    for (const [name, href] of externalLinks) assert.equal(await mobileMenu.getByRole('link', { name: `${name} (새 탭)`, exact: true }).getAttribute('href'), href);
     assert.equal(await mobileMenu.getByRole('button', { name: '변경 이력', exact: true }).count(), 0);
     await page.keyboard.press('Escape');
     await capture(page, '390-mobile');

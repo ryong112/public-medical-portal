@@ -16,7 +16,7 @@ export function folderDocuments<T extends { category?: string | null }>(files: T
   return name === '전체' ? files : files.filter((file) => file.category === name);
 }
 
-export const documentTypes = ['전체', '한글', 'PDF', '엑셀', '이미지', '기타'] as const;
+export const documentTypes = ['전체', '한글', 'PDF', '엑셀', 'PPT', '이미지', '기타'] as const;
 export type DocumentType = typeof documentTypes[number];
 export type DocumentOrder = 'recent' | 'old' | 'name' | 'size';
 
@@ -26,6 +26,8 @@ export function documentType(name: string): Exclude<DocumentType, '전체'> {
     case 'hwp': case 'hwpx': return '한글';
     case 'pdf': return 'PDF';
     case 'xls': case 'xlsx': case 'xlsm': case 'csv': return '엑셀';
+    case 'ppt': case 'pptx': case 'pptm':
+    case 'pps': case 'ppsx': case 'ppsm': return 'PPT';
     case 'png': case 'jpg': case 'jpeg': case 'webp': case 'gif': case 'heic': case 'bmp': return '이미지';
     default: return '기타';
   }

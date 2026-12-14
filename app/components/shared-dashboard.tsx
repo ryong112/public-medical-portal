@@ -144,7 +144,7 @@ function SchedulePages({ items, label, listKey, today, showDate = false, showPro
           {schedule.is_todo && <button type="button" aria-label={`${schedule.title} ${schedule.is_completed ? '완료 취소' : '완료 처리'}`} aria-pressed={Boolean(schedule.is_completed)} className={`${styles.completeButton} ${schedule.is_completed ? styles.checked : ''}`} onClick={() => onComplete(schedule)}><Check size={17} /></button>}
           <button type="button" onClick={() => onOpen(schedule)} aria-label={[proximity, tone.label, schedule.title, time, details].filter(Boolean).join(' · ')} title={[proximity, schedule.title, time, details].filter(Boolean).join(' · ')} className={styles.scheduleButton}>
             {listKey !== 'detail' && <span className={styles.eventTime}>
-              <i className={tone.dot} aria-hidden="true" />
+              <i data-schedule-dot className={tone.dot} aria-hidden="true" />
               <strong>{start || end || '미정'}</strong>
               {end && <span>{start ? end : '까지'}</span>}
             </span>}
@@ -230,11 +230,19 @@ function UpcomingAbsences({ items, today, members, paused, onOpen }: { items: Sc
     const dates = absenceDates(schedule);
     const person = getAbsencePeople(schedule, members).join(', ');
     const type = getAbsenceTypeLabel(schedule);
-    const time = schedule.start_time ? ` · ${schedule.start_time.slice(0, 5)}` : '';
+    const time = schedule.start_time?.slice(0, 5);
+    const day = scheduleOccursOn(schedule, today) ? `오늘 · ${dates}` : dates;
+    const description = [person, type, day, time].filter(Boolean).join(' · ');
     return <div key={schedule.id} className={styles.previewRow} data-schedule-category="leave">
-      <button type="button" data-preview-schedule-id={schedule.id} className={styles.previewButton} onClick={() => onOpen(schedule)} title={`${dates} · ${person} · ${type}${time}`}>
-        <span className={styles.previewTitle}><span>{person}</span></span>
-        <span className={styles.previewMetadata}>{scheduleOccursOn(schedule, today) ? '오늘 · ' : ''}{dates} · {type}{time}</span>
+      <button type="button" data-preview-schedule-id={schedule.id} className={styles.previewButton} onClick={() => onOpen(schedule)} title={description} aria-label={description}>
+        <span className={styles.previewTitle}>
+          <span className={styles.absenceName}>{person}</span>
+          <span className={styles.absenceType} data-type={type}>{type}</span>
+        </span>
+        <span className={`${styles.previewMetadata} ${styles.absenceWhen}`}>
+          <span className={styles.absenceDate}>{day}</span>
+          {time && <time>{time}</time>}
+        </span>
       </button>
     </div>;
   }} />;
