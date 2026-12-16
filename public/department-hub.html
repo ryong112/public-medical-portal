@@ -572,6 +572,19 @@ body[data-team=ict] .tile8 h2,.plans11 b{overflow-wrap:anywhere}
 .criteria summary{cursor:pointer;width:max-content;font-weight:650;padding:3px 0}
 .printCriteria{display:none}
 @media print{.printCriteria{display:block}.criteria{display:none}}
+button.yrReset{color:#a83240;border-color:#edc4ca;background:#fff}
+button.yrReset:hover{background:#fff4f4;border-color:#d97c82}
+#yrPanel{display:grid;gap:14px;line-height:1.6;font-size:14px}
+#yrPanel [hidden]{display:none}
+#yrPanel label{font-weight:650}
+#yrPanel input,#yrPanel select{min-width:0;width:100%;font-size:15px}
+#yrPanel #yrScope{margin-top:-9px}
+#yrPanel .yrWarning{padding:12px 14px;border-radius:10px;background:#fff1ee;color:#8e312b;word-break:keep-all}
+#yrPanel .yrError,#yrPanel strong{color:#ad2531}
+#yrPanel #yrText{margin-top:6px}
+#yrPanel .yrActions{justify-content:flex-end}
+#yrPanel button.yrDanger{border-color:#b72935;background:#b72935;color:#fff}
+#yrPanel button.yrDanger:disabled{background:#efe8e9;border-color:#efe8e9;color:#795c61;opacity:1}
 </style>
 </head><body>
 <div id="shell">
@@ -600,7 +613,8 @@ const default8=location.hash.slice(1).split('-');
 let team8=Object.hasOwn(deptNames8,default8[1])?default8[1]:'public';
 const demo7=local&&default8[0]==='demo';
 const baseYearBeta=Math.max(2027,Number(new Intl.DateTimeFormat('en-US',{year:'numeric',timeZone:'Asia/Seoul'}).format(new Date())));
-const betaYears=Array.from({length:baseYearBeta-2025},(_,i)=>[2027+i,(2027+i)+'년']);
+const firstYearBeta=2026;
+const betaYears=Array.from({length:Math.min(baseYearBeta+1,2100)-firstYearBeta+1},(_,i)=>[firstYearBeta+i,(firstYearBeta+i)+'년']);
 const requestedBeta=Number(new URL(location.href).searchParams.get('year'));
 const year7=betaYears.some(([yr])=>yr===requestedBeta)?requestedBeta:baseYearBeta,catalog8={"child":[{"name":"학교적응지원"},{"name":"SST"},{"name":"그룹놀이치료"},{"name":"보조기기연계"},{"name":"사례관리"},{"name":"부모자조모임"},{"name":"부모교육"},{"name":"축구교실"},{"name":"생존수영교실"},{"name":"보육교사교육"},{"name":"어린이날 행사"},{"name":"크리스마스행사"}],"ict":[{"name":"고성","group":"고성"},{"name":"정선","group":"정선"},{"name":"남면","group":"정선"},{"name":"철원","group":"철원"},{"name":"갑천","group":"횡성"},{"name":"강림","group":"횡성"},{"name":"공근","group":"횡성"},{"name":"둔내","group":"횡성"},{"name":"서원","group":"횡성"},{"name":"우천","group":"횡성"},{"name":"청일","group":"횡성"},{"name":"횡성","group":"횡성"},{"name":"안흥","group":"횡성"}]},seed8=demo7?null:null;
 let starter=seed8?.[team8]||null;
@@ -1280,14 +1294,14 @@ function askRehab(question,ctx){return rehabilitationIntentEngine(question,ctx);
   function verify(data,team) {
     return record(data) && typeof data.admin==='boolean' &&
       Number.isSafeInteger(data.version) && (data.version===0 ? data.state===null :
-      data.version>0 && data.unchanged===true && data.state===null || data.version>0 && record(data.state) && matching(data.state.plan,team) && record(data.state.values));
+      data.version>0 && data.state===null || data.version>0 && record(data.state) && matching(data.state.plan,team) && record(data.state.values));
   }
   function settle(id, result, error) {
     const entry = pending.get(id);
     if (!entry) return;
     pending.delete(id);
     clearTimeout(entry.timer);
-    if (current()!==entry.team) error='TEAM_CHANGED';
+    if (current()!==entry.owner) error='TEAM_CHANGED';
     if (error) entry.reject(reason(error)); else entry.resolve(result);
   }
   window.addEventListener('message', event => {
@@ -1298,21 +1312,23 @@ function askRehab(question,ctx){return rehabilitationIntentEngine(question,ctx);
     if (error || !verify(result,team)) settle(id, null, typeof error==='string' && error || 'UNAVAILABLE');
     else settle(id, result);
   });
-  function request(verb, data) {
+  function request(verb, data, team=current()) {
     return new Promise((resolve,reject)=>{
       if (!/^https?:$/.test(location.protocol) || window===parent || window.top!==parent ||
         location.pathname!=='/department-hub.html') return reject(reason('UNAVAILABLE'));
-      const team=current();
-      if (!team || (verb==='save' && !matching(data.plan,team))) return reject(reason('INVALID'));
+      const owner=current();
+      if (!owner || !allowed(team) || (team!==owner && verb!=='read') || (verb==='save' && !matching(data.plan,team))) return reject(reason('INVALID'));
       const id=Array.from(crypto.getRandomValues(new Uint8Array(16)), x=>x.toString(16).padStart(2,'0')).join('');
       const timer=setTimeout(()=>settle(id,null,'TIMEOUT'),18000);
-      pending.set(id,{resolve,reject,timer,team});
+      pending.set(id,{resolve,reject,timer,team,owner});
       try { parent.postMessage({type:channel,id,verb,data,team,year:year7},location.origin); }
       catch { settle(id,null,'UNAVAILABLE'); }
     });
   }
   window.hubStore=Object.freeze({
     read: async (known=-1) => request('read',{known}),
+    forBackup: team => request('read',{known:-1},team),
+    resetYear: input => request('resetYear',input),
     save: async (input) => {
       if (!record(input)||!Number.isSafeInteger(input.version)||input.version<0||
         !record(input.plan)||!record(input.values)) throw reason('INVALID');
@@ -2353,6 +2369,11 @@ function validated(state){
 function accept6(result){
 
  const state=result.state?validated(result.state):null;
+ if(!state && data6){
+  data6=pending=staged=goods=ent7=planEditor7=null;
+  notesByFilter={};tray=[];resetSpecial8();configure8();
+  if(!$('modal').open)$('modalBody').textContent='';
+ }
  if(state&&data6&&result.version!==version6&&JSON.stringify(data6.plan)!==JSON.stringify(state.plan)){tray=[];query6.ids=null}
  data6=state;if(data6&&ict8())syncAreas11();
  if(data6&&team8==='public'&&data6.plan.programs){
@@ -3216,23 +3237,115 @@ function forget7(){
  notesByFilter={};$('modalBody').textContent='';$('modal').close();ready=false;unavailable=true;tray=[];screen='data';
  render6();
 }
+function resetYearPanel(){
+ if(!admin||local||!ready||loading||dirty||unavailable||screen!=='data')return;
+ const team=team8,turn=turn8,dlg=$('modal'),teamList=Object.keys(deptNames8);
+ modal(year7+'년 자료 초기화',
+  '<div id="yrPanel"><label for="yrScope">초기화 범위</label>'+
+  select6('yrScope',[[team,deptNames8[team]+'만'],['all','세 사업 전체']],team,'초기화 범위')+
+  '<div id="yrStatus" role="status"></div>'+
+  '<div class="yrWarning">선택 범위의 연간 계획·목표, 월별 실적과 지역 설정이 삭제됩니다.</div>'+
+  '<button id="yrBackup" type="button" class="soft" disabled>'+icon6('down')+'복원용 백업 내려받기</button>'+
+  '<div id="yrGate" hidden><label for="yrText">백업 파일을 확인한 뒤 <strong id="yrWords"></strong>를 입력하세요.</label>'+
+  '<input type="text" id="yrText" autocomplete="off" spellcheck="false"></div>'+
+  '<div class="row yrActions"><button type="button" data-run="close">취소</button>'+
+  '<button id="yrApply" type="button" class="yrDanger" disabled>초기화</button></div></div>');
+ const panel=$('yrPanel'),scope=$('yrScope'),status=$('yrStatus'),backup=$('yrBackup'),apply=$('yrApply'),gate=$('yrGate'),field=$('yrText');
+ let run=0,preview=null,confirmed=null;
+ const isCurrent=()=>turn===turn8&&team===team8&&admin&&ready&&!unavailable&&dlg.open&&panel.isConnected;
+ const cancel=e=>{if(loading)e.preventDefault()};
+ dlg.addEventListener('cancel',cancel);
+ dlg.addEventListener('close',()=>{
+  dlg.removeEventListener('cancel',cancel);run++;preview=confirmed=null;
+  if(panel.isConnected)panel.remove();
+ },{once:true});
+ const disable=()=>{
+  preview=confirmed=null;field.value='';gate.hidden=true;apply.disabled=backup.disabled=true;
+ };
+ const showError=text=>{disable();status.className='yrError';status.textContent=text};
+ async function prepare(){
+  disable();
+  const id=++run,all=scope.value==='all',keys=all?teamList:[team];
+  const phrase=year7+(all?' 전체 초기화':' 초기화');
+  apply.textContent=all?year7+'년 전체 초기화':year7+'년 초기화';
+  status.className='';status.textContent='자료 확인 중…';
+  try{
+   const results=await Promise.all(keys.map(key=>window.hubStore.forBackup(key)));
+   if(id!==run||!isCurrent())return;
+   const states={},versions={},labels=[];
+   for(const [i,key] of keys.entries()){
+    const row=results[i];
+    if(!row.admin)return showError('관리자 권한을 확인하세요.');
+    versions[key]=row.version;
+    if(row.state)states[key]=row.state;
+    labels.push(deptNames8[key]+(row.state?'':' (자료 없음)'));
+   }
+   if(versions[team]!==version6)return showError('변경된 자료가 있습니다. 닫고 다시 조회하세요.');
+   if(!Object.keys(states).length)return showError('초기화할 자료가 없습니다.');
+   status.textContent=labels.join(' · ');
+   preview={all,states,versions,phrase};backup.disabled=false;
+  }catch(e){if(id===run&&isCurrent())showError(e.message)}
+ }
+ scope.onchange=prepare;
+ backup.onclick=()=>{
+  if(!isCurrent()||loading||!preview)return;
+  const obj=preview.all?{format:'rehab-annual-v1',year:year7,teams:preview.states}:
+    {format:'rehab-'+year7+'-v8-'+team,state:preview.states[team]};
+  const filename=year7+'_'+(preview.all?'세사업전체':deptNames8[team])+'_초기화전_백업_'+dateKey()+'_'+Date.now()+'.json';
+  download6(filename,JSON.stringify(obj),'application/json');
+  confirmed=preview;gate.hidden=false;$('yrWords').textContent=confirmed.phrase;
+  field.value='';apply.disabled=true;field.focus();
+ };
+ field.oninput=()=>{apply.disabled=!confirmed||confirmed!==preview||field.value.trim()!==confirmed.phrase};
+ apply.onclick=async()=>{
+  if(!isCurrent()||loading||!confirmed||confirmed!==preview||field.value.trim()!==confirmed.phrase||
+    confirmed.all!==(scope.value==='all')||confirmed.versions[team]!==version6)return;
+  const {all,versions,phrase}=confirmed;
+  loading=true;scope.disabled=backup.disabled=apply.disabled=field.disabled=true;
+  status.textContent='초기화 중…';
+  let completed=false;
+  try{
+   const result=await window.hubStore.resetYear({all,versions,phrase});
+   if(!isCurrent()||result.state!==null||!result.admin)throw Error('초기화 결과를 다시 조회하세요.');
+   accept6(result);completed=true;
+  }catch(e){
+   if(!isCurrent())return;
+   if(e.code==='PERMISSION'){forget7();render6();problem('관리자 권한을 확인하세요.');return}
+   showError(e.code==='CONFLICT'?'백업 후 자료가 변경돼 초기화를 중단했습니다. 다시 조회한 뒤 새로 백업하세요.':
+    '처리 결과를 확인할 수 없습니다. 닫고 다시 조회하세요.');
+  }finally{loading=false}
+  if(completed){
+   dlg.close();screen='data';render6();
+   message(year7+'년 '+(all?'세 사업 전체':deptNames8[team])+' 초기화 완료');
+  }
+ };
+ prepare();
+}
+
 function dataView(){
  const title=title6('자료 관리','',btn('refresh','다시 조회','refresh'));
  if(unavailable||!ready)return title+notice('저장소 연결을 확인한 뒤 다시 조회하세요.');
  const stats=!data6?'계획서 미등록':team8==='public'?'사업 '+base7().length+'개 · 성과지표 '+(items().length-base7().length)+'개':
   ict8()?'세부 지역 '+rows8().length+'개':'사업 '+rows8().length+'개';
  const actions=(data6?btn('backup7','백업 내려받기','down','primary'):tab('plan','사업계획·목표','plan','primary'))+
-  (admin?btn('restore7','백업 복원','up','','title="동일 사업·연도의 백업 파일"'):'');
+  (admin?btn('restore7','백업 복원','up','','title="동일 사업·연도의 백업 파일"'):'')+
+  (admin&&!local?btn('resetYear',year7+'년 초기화','','yrReset','aria-haspopup="dialog"'):'');
  return title+'<section class="card section row between"><div><h2>'+year7+'년 '+deptNames8[team8]+'</h2><small>'+stats+'</small></div><div class="row">'+actions+'</div></section>';
 }
 async function restore7(file){
  if(!file||!admin||demo7||loading)return;
  try{
   if(file.size>1000000)throw Error('백업 파일 크기를 확인하세요.');
-  const obj=JSON.parse(await file.text());
+  const team=team8,turn=turn8;
+  let obj=JSON.parse(await file.text());
+  if(turn!==turn8||team!==team8||loading||!admin||!ready||screen!=='data')return;
+  if(obj?.format==='rehab-annual-v1'){
+   if(obj.year!==year7||!obj.teams?.[team])throw Error('선택한 연도와 사업의 백업이 없습니다.');
+   obj={format:'rehab-'+year7+'-v8-'+team,state:obj.teams[team]};
+  }
   if(obj.format!=='rehab-'+year7+'-v8-'+team8&&!(team8==='public'&&obj.format==='rehab-2027-v7')||obj.state?.plan?.year!==year7)throw Error('선택한 사업의 '+year7+'년 백업 파일만 복원할 수 있습니다.');
   const next=validated(obj.state);
-  if(!confirm('백업의 '+Object.values(next.values).flat(2).filter(numeric).length+'개 숫자와 사업 목표로 현재 자료 전체를 교체합니다. 기존 자료가 변경됩니다. 복원하시겠습니까?'))return;
+  if(!confirm(year7+'년 '+deptNames8[team]+'의 계획과 실적을 백업 파일로 교체하시겠습니까? 다른 사업은 유지됩니다.'))return;
   if(data6)backup7();
   if(await saveState(next,'백업을 복원했습니다.')){setQuery6(team8==='public'?{}:{metric:'both'},true);go6('home',true)}
  }catch(e){problem(e.message)}
@@ -4252,12 +4365,13 @@ function changeBetaYear(el){
  el.value=String(year7);
  if(value===year7||!betaYears.some(([yr])=>yr===value)||!canLeave())return;
  dirty=false;
- location.replace('/department-hub.html?year='+value+'#'+value+'-'+team8);
+ location.replace('/department-hub.html?year='+value+'#'+value+'-'+team8+(screen==='data'?'-data':''));
 }
 
 ;
 async function run6(b){
  const {run:k,view,opt,key:id,index}=b.dataset;
+ if(k==='resetYear')return resetYearPanel();
  if(k==='annualBeta')return annualBeta();
  if(k==='regions11')return regionDialog11();
  if(k==='team8')return switchTeam8(opt);
@@ -4379,6 +4493,7 @@ document.addEventListener('keydown',e=>{if(e.target.id==='srcQuestion'&&e.key===
 window.addEventListener('beforeunload',e=>{if(dirty){e.preventDefault();e.returnValue=''}});
 const check6=()=>{if(!local&&ready&&!dirty&&!loading&&!document.hidden&&!$('modal').open&&!document.activeElement?.matches('input,select,textarea'))readSite(true)};
 window.addEventListener('focus',check6);setInterval(check6,120000);
+if(default8[2]==='data')screen='data';
 configure8();readSite();
 
 </script></body></html>

@@ -17,22 +17,28 @@ function allowClose(frame: HTMLIFrameElement | null) {
 async function dispatchMetrics(message: Record<string, unknown>, send: (error: string | null, result?: unknown) => void) {
   try {
     const year = message.year;
-    if (typeof year !== 'number' || !Number.isInteger(year) || year < 2027 || year > 2100) return send('INVALID');
+    if (typeof year !== 'number' || !Number.isInteger(year) || year < 2026 || year > 2100) return send('INVALID');
     const input = message.data;
     const known = isObject(input) && typeof input.known === 'number' && Number.isSafeInteger(input.known) ? input.known : -1;
     const query = { p_year: year, p_known: known };
     const team = message.team;
     if (team !== 'public' && team !== 'child' && team !== 'ict') return send('INVALID');
     const read = message.verb === 'read';
-    if (!read && (message.verb !== 'save' || !isObject(input) ||
+    const reset = message.verb === 'resetYear' && isObject(input) && typeof input.all === 'boolean' &&
+      isObject(input.versions) && typeof input.phrase === 'string' && input.phrase.length < 40
+      ? { p_year: year, p_team: team, p_all: input.all, p_versions: input.versions, p_confirmation: input.phrase }
+      : null;
+    if (!read && !reset && (message.verb !== 'save' || !isObject(input) ||
       typeof input.version !== 'number' || !Number.isSafeInteger(input.version) || input.version < 0 ||
       !isObject(input.plan) || input.plan.year !== year || !isObject(input.values) ||
       (team === 'public' ? input.plan.v !== 2 || 'team' in input.plan : input.plan.team !== team))) return send('INVALID');
     // Keep the existing browser session inside Supabase's client. Never relay a token to the iframe.
-    const params = !read && isObject(input)
+    const params = !read && !reset && isObject(input)
       ? { p_year: year, p_version: input.version, p_plan: input.plan, p_values: input.values }
       : null;
-    const { data, error } = team === 'public'
+    const { data, error } = reset
+      ? await supabase.rpc('reset_metrics_beta', reset)
+      : team === 'public'
       ? (params
         ? await supabase.rpc('save_rehab_metrics_beta', params)
         : await supabase.rpc('read_rehab_metrics_beta', query))
