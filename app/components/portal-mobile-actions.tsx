@@ -5,6 +5,7 @@ import { ScheduleCount } from './new-schedule-list';
 import { useEffect, useRef, type ReactNode } from 'react';
 import { ArrowUpRight, CalendarDays, ChartColumnIncreasing, FolderOpen, MoreHorizontal, PackageOpen } from 'lucide-react';
 import styles from './portal-actions.module.css';
+import DepartmentHub from './department-hub';
 
 type View = 'files' | 'calendar' | 'external_calendar' | 'dashboard';
 interface Props {
@@ -29,7 +30,7 @@ export default function PortalMobileActions(props: Props) {
     const outside = (event: PointerEvent) => {
       if (menu.current && !menu.current.contains(event.target as Node)) menu.current.open = false;
     };
-    const escape = (event: KeyboardEvent) => { if (event.key === 'Escape' && menu.current?.open) { menu.current.open = false; menu.current.querySelector('summary')?.focus(); } };
+    const escape = (event: KeyboardEvent) => { if (event.key === 'Escape' && menu.current?.open && !menu.current.querySelector('dialog[open]')) { menu.current.open = false; menu.current.querySelector('summary')?.focus(); } };
     document.addEventListener('pointerdown', outside);
     document.addEventListener('keydown', escape);
     return () => { document.removeEventListener('pointerdown', outside); document.removeEventListener('keydown', escape); };
@@ -63,6 +64,7 @@ export default function PortalMobileActions(props: Props) {
         <a className={`${styles.external} ${styles.results}`} aria-label="실적공유 (새 탭)" href="https://docs.google.com/spreadsheets/d/1lDD-otVP5s7h-94deku3hLRF4buztn0lO0MBqzNN17M/edit?usp=sharing" target="_blank" rel="noopener noreferrer">
           <ChartColumnIncreasing size={17} aria-hidden="true" />실적공유<ArrowUpRight size={15} aria-hidden="true" />
         </a>
+        <DepartmentHub onNavigate={props.onView} />
         {props.isAdmin && <div className="mt-1 border-t border-slate-200 pt-1">
           <button className={actionClass} onClick={() => run(props.onHistory)}>변경 이력</button>
           <button className={actionClass} onClick={() => run(props.onDevices)}>승인 기기 관리</button>

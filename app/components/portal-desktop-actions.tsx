@@ -19,6 +19,7 @@ import {
   Zap,
 } from 'lucide-react';
 import styles from './portal-actions.module.css';
+import DepartmentHub from './department-hub';
 
 type PortalView = 'files' | 'calendar' | 'external_calendar' | 'dashboard';
 
@@ -117,7 +118,7 @@ export default function PortalDesktopActions(props: PortalDesktopActionsProps) {
         </button>
       </nav>
 
-      <nav className={styles.destinations} aria-label="외부 업무 링크">
+      <nav className={styles.destinations} aria-label="업무 바로가기">
         <a
           href="https://docs.google.com/spreadsheets/d/1yz_fMbsVe0__VJWe6F0ObbrV2jvnRotqi03-mrnnZUc/edit?usp=sharing"
           target="_blank"
@@ -142,6 +143,7 @@ export default function PortalDesktopActions(props: PortalDesktopActionsProps) {
           <span>실적공유</span>
           <ArrowUpRight size={14} aria-hidden="true" />
         </a>
+        <DepartmentHub onNavigate={props.onView} />
       </nav>
 
       <div className="flex items-center gap-0.5" role="group" aria-label="포털 도구">
