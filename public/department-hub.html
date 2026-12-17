@@ -586,6 +586,195 @@ button.yrReset:hover{background:#fff4f4;border-color:#d97c82}
 #yrPanel button.yrDanger{border-color:#b72935;background:#b72935;color:#fff}
 #yrPanel button.yrDanger:disabled{background:#efe8e9;border-color:#efe8e9;color:#795c61;opacity:1}
 </style>
+<style>#board17{--pine:#087461;--ink:#173251;--muted:#607791;--cloud:#eff5fa;--edge:#dce5ef;--iris:#485bc1;max-width:1430px;margin:0 auto;font-variant-numeric:tabular-nums;color:var(--ink)}
+.i17title,.i17tools,.i17caption,.i17caption>div,.i17actions,.i17main,.i17annual,.i17regionTop,.i17regionTop>div,.i17types{display:flex;align-items:center;gap:9px}
+.i17title,.i17caption,.i17actions,.i17main,.i17annual,.i17regionTop{justify-content:space-between}
+#board17 h1{font-size:23px;letter-spacing:-.055em;line-height:1.2}
+#board17 h2{font-size:16px;letter-spacing:-.035em;font-weight:700}
+#board17 h2 small{font-size:12px;font-weight:400;margin-left:6px;color:var(--muted)}
+.i17tools button{min-height:34px;height:35px;padding-inline:13px;font-size:13px;white-space:nowrap}
+.i17tools .ico,.i17caption .ico{width:16px;height:16px}
+.i17months{display:grid;grid-template-columns:repeat(12,1fr);border:1px solid var(--edge);padding:4px;gap:4px;border-radius:13px;background:white;margin:13px 0}
+.i17months button{height:35px;min-height:32px;padding:0;border:none;border-radius:9px;gap:7px;font-weight:650;color:#405775}
+.i17months button[aria-pressed=true],#board17 button.primary{background:var(--pine);color:#fff;border-color:var(--pine)}
+#board17 button.primary:disabled{opacity:.55}
+.i17months button i{width:6px;height:6px;border-radius:50%;background:#d7e0eb}
+.i17months button[data-state=full] i{background:#1aab93}
+.i17months button[aria-pressed=true][data-state=full] i{background:#b6fae0}
+.i17months button[data-state=edit] i,.i17months button[data-state=partial] i{background:#f2b751}
+.i17split{display:grid;grid-template-columns:minmax(0,1.95fr) minmax(300px,1fr);gap:16px;align-items:start}
+.i17grid,.i17legend,.i17actions{background:white;border-radius:15px;border:1px solid var(--edge);box-shadow:0 2px 6px #11396604}
+.i17grid{overflow:hidden}
+.i17caption{height:51px;padding:0 18px}
+.i17caption button{font-size:12px;min-height:29px;height:29px;border-radius:7px;padding:0 8px;gap:4px}
+.i17caption .flat{color:#5d7190}
+.i17caption .i17find{background:#fff5e7;color:#8d530e;border-color:#f6deba}
+.i17caption .none17{opacity:1;color:var(--pine);background:#edf9f6;border-color:transparent}
+#board17 table,.i17year table{width:100%;border-collapse:separate;border-spacing:0;table-layout:fixed}
+.i17colcounty,.i17colplace{width:15%}.i17colremote,.i17colvisit{width:20%}.i17colacc,.i17colsum{width:15%}
+#board17 table td,#board17 table th{text-align:center;height:clamp(34px,4.15vh,44px);padding:3px 6px;border:0;line-height:1.25;overflow-wrap:anywhere;white-space:normal}
+#board17 table thead th{background:#f2f6fa;color:#536884;height:33px;font-size:12px;font-weight:650}
+#board17 table tbody tr>*{border-top:1px solid #eaf0f6}
+#board17 table tbody tr:first-child>*{border-top:1px solid #d6e3ee}
+#board17 table tbody .i17county{background:#f6f9fc;border-right:1px solid #e7eef6;font-size:13px;color:#294468;vertical-align:middle}
+#board17 table tbody .i17place{text-align:left;padding-left:15px;font-size:14px;font-weight:550}
+#board17 table tbody tr:focus-within .i17place{color:var(--pine);font-weight:750}
+#board17 table tbody tr:focus-within td,#board17 table tbody tr:focus-within .i17place{background:#effaf7}
+#board17 table td.i17field{padding:3px 5px}
+#board17 .i17field input{width:100%;max-width:132px;min-height:26px;height:clamp(27px,3.3vh,35px);text-align:right;padding:0 12px;font-size:15px;font-weight:600;letter-spacing:.02em;border:1px solid #d4e0ed;border-radius:6px;color:var(--ink);background:#fff}
+#board17 .i17field input::placeholder{color:#a6b7cb;font-weight:400}
+#board17 .i17field input.imissing17{border-color:#e8c790;background:#fffaf2}
+#board17 .i17field input.iedit17{border-color:#26ab97;background:#effdfa}
+#board17 .i17field input[aria-invalid=true]{border-color:#d75356;background:#fff1ee}
+#board17 .i17field input:focus{outline:2px solid #148678;outline-offset:0;border-color:#fff}
+#board17 .i17off input{background:#f2f5f8;color:#758394}
+#board17 .i17sum{color:var(--pine);font-weight:750;font-size:15px}
+#board17 .i17acc{font-size:13px;color:#566b88}
+#board17 table tfoot th,#board17 table tfoot td{background:#e6f6f2;color:#075e52;font-weight:750;border-top:1px solid #c1e3dc;height:41px;font-size:15px}
+.i17aside{display:grid;gap:14px}
+.i17hero{border-radius:15px;color:white;background:#113648;padding:19px 23px 20px}
+.i17main>span{color:#d4eae9;font-weight:650}
+.i17main strong{font-size:32px;letter-spacing:-.04em;color:white;line-height:1.18}
+.i17main small{font-size:16px;margin-left:5px;color:white}
+.i17kpi{display:flex;gap:16px;align-items:center;margin-top:9px;font-size:13px;color:#cee2eb}
+.i17kpi span{flex:1;display:flex;align-items:center;gap:6px;white-space:nowrap}
+.i17kpi b{font-size:16px;color:#fff;margin-left:auto}
+.i17kpi span:before,.i17pin{content:"";display:inline-block;height:7px;width:7px;border-radius:50%;background:#50d5bb}
+.i17kpi span+span:before{background:#a2b4ff}
+.i17pin{margin-right:5px;background:#0c9e86}.i17pin.blue{background:#6478df}
+.i17annual{margin-top:13px;padding-top:14px;border-top:1px solid #ffffff31;color:#d4eae9;font-size:13px}
+.i17annual strong{font-size:20px;color:#fff}
+.i17legend{padding:14px 19px 6px}
+.i17regionTop>div,.i17types{background:#eef3f8;border-radius:9px;padding:3px;gap:2px}
+.i17regionTop button,.i17types button{border:0;background:transparent;color:#536c87;font-size:12px;height:27px;min-height:27px;padding-inline:11px}
+.i17regionTop button[aria-pressed=true],.i17types button[aria-pressed=true]{box-shadow:0 1px 4px #1f41641c;background:white;color:#076858;font-weight:700}
+.i17mini{display:grid;width:100%;grid-template-columns:1.3fr repeat(3,1fr);align-items:center;gap:4px;text-align:right}
+.i17mini>:first-child{text-align:left;word-break:keep-all;overflow-wrap:anywhere}
+.i17head{font-size:12px;color:#657994;padding-block:13px 7px}
+#board17 .i17cg{width:100%;display:block;height:auto;padding:12px 0;border:0;border-top:1px solid #e8eff7;border-radius:0;font-weight:500;color:#304664;white-space:normal}
+.i17cg:hover{background:#f7fbfc}
+.i17cg strong{color:#122e48;font-size:15px}
+.i17bar{display:flex;height:5px;border-radius:4px;overflow:hidden;background:#edf2f7;margin-top:8px}
+.i17bar i{background:#149e88}.i17bar i+i{background:#6478df}
+.i17tip{font-size:12px;color:#57708a;line-height:1.75;text-align:left;padding:0 4px;word-break:keep-all}
+.i17tip b{color:#345471}
+.i17actions{position:sticky;bottom:9px;z-index:4;margin-top:12px;min-height:57px;padding:9px 16px;box-shadow:0 3px 12px #1a305211}
+.i17actions .primary{min-width:108px}
+#status17{font-size:13px;font-weight:550;color:#47627d;word-break:keep-all}
+#status17.err{color:#b73837}
+#modal:has(.i17year){width:min(1170px,96vw);max-width:96vw}
+.i17year .row{margin:10px 0;color:#465e77;font-size:13px}
+#ytable17{overflow:auto;max-height:65vh;border-radius:9px;border:1px solid #d9e5f0}
+#ytable17 table{font-size:13px;min-width:850px}
+#ytable17 th,#ytable17 td{padding:6px 9px;border:0;text-align:right;height:29px;border-bottom:1px solid #e9eff5;color:#2c435d;background:white;font-variant-numeric:tabular-nums}
+#ytable17 th:first-child{text-align:left;position:sticky;left:0;width:124px;font-weight:550;overflow-wrap:anywhere}
+#ytable17 td:nth-child(2),#ytable17 th:nth-child(2){width:75px;font-weight:700}
+#ytable17 thead th{position:sticky;top:0;z-index:2;background:#f1f5fa;padding-right:6px}
+#ytable17 thead th:first-child{z-index:3}
+#ytable17 .yall17>*{color:white;background:#17394b;font-weight:700}
+#ytable17 .yc17>*{color:#086554;background:#e7f6f2;font-weight:700}
+#ytable17 .focus17{box-shadow:inset 0 0 0 40px #14a9920e}
+#ytable17 button{background:transparent;min-height:25px;height:25px;font-size:13px;color:#20527e;padding:0 4px;border:none}
+.i17guide p{line-height:1.7}.i17guide b{color:#006e5e}
+body[data-team=ict] #more [data-run=regions11]{justify-content:flex-start}
+@media(min-width:1100px) and (max-height:820px){
+.i17months{margin:9px 0}.i17months button{height:30px;min-height:28px}.i17caption{height:42px}
+#board17 table td,#board17 table th{height:31px;padding-block:2px}#board17 table td.i17field{padding-block:2px}#board17 .i17field input{height:25px;min-height:25px}
+.i17aside{gap:10px}.i17hero{padding:14px 19px}.i17annual{margin-top:9px;padding-top:10px}.i17legend{padding:10px 16px 4px}#board17 .i17cg{padding:9px 0}
+.i17actions{margin-top:9px;min-height:48px;padding:6px 14px;bottom:4px}
+}
+@media(max-width:1140px){
+.i17split{grid-template-columns:minmax(0,1.7fr) minmax(262px,1fr);gap:10px}
+#board17 table tbody .i17place{padding-left:8px}.i17legend,.i17hero{padding-inline:14px}
+}
+@media(max-width:950px){
+.i17split{display:flex;flex-direction:column}.i17grid,.i17aside{width:100%}
+.i17aside{grid-template-columns:1fr 1.2fr}.i17tip{grid-column:1/-1}.i17hero{align-self:start}
+#board17 table tbody .i17place{padding-left:16px}.i17months button{gap:4px}
+}
+@media(max-width:710px){
+#board17 h1{font-size:19px}
+.i17title{flex-wrap:wrap;gap:8px}.i17tools{gap:6px}.i17tools button{font-size:12px;padding-inline:9px;min-height:32px;height:32px}
+.i17months{grid-template-columns:repeat(6,1fr);gap:2px;margin:10px 0}
+.i17months button{font-size:12px;height:30px;min-height:30px}
+#board17 table tbody .i17place,#board17 table tbody .i17county{padding-inline:3px;font-size:12px}
+#board17 .i17field input{font-size:14px;padding:0 5px;height:31px}
+#board17 table td.i17field{padding:3px 2px}#board17 table th,#board17 table td{padding:3px 1px}
+#board17 table thead th{font-size:11px}
+#board17 .i17sum,#board17 table tfoot td,#board17 table tfoot th{font-size:13px}
+.i17caption{padding-inline:10px}.i17caption button{padding-inline:4px;font-size:11px}.i17caption>div{gap:1px}
+.i17actions{padding:8px;bottom:5px}.i17actions .primary{min-width:76px}#status17{font-size:11px;line-height:1.4}
+.i17aside{grid-template-columns:1fr}.i17pin,#board17 h2 small{display:none}
+}
+@media(min-width:951px){
+body[data-team=ict]:has(#board17) #work{padding-bottom:10px}
+.i17actions{bottom:5px}
+#ytable17 th,#ytable17 td{padding-block:3px;height:clamp(23px,3.1vh,34px)}
+}
+@media(min-width:951px) and (max-height:955px){
+.i17caption{height:44px}.i17months{margin:10px 0}
+#board17 table tbody td,#board17 table tbody th{height:clamp(30px,calc((100vh - 443px)/13),39px);padding-block:2px}
+#board17 .i17field input{min-height:24px;height:clamp(24px,calc((100vh - 520px)/13),32px)}
+.i17actions{padding-block:6px;min-height:48px;margin-top:8px}
+.i17hero{padding-block:15px}.i17aside{gap:10px}
+#board17 .i17cg{padding:10px 0}
+}
+@media(min-width:951px) and (max-height:840px){
+body[data-team=ict]:has(#board17) #work{padding-top:10px}
+.i17months{margin:7px 0}.i17months button{height:29px;min-height:28px}
+.i17caption{height:39px}#board17 table thead th{height:29px}
+#board17 table tbody td,#board17 table tbody th{height:clamp(27px,calc((100vh - 408px)/13),33px);padding-block:1px}
+#board17 .i17field input{min-height:23px;height:clamp(23px,calc((100vh - 458px)/13),29px)}
+#board17 table tfoot th,#board17 table tfoot td{height:34px}
+.i17hero{padding-block:11px}.i17aside{gap:9px}.i17kpi{margin-top:4px}
+.i17annual{margin-top:9px;padding-top:8px}
+#board17 .i17cg{padding:7px 0}.i17bar{margin-top:6px}.i17head{padding-block:8px 5px}
+.i17actions{bottom:3px}
+}
+@media(max-width:950px){
+.i17actions{position:static}
+#board17 .i17split{display:contents}#board17 .i17grid{order:2}#board17 .i17aside{margin-top:12px;order:4}
+#board17{display:flex;flex-direction:column}.i17title{order:0}.i17months{order:1}.i17split{order:2}.i17actions{order:3}
+}
+@media(min-width:951px){
+.i17actions{position:static}
+#ytable17{max-height:calc(88vh - 154px)}
+}
+@media(min-width:951px) and (max-height:980px){
+ #board17 table td.i17field{padding-block:2px}
+ #board17 .i17caption{height:39px}
+}
+@media(min-width:951px) and (max-height:840px){
+ #board17 table td.i17field{padding-block:1px}
+}
+.i17months button[data-state=bad] i{background:#ec6666}
+</style>
+<style id="ict-zone-colors">
+/* ICT · the same county keeps its colour in each view, including after filtering. */
+[data-zone17=coast]{--z17:#3575cd;--ink17:#204f93;--wash17:#e2efff;--mist17:#f6faff;--edge17:#c3dbf7}
+[data-zone17=hill]{--z17:#8961c5;--ink17:#634096;--wash17:#f0e9ff;--mist17:#fbf9ff;--edge17:#dcd0f6}
+[data-zone17=field]{--z17:#cd7835;--ink17:#8e4817;--wash17:#ffedd9;--mist17:#fffaf4;--edge17:#f5d7b7}
+[data-zone17=river]{--z17:#148e80;--ink17:#056657;--wash17:#dff5f0;--mist17:#f5fcfa;--edge17:#bde6de}
+[data-zone17=rose]{--z17:#bd5577;--ink17:#8b344e;--wash17:#fce6ed;--mist17:#fff7fa;--edge17:#f1c5d3}
+[data-zone17=stone]{--z17:#65778d;--ink17:#40526a;--wash17:#e6edf4;--mist17:#f7f9fc;--edge17:#d3dfe9}
+#board17 table tbody[data-zone17] .i17county{background:var(--wash17);color:var(--ink17);border-right-color:var(--edge17);box-shadow:inset 4px 0 0 var(--z17)}
+#board17 table tbody[data-zone17] .i17place{background:var(--mist17);color:var(--ink17)}
+#board17 table tbody[data-zone17] tr:first-child>*{border-top-color:var(--edge17)}
+#board17 table tbody[data-zone17] tr:focus-within td,#board17 table tbody[data-zone17] tr:focus-within .i17place{background:var(--wash17)}
+#board17 tbody[data-zone17] .i17field input:focus{outline-color:var(--z17)}
+#board17 .i17cg[data-zone17] .i17mini b{color:var(--ink17)}
+#board17 .i17cg[data-zone17] .i17mini b::before{content:"";display:inline-block;width:8px;height:8px;margin:0 6px 1px 0;background:var(--z17);border-radius:50%}
+#board17 .i17cg[data-zone17]:hover{background:var(--mist17)}
+#ytable17 tr[data-zone17].yc17>*{background:var(--wash17);color:var(--ink17);border-color:var(--edge17)}
+#ytable17 tr[data-zone17].yc17>th,#ytable17 tr[data-zone17]>th{box-shadow:inset 3px 0 var(--z17)}
+#ytable17 tr[data-zone17]:not(.yc17)>th{background:var(--mist17);color:var(--ink17)}
+.roll8>div[data-zone17]{background:var(--mist17);box-shadow:inset 3px 0 0 var(--z17)}
+body[data-team=ict] .roll8>div[data-zone17]>b, .tiles8 .tile8[data-zone17] h2, .rankRows7 button[data-zone17] span{color:var(--ink17)}
+.tiles8 .tile8[data-zone17]{border-color:var(--edge17);box-shadow:inset 0 3px 0 var(--z17)}
+.tiles8 .tile8[data-zone17]:hover{background:var(--mist17)}
+.results tbody tr[data-zone17] th{background:var(--mist17);color:var(--ink17);box-shadow:inset 3px 0 0 var(--z17)}
+
+</style>
 </head><body>
 <div id="shell">
  <aside id="sidebar">
@@ -1289,12 +1478,12 @@ function askRehab(question,ctx){return rehabilitationIntentEngine(question,ctx);
   const record = v => !!v && typeof v==='object' && !Array.isArray(v);
   const allowed = team => ['public','child','ict'].includes(team);
   const current = () => typeof team8==='string' && allowed(team8) ? team8 : null;
-  const matching = (plan, team) => record(plan) && plan.year===year7 &&
+  const matching = (plan, team, year=year7) => record(plan) && plan.year===year &&
     (team==='public' ? plan.v===2 && !Object.hasOwn(plan,'team') : plan.team===team);
-  function verify(data,team) {
+  function verify(data,team,year) {
     return record(data) && typeof data.admin==='boolean' &&
       Number.isSafeInteger(data.version) && (data.version===0 ? data.state===null :
-      data.version>0 && data.state===null || data.version>0 && record(data.state) && matching(data.state.plan,team) && record(data.state.values));
+      data.version>0 && data.state===null || data.version>0 && record(data.state) && matching(data.state.plan,team,year) && record(data.state.values));
   }
   function settle(id, result, error) {
     const entry = pending.get(id);
@@ -1309,10 +1498,10 @@ function askRehab(question,ctx){return rehabilitationIntentEngine(question,ctx);
     const { type, id, error, result, team } = event.data;
     if (type!==channel+':reply' || !pending.has(id)) return;
     if (team!==pending.get(id).team) return settle(id,null,'TEAM_CHANGED');
-    if (error || !verify(result,team)) settle(id, null, typeof error==='string' && error || 'UNAVAILABLE');
+    if (error || !verify(result,team,pending.get(id).year)) settle(id, null, typeof error==='string' && error || 'UNAVAILABLE');
     else settle(id, result);
   });
-  function request(verb, data, team=current()) {
+  function request(verb, data, team=current(), year=year7) {
     return new Promise((resolve,reject)=>{
       if (!/^https?:$/.test(location.protocol) || window===parent || window.top!==parent ||
         location.pathname!=='/department-hub.html') return reject(reason('UNAVAILABLE'));
@@ -1320,14 +1509,15 @@ function askRehab(question,ctx){return rehabilitationIntentEngine(question,ctx);
       if (!owner || !allowed(team) || (team!==owner && verb!=='read') || (verb==='save' && !matching(data.plan,team))) return reject(reason('INVALID'));
       const id=Array.from(crypto.getRandomValues(new Uint8Array(16)), x=>x.toString(16).padStart(2,'0')).join('');
       const timer=setTimeout(()=>settle(id,null,'TIMEOUT'),18000);
-      pending.set(id,{resolve,reject,timer,team,owner});
-      try { parent.postMessage({type:channel,id,verb,data,team,year:year7},location.origin); }
+      pending.set(id,{resolve,reject,timer,team,owner,year});
+      try { parent.postMessage({type:channel,id,verb,data,team,year},location.origin); }
       catch { settle(id,null,'UNAVAILABLE'); }
     });
   }
   window.hubStore=Object.freeze({
     read: async (known=-1) => request('read',{known}),
     forBackup: team => request('read',{known:-1},team),
+    previousIct: year => request('read',{known:-1},'ict',year),
     resetYear: input => request('resetYear',input),
     save: async (input) => {
       if (!record(input)||!Number.isSafeInteger(input.version)||input.version<0||
@@ -1460,7 +1650,7 @@ function drawDeptChart(cfg = {}) {
     if(num(goal)){
       line(421,165,454,165,second,2.5,'8 5');
       text(464,171,'연간 목표 '+label(goal,u),18,sub,'start',600,307);
-    }else if(cumul)text(421,171,cfg.whole10?'전체 목표 미산출':'연간 목표 미설정',18,sub,'start',500,307);
+    }else if(cumul&&!cfg.ict)text(421,171,cfg.whole10?'전체 목표 미산출':'연간 목표 미설정',18,sub,'start',500,307);
     const result=cumul?first.yearValue:first.value;
     text(1148,172,(cumul?end+'월까지 누계':cfg.metric==='kpi'?'기간 지표':'기간 실적')+'  '+label(result,u),23,dark,'end',700,345);
     ticks.forEach(t=>{
@@ -1876,7 +2066,7 @@ function deptExportContext(m) {
   const agency = '강원특별자치도재활병원 '+department;
   const hasGoals = team==='public' || rows.some(r=>r.goal>0);
   const missing = rows.some(r=>[r.value,r.yearValue,...(hasGoals?[r.goal,r.rate]:[])].some(v=>!Number.isFinite(v)));
-  const annualRule = hasGoals?'달성률은 '+annual+' 누계 실적'+(m.metric==='kpi'?' 또는 최근 측정값':'')+'을 연간 목표로 나누어 계산합니다.':'조회한 항목에 연간 목표가 없어 달성률은 산출하지 않습니다.';
+  const annualRule = ict?'원격과 대면 진료 건수를 지역별로 합산합니다.':hasGoals?'달성률은 '+annual+' 누계 실적'+(m.metric==='kpi'?' 또는 최근 측정값':'')+'을 연간 목표로 나누어 계산합니다.':'조회한 항목에 연간 목표가 없어 달성률은 산출하지 않습니다.';
   const area = r => {
     const group=String(r.group||'').trim(), name=String(r.name||'').trim();
     return !group||!name||name===group||name.startsWith(group+' ')||name.startsWith(group+' · ')?name||group:group+' · '+name;
@@ -1891,8 +2081,8 @@ function deptXlsx(m) {
   const sheetNS = 'http://schemas.openxmlformats.org/spreadsheetml/2006/main';
   const officeNS = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships';
   const packageNS = 'http://schemas.openxmlformats.org/package/2006/relationships';
-  const sheets=['실적 요약','월별 실적','월별 누계','월별 달성률'];
-  if(rollups.length)sheets.push('시·군별 집계');
+  const sheets=ict?['지역별 진료 실적','월별 실적','월별 누계','시·군별 집계']:['실적 요약','월별 실적','월별 누계','월별 달성률'];
+  if(rollups.length&&!ict)sheets.push('시·군별 집계');
   const style={title:1,context:2,note:3,header:4,label:5,unit:6,num:7,dec:8,rate:9,numberHi:10,decimalHi:11,percentHi:12,basis:13,muted:14,group:15,rateHi:16};
   const col=i=>String.fromCharCode(65+i);
   const xml=s=>String(s??'').replace(/[^\u0009\u000A\u000D\u0020-\uD7FF\uE000-\uFFFD\u{10000}-\u{10FFFF}]/gu,'')
@@ -1908,6 +2098,117 @@ function deptXlsx(m) {
     return tag+' t="inlineStr"><is><t xml:space="preserve">'+xml(v)+'</t></is></c>';
   }
   const numFmt=(v,highlight=false)=>Number.isInteger(v)||v==null?(highlight?style.numberHi:style.num):(highlight?style.decimalHi:style.dec);
+// First ICT worksheet follows the source layout. All formulas use the actual
+// dynamic row indexes. A zero is numeric, an entirely blank range stays blank.
+const reportCells17=new Map();
+function ictSheet17(){
+ const columns=metrics8().filter(([k])=>rows.some(r=>r.metric===k));
+ const width=columns.length,end=2+width*(months.length+1);
+ const az=i=>(i>26?az(Math.floor((i-1)/26)):'')+String.fromCharCode(65+(i-1)%26);
+ const index=(j,k)=>3+j*width+k;
+ const address=(j,k,n)=>az(index(j,k))+n;
+ const at=(n,j,k)=>address(j,k,n);
+ const block=[],merges=[];
+ function link(r,n){
+  const key=columns.findIndex(([id])=>id===r.metric);
+  if(key>=0)reportCells17.set(r,[0,...months].map((_,j)=>"'"+sheets[0]+"'!"+at(n,j,key)));
+ }
+ const put=(n,cs,h=24)=>block.push('<row r="'+n+'" ht="'+h+'" customHeight="1">'+cs.join('')+'</row>');
+ let top=[cell('A1','구분',style.header)],cols=[cell('A2','시·군',style.header),cell('B2','세부 지역',style.header)];
+ merges.push('A1:B1');
+ [from===1&&to===12?'연간 합계':selected+' 합계',...months.map(m=>m+'월')].forEach((label,j)=>{
+  top.push(cell(at(1,j,0),label,style.header));
+  if(width>1)merges.push(at(1,j,0)+':'+at(1,j,width-1));
+  columns.forEach(([k,title],i)=>cols.push(cell(at(2,j,i),k==='sum'?'계':title,style.group)));
+ });
+ put(1,top,29);put(2,cols);
+ const groups=new Map();
+ for(const r of rows){
+  if(!groups.has(r.group))groups.set(r.group,new Map());
+  const dict=groups.get(r.group);
+  if(!dict.has(r.id))dict.set(r.id,{name:r.name,metrics:new Map()});
+  dict.get(r.id).metrics.set(r.metric,r);
+ }
+ let number=4;
+ const data=[],sub=[];
+ const out=(n,g,label,metrics,children)=>{
+  const row={n,values:[]};
+  const cells=[cell('A'+n,g,children?style.group:style.label),cell('B'+n,label,children?style.group:style.label)];
+  for(let j=0;j<=months.length;j++){
+   const results=[];
+   columns.forEach(([key],k)=>{
+    let v,refs='';
+    if(children){
+     v=sum7(children.map(x=>x.values[j][k]));
+     refs=children.length>1&&children.at(-1).n-children[0].n===children.length-1?
+       at(children[0].n,j,k)+':'+at(children.at(-1).n,j,k):children.map(x=>at(x.n,j,k)).join(',');
+    }else{
+     const r=metrics.get(key);
+     if(r){
+      v=j?r.series[j-1]:r.value;
+      if(!j)refs=months.map((_,i)=>at(n,i+1,k)).join(',');
+      else if(key==='sum'&&metrics.has('remote')&&metrics.has('visit'))refs=at(n,j,0)+':'+at(n,j,1);
+     }
+    }
+    const formula=refs?'IF(COUNT('+refs+'),SUM('+refs+'),"")':'';
+    results.push(v);
+    cells.push(cell(at(n,j,k),v,numFmt(v,!!children||!j||key==='sum'),formula));
+   });
+   row.values.push(results);
+  }
+  row.cells=cells;return row;
+ };
+ for(const [group,map]of groups){
+  const lines=[];
+  for(const item of map.values()){
+   const line=out(number++,county11(group),item.name,item.metrics);
+   for(const r of item.metrics.values())link(r,line.n);
+   lines.push(line);data.push(line);
+  }
+  const total=out(number++,county11(group),'소계',null,lines);sub.push(total);data.push(total);
+  for(const r of rollups.filter(r=>r.group===group))link(r,total.n);
+ }
+ for(const r of rollups.filter(r=>r.group==='전체'))link(r,3);
+ put(3,out(3,'전체','합계',null,sub).cells,29);
+ for(const row of data)put(row.n,row.cells);
+ const last=az(end);
+ function foot(label){
+   merges.push('A'+number+':'+last+number);
+   put(number,[cell('A'+number,label,style.note)],30);number++;
+ }
+ foot(title+'   ·   '+period+'   ·   단위 건   ·   빈칸은 미입력, 0은 진료 없음');
+ if(m.memo?.trim())foot(m.memo.trim());
+ if(source)foot(source);
+ return header+'<worksheet xmlns="'+sheetNS+'"><sheetPr><pageSetUpPr fitToPage="1"/></sheetPr><dimension ref="A1:'+last+(number-1)+'"/>'+
+ '<sheetViews><sheetView workbookViewId="0" showGridLines="0" zoomScale="85"><pane xSplit="'+(2+width)+'" ySplit="3" topLeftCell="'+az(3+width)+'4" activePane="bottomRight" state="frozen"/></sheetView></sheetViews>'+
+ '<cols><col min="1" max="1" width="15" customWidth="1"/><col min="2" max="2" width="18" customWidth="1"/><col min="3" max="'+end+'" width="10.5" customWidth="1"/></cols>'+
+ '<sheetData>'+block.join('')+'</sheetData><mergeCells count="'+merges.length+'">'+merges.map(x=>'<mergeCell ref="'+x+'"/>').join('')+'</mergeCells>'+
+ '<printOptions horizontalCentered="1"/><pageMargins left="0.22" right="0.22" top="0.4" bottom="0.4" header="0.2" footer="0.2"/><pageSetup orientation="landscape" paperSize="8" fitToWidth="1" fitToHeight="1"/></worksheet>';
+}
+const firstSheet17=ict?ictSheet17():null;
+function monthFormula17(r,j){
+ if(!ict)return '';
+ const addr=reportCells17.get(r)?.[j];
+ return addr?safeLink(addr):'';
+}
+function accumulate17(r,n,k){
+ if(!ict)return '';
+ const range="'"+sheets[1]+"'!$F"+n+':'+col(k+5)+n;
+ if(from>1){
+  const carry=sum7(seriesFor8([{id:r.id}],r.metric).slice(0,from-1));
+  if(numeric(carry))return 'SUM('+range+')+'+carry;
+ }
+ return 'IF(COUNT('+range+'),SUM('+range+'),"")';
+}
+function countyLink17(r,j){
+ if(!ict||j<4)return '';
+ if(j===5&&from>1){
+  const linked=rows.flatMap((x,i)=>x.metric===r.metric&&(r.group==='전체'||r.group===x.group)?["'"+sheets[2]+"'!E"+(i+6)]:[]).join(',');
+  return linked?'IF(COUNT('+linked+'),SUM('+linked+'),"")':'';
+ }
+ return monthFormula17(r,j<=5?0:j-5);
+}
+
   function grid(id,widths,freeze,titleText,note,labels,dataCount=rows.length){
     let last=col(widths.length-1);
     const body=[],merges=[];
@@ -1954,8 +2255,8 @@ function deptXlsx(m) {
   const monthHeaders = months.map(v=>v+'월');
   const widths=[2,30,16,9,16,...months.map(()=>Math.max(11,51/months.length))];
   const common=[ict?'시·군 · 세부 지역':child?'프로그램':'사업 또는 지표','구분','단위'];
-  const detail=grid(1,widths,4,year+'년 월별 실적','각 월에 입력한 값 또는 월별로 측정한 지표입니다. 기간 실적은 지표별 집계 기준을 따릅니다.',[...common,'기간 실적',...monthHeaders]);
-  const cumul=grid(2,widths,4,year+'년 월별 누계 실적','각 월까지의 연초 누계 또는 해당 시점의 측정값입니다. 조회 기간 전의 실적도 포함합니다.',[...common,annual+' 누계',...monthHeaders]);
+  const detail=grid(1,widths,4,year+'년 월별 실적',ict?'첫 시트의 지역별 원격·대면 건수를 월별로 표시합니다.':'각 월에 입력한 값 또는 월별로 측정한 지표입니다. 기간 실적은 지표별 집계 기준을 따릅니다.',[...common,'기간 실적',...monthHeaders]);
+  const cumul=grid(2,widths,4,year+'년 월별 누계 실적',ict?'1월부터 해당 월까지의 진료 건수입니다.':'각 월까지의 연초 누계 또는 해당 시점의 측정값입니다. 조회 기간 전의 실적도 포함합니다.',[...common,annual+' 누계',...monthHeaders]);
   const rates=grid(3,widths,4,year+'년 월별 목표 달성률',hasGoals?'각 월까지의 연초 누계를 연간 목표로 나눈 비율입니다. 목표 또는 실적이 없는 항목은 비워 둡니다.':annualRule,[...common,'연간 목표',...monthHeaders]);
   const safeLink=address=>'IF(ISNUMBER('+address+'),'+address+',"")';
   const divide=(a,b)=>'IF(AND(ISNUMBER('+a+'),ISNUMBER('+b+'),'+b+'>0),'+a+'/'+b+',"")';
@@ -1971,7 +2272,7 @@ function deptXlsx(m) {
       cell('G'+n,r.goal,numFmt(r.goal)),cell('H'+n,r.yearValue,numFmt(r.yearValue)),
       cell('I'+n,r.rate,style.rateHi,rateFormula),cell('J'+n,r.basis,style.basis)
     ]);
-    const labelForMonth=ict?area(r):label;
+    const labelForMonth=ict?county11(r.group)+' · '+r.name:label;
     const idCells=[cell('B'+n,labelForMonth,style.label),cell('C'+n,metric,style.unit),cell('D'+n,r.unit,style.unit)];
     const hh=rowHeight([labelForMonth,metric,r.unit],widths);
     const cols=months.map((_,k)=>col(k+5)),last=cols[cols.length-1];
@@ -1981,10 +2282,10 @@ function deptXlsx(m) {
     const seriesTotal=r.series.some(Number.isFinite)?r.series.reduce((a,v)=>a+(v??0),0):null;
     const selectedFormula=additive&&r.value===seriesTotal?'IF(COUNT('+list+')>0,SUM('+list+'),"")':'';
     detail.add(n,hh,[...idCells,cell('E'+n,r.value,numFmt(r.value,true),selectedFormula),
-      ...r.series.map((v,k)=>cell(cols[k]+n,v,numFmt(v)))]);
+      ...r.series.map((v,k)=>cell(cols[k]+n,v,numFmt(v),monthFormula17(r,k+1)))]);
     const finalFormula=r.yearValue===r.running[r.running.length-1]?safeLink(endRef):'';
     cumul.add(n,hh,[...idCells,cell('E'+n,r.yearValue,numFmt(r.yearValue,true),finalFormula),
-      ...r.running.map((v,k)=>cell(cols[k]+n,v,numFmt(v)))]);
+      ...r.running.map((v,k)=>cell(cols[k]+n,v,numFmt(v),accumulate17(r,n,k)))]);
     rates.add(n,hh,[...idCells,cell('E'+n,r.goal,numFmt(r.goal,true)),
       ...r.running.map((v,k)=>cell(cols[k]+n,Number.isFinite(v)&&r.goal>0?v/r.goal:null,style.rate))]);
   });
@@ -2004,13 +2305,13 @@ function deptXlsx(m) {
   // These rows already contain county totals. Never sum visible detail and subtotal rows together.
   let county;
   if(rollups.length){
-    county=grid(4,[2,20,14,14,10,17,17,...months.map(()=>Math.max(11,46/months.length))],4,
+    county=grid(ict?3:4,[2,20,14,14,10,17,17,...months.map(()=>Math.max(11,46/months.length))],4,
       year+'년 ICT 시·군별 집계',rollupRule,['시·군','집계 범위','구분','단위',head,annual+' 누계',...monthHeaders],rollups.length);
     rollups.forEach((r,i)=>{
       const n=i+6,overall=r.name==='전체'||r.group==='전체';
-      const cols=[r.group||'전체',r.name||'소계',r.metricName,r.unit||'건',r.value,r.yearValue,...r.series];
+      const cols=[county11(r.group)||'전체',r.name||'소계',r.metricName,r.unit||'건',r.value,r.yearValue,...r.series];
       const formats=[style.group,style.label,style.unit,style.unit];
-      county.add(n,rowHeight(cols,county.widths),cols.map((v,j)=>cell(col(j+1)+n,v,j<4?formats[j]:numFmt(v,overall||j===4))));
+      county.add(n,rowHeight(cols,county.widths),cols.map((v,j)=>cell(col(j+1)+n,v,j<4?formats[j]:numFmt(v,overall||j===4),countyLink17(r,j))));
     });
     county.band(rollups.length+7,'월별 칸은 해당 월의 실적입니다. 빈칸은 미입력 또는 미산출이며, 숫자 0은 입력값입니다.');
     if(source)county.band(rollups.length+8,'자료 출처    '+source);
@@ -2054,7 +2355,7 @@ function deptXlsx(m) {
     '<bookViews><workbookView activeTab="0"/></bookViews><sheets>' +
     sheets.map((name, i) => '<sheet name="' + name + '" sheetId="' + (i + 1) +
       '" r:id="rId' + (i + 1) + '"/>').join('') + '</sheets>' +
-    '<definedNames>'+sheets.map((name,i)=>'<definedName name="_xlnm.Print_Titles" localSheetId="'+i+'">&apos;'+name+'&apos;!$2:$5</definedName>').join('')+'</definedNames>' +
+    '<definedNames>'+sheets.map((name,i)=>'<definedName name="_xlnm.Print_Titles" localSheetId="'+i+'">&apos;'+name+'&apos;!'+(ict&&i===0?'$1:$3':'$2:$5')+'</definedName>').join('')+'</definedNames>' +
     '<calcPr calcId="191029" calcMode="auto" fullCalcOnLoad="1"/></workbook>';
   return zipFiles({
     '[Content_Types].xml': types,
@@ -2065,11 +2366,11 @@ function deptXlsx(m) {
       ['styles', 'styles.xml']
     ]),
     'xl/styles.xml': styles(),
-    'xl/worksheets/sheet1.xml': summary.end(),
+    'xl/worksheets/sheet1.xml': ict?firstSheet17:summary.end(),
     'xl/worksheets/sheet2.xml': detail.end(),
     'xl/worksheets/sheet3.xml': cumul.end(),
-    'xl/worksheets/sheet4.xml': rates.end(),
-    ...(county?{'xl/worksheets/sheet5.xml':county.end()}: {})
+    'xl/worksheets/sheet4.xml': ict&&county?county.end():rates.end(),
+    ...(county&&!ict?{'xl/worksheets/sheet5.xml':county.end()}: {})
   });
 }
 
@@ -2368,7 +2669,7 @@ function validated(state){
 }
 function accept6(result){
 
- const state=result.state?validated(result.state):null;
+ const state=result.state?validated(result.state):team8==='ict'?validated(freshIct17(result.regions)):null;
  if(!state && data6){
   data6=pending=staged=goods=ent7=planEditor7=null;
   notesByFilter={};tray=[];resetSpecial8();configure8();
@@ -2404,6 +2705,16 @@ async function readSite(quiet=false){
   }
   if(seq!==turn8)return;
   if(quiet&&(dirty||loading||version6!==rev||pending||staged||$('modal').open||r.version===version6&&r.admin===admin&&!unavailable))return;
+  if(!local && team8==='ict' && r.version===0 && !r.state && !quiet){
+   for(let y=year7-1;y>=firstYearBeta;y--){
+    const previous=await window.hubStore.previousIct(y);
+    if(seq!==turn8)return;
+    if(previous.state?.plan?.regions){
+     r.regions=validateAreas11(previous.state.plan.regions).filter(x=>x.active);
+     break;
+    }
+   }
+  }
   accept6(r);
   if(!data6&&!['data'].includes(screen))screen='plan';
   if(quiet)message('공용 자료의 변경 사항을 반영했습니다.');
@@ -2645,8 +2956,8 @@ function reportView(){
  return title6('실적 조회·출력','',actions)+queryBar6()+
  '<section class="card section"><div class="row between"><h2>'+label+' 실적　'+chip(rows.length+'개 항목')+'</h2><div class="row">'+seg('part',[['summary','요약'],['series','월별 실적'],['running','월별 누계']],part)+tab('chart','그래프로 보기','chart','soft')+'</div></div>'+
  (!rows.length?notice('조회 결과가 없습니다.'):
- reportSummary(m)+rollupPanel8(m)+'<div class="table"><table class="results"><thead><tr><th>사업·지표</th><th>기준</th>'+(part==='summary'?'<th>'+label+' 실적</th>':m.months.map(i=>'<th>'+i+'월</th>').join(''))+'<th>'+base+' 누계</th><th>연간 목표</th><th>달성률</th><th class="hidePrint">그림</th></tr></thead><tbody>'+
- rows.map((r,i)=>'<tr><th>'+esc(team8==='ict'?county11(r.group)+' · '+r.name:r.name)+'</th><td>'+r.metricName+' ('+r.unit+')</td>'+(part==='summary'?'<td>'+fmt(r.value)+'</td>':r[part].map(v=>'<td>'+fmt(v)+'</td>').join(''))+'<td class="strong">'+fmt(r.yearValue)+'</td><td>'+fmt(r.goal)+'</td><td>'+progress6(r)+'</td><td class="hidePrint">'+btn('chartRow','','chart','flat','data-index="'+i+'" aria-label="'+esc(r.name+' 그래프')+'"')+'</td></tr>').join('')+'</tbody></table></div>'+
+ reportSummary(m)+rollupPanel8(m)+'<div class="table"><table class="results"><thead><tr><th>'+(ict8()?'시·군 · 세부 지역':'사업·지표')+'</th><th>'+(ict8()?'진료 구분':'기준')+'</th>'+(part==='summary'?'<th>'+label+' 실적</th>':m.months.map(i=>'<th>'+i+'월</th>').join(''))+'<th>'+base+' 누계</th>'+(ict8()?'':'<th>연간 목표</th><th>달성률</th>')+'<th class="hidePrint">그림</th></tr></thead><tbody>'+
+ rows.map((r,i)=>'<tr'+zone17(r.group)+'><th>'+esc(team8==='ict'?county11(r.group)+' · '+r.name:r.name)+'</th><td>'+r.metricName+' ('+r.unit+')</td>'+(part==='summary'?'<td>'+fmt(r.value)+'</td>':r[part].map(v=>'<td>'+fmt(v)+'</td>').join(''))+'<td class="strong">'+fmt(r.yearValue)+'</td>'+(ict8()?'':'<td>'+fmt(r.goal)+'</td><td>'+progress6(r)+'</td>')+'<td class="hidePrint">'+btn('chartRow','','chart','flat','data-index="'+i+'" aria-label="'+esc(r.name+' 그래프')+'"')+'</td></tr>').join('')+'</tbody></table></div>'+
  reportFoot(m))+'</section>'+
  (rows.length?'<section class="card section hidePrint"><div class="row between"><h2>결과보고서 메모</h2>'+btn('print6','표 인쇄·PDF','document','flat')+'</div><textarea maxlength="2400" rows="3" id="memo6" aria-label="결과보고서 메모" placeholder="추진 경과 · 특이사항 · 향후 계획 (개인정보 제외)">'+esc(m.memo)+'</textarea><div class="row between"><small>메모는 공용 저장에서 제외됩니다.</small>'+actions+'</div></section>':'');
 }
@@ -2822,6 +3133,8 @@ $('more').innerHTML=tab('plan','사업계획·목표','plan')+tab('data','자료
 function lock6(active){$('shell').inert=active;$('modal').inert=active;document.body.classList.toggle('waiting',active)}
 function setMenu(open){$('sidebar').classList.toggle('mobile',open);$('scrim').hidden=!open}
 function updateBar(){
+ const areaButton=$('more').querySelector('[data-run=regions11]');
+ if(areaButton)areaButton.disabled=!ready||unavailable||!data6;
  drawTabs8();
  document.querySelectorAll('#sidebar nav [data-view]').forEach(b=>b.setAttribute('aria-current',b.dataset.view===screen?'page':'false'));
  $('crumb').innerHTML='<b>'+deptNames8[team8]+'</b>'+icon6('chev')+'<span>'+labels6[screen]+'</span>';
@@ -2829,8 +3142,9 @@ function updateBar(){
  $('storage').innerHTML='<div><i class="light '+(unavailable?'off':'')+'"></i>'+(unavailable?'연결 확인 필요':local?'이 브라우저에만 저장':admin?'공용 · 관리자':'공용 · 담당자')+'</div><small>'+(demo7?'2026년 실적을 활용한 체험용':local?'2027년 입력본 · 공유 전':'버전 '+version6+' · '+lastRead+' 조회')+'</small>'+btn('refresh','다시 조회','refresh');
 }
 function render6(){
- if(!data6&&!['plan','data'].includes(screen))screen=unavailable?'data':'plan';
+ if(!data6&&!['plan','data'].includes(screen))screen=unavailable||team8==='ict'?'data':'plan';
  updateBar();
+ if(screen==='plan'&&team8==='ict'){screen=data6?'entry':'data';return render6()}
  if(screen==='plan')return showPlan12();
  if(team8!=='public')return paintOther8();
  if(screen==='entry')stageEntries();
@@ -3387,12 +3701,13 @@ function validateOther8(state){
 }
 function configure8(){
  metric6=team8==='public'?publicMetrics8:[['both',ict8()?'원격·대면·합계':'실인원·연인원·회기'],...metrics8()];
- kinds6=ict8()?{...publicKinds8,category:'지역별 실적',pair:'원격·대면'}:publicKinds8;
+ kinds6=ict8()?{monthly:'월별 실적',cumulative:'누적 추이',category:'지역별 실적',heat:'월별 분포',change:'직전 기간 비교',pair:'원격·대면'}:publicKinds8;
  plotMeasure8=primary8();sortMode8=primary8();selected8='r0';detail8=null;scope8=plotId8='';
  selectedEntry='p4';selectedProgram7=null;programFilter7='';series7='all';homeMetric='total';dailyKind7='month';activityMetric7='total';
  setQuery6({metric:team8==='public'?'total':'both'},true);
  Object.assign(chart6,{kind:ict8()?'pair':'monthly',style9:'column',scope:primary8(),group10:'sum',byCounty:false,focus:allScope10,page:0,caption:''});
  labels6.program=ict8()?'지역별 통계':'사업별 통계';
+ $('more').innerHTML=(ict8()?btn('regions11','지역 관리','pencil'):tab('plan','사업계획·목표','plan'))+tab('data','자료 관리','data')+(local?'':btn('files','문서함','files')+btn('calendar','일정','calendar'));
  $('menu').innerHTML=tab('home','종합 현황','home')+tab('program',labels6.program,'program')+tab('entry','실적 입력','pencil');
  $('work').classList.toggle('other8',team8!=='public');
  document.title=deptNames8[team8]+' 실적관리 | 강원특별자치도재활병원';
@@ -3405,7 +3720,7 @@ function drawTabs8(){
 }
 async function switchTeam8(t){
  if(t===team8||!Object.hasOwn(deptNames8,t)||!canLeave())return;
- const nextScreen=screen,period8={from:query6.from,to:query6.to};
+ const nextScreen=t==='ict'?'entry':screen,period8={from:query6.from,to:query6.to};
  turn8++;team8=t;dirty=false;version6=0;ready=unavailable=false;admin=local&&!demo7;
  data6=pending=staged=ent7=planEditor7=null;resetSpecial8();notesByFilter={};tray=[];starter=seed8?.[t]||null;
  screen=nextScreen;problem();$('toast').hidden=true;$('modal').close();$('modalBody').textContent='';setMenu(false);configure8();
@@ -3416,7 +3731,7 @@ async function switchTeam8(t){
  await readSite();window.scrollTo(0,0);
 }
 function setPeriod8(m){month=m;setQuery6({from:1,to:m})}
-function startSpecial8(id){if(id&&ict8()&&!entryList11().some(x=>x.id===id))return message('종료된 지역입니다. 지역 관리에서 다시 사용으로 바꾸면 입력할 수 있습니다.');if(!canLeave())return;selected8=id||selected8;go6('entry',true)}
+function startSpecial8(id){if(id&&ict8()&&!entryList11().some(x=>x.id===id))return message('종료된 지역입니다. 지역 관리에서 다시 사용으로 바꾸면 입력할 수 있습니다.');if(!canLeave())return;selected8=id||selected8;jump17=ict8()?id:null;go6('entry',true)}
 function paintOther8(){
  const views={home:otherHome8,program:otherProgram8,entry:specialEntry8,chart:designView,query:reportView,data:dataView};
  $('work').innerHTML=views[screen]();
@@ -3437,7 +3752,7 @@ function seriesFor8(list,metric){
 function row8(list,m,from=1,to=month,label=null,group=null){
  const metricIndex=metrics8().findIndex(x=>x[0]===m),all=seriesFor8(list,m);
  const select=v=>v.slice(from-1,to),n=to-from+1;
- const targets=list.map(s=>{const a=data6.plan.targets[s.i];return m==='sum'?(a.every(numeric)?sum7(a):null):a[metricIndex]});
+ const targets=ict8()?[]:list.map(s=>{const a=data6.plan.targets[s.i];return m==='sum'?(a.every(numeric)?sum7(a):null):a[metricIndex]});
  const goal=targets.length&&targets.every(numeric)?sum7(targets):null;
  const value=sum7(select(all)),yearValue=sum7(all.slice(0,to));
  const s=list[0],id=label?'g'+(group||label):s.id;
@@ -3474,14 +3789,20 @@ function reviewNotes8(rows,q){
  }
  if(details.length&&!ict8()&&['actual','both'].includes(q.metric))notes.push('실인원이 연인원보다 큰 달이 있습니다. 일괄 등록 여부를 확인하세요. '+details.join(', '));
  if(ict8()){
-   const count=list.reduce((n,s)=>n+data6.values[s.id].slice(q.from-1,q.to).filter(a=>a.some(numeric)&&!a.every(numeric)).length,0);
-   if(count)notes.push('원격과 대면 중 한 항목만 입력된 지역·월이 '+count+'개입니다. 합계에 입력된 값만 반영했습니다.');
+   const matched=rows8().filter(s=>s.active&&rows.some(r=>r.id===s.id));
+   const keys=q.metric==='remote'?[0]:q.metric==='visit'?[1]:[0,1];
+   const gaps=[];
+   for(const s of matched)for(let j=q.from;j<=q.to;j++){
+    const pair=data6.values[s.id][j-1];
+    for(const k of keys)if(!numeric(pair[k]))gaps.push(j+'월 '+fullName8(s)+' '+(k?'대면':'원격'));
+   }
+   if(gaps.length)notes.push('미입력 '+gaps.length+'칸'+(gaps.length<=5?' ('+gaps.join(', ')+')':'')+'을 제외하고 합산했습니다.');
  }
  return notes;
 }
 function model8(){
  const q=query6,rows=filtered(),period=period6(q.from,q.to),name=deptNames8[team8];
- const notes=['월별 입력값을 합산했습니다. 미입력과 0을 구분하며 목표가 없는 지표의 달성률은 비워 둡니다.',...reviewNotes8(rows,q)];
+ const notes=[ict8()?'월별 입력값을 합산했습니다. 빈칸은 미입력, 0은 진료 없음입니다.':'월별 입력값을 합산했습니다. 미입력과 0을 구분하며 목표가 없는 지표의 달성률은 비워 둡니다.',...reviewNotes8(rows,q)];
  if(ict8())notes.push('합계는 원격과 대면의 합입니다. 세부 지역을 한 번씩만 반영해 시·군별 실적을 계산합니다.');
  else notes.push('사업별 실인원은 각 사업에서 입력한 월별 수치의 합입니다. 여러 사업의 참여자를 합쳐 고유 인원으로 표시하지 않습니다.');
  let text=[];
@@ -3499,14 +3820,14 @@ function rollupPanel8(m){
  if(!m.rollups8?.length)return '';
  return '<div class="roll8">'+[...counties11(),'전체'].map(g=>{
   const rs=m.rollups8.filter(r=>r.group===g);
-  return rs.length?'<div><b>'+county11(g)+'</b>'+rs.map(r=>'<span>'+r.metricName+' <strong>'+textValue(r.value,'건')+'</strong></span>').join('')+'</div>':''
+  return rs.length?'<div'+zone17(g)+'><b>'+county11(g)+'</b>'+rs.map(r=>'<span>'+r.metricName+' <strong>'+textValue(r.value,'건')+'</strong></span>').join('')+'</div>':''
  }).join('')+'</div>';
 }
 function filters8(){
  const q=query6;
  const pres=[['','기간 바로 선택'],['y','1월~기준월'],['1','1분기'],['2','2분기'],['3','3분기'],['4','4분기'],['a','상반기'],['b','하반기'],['all','연간']];
  return '<section class="card filters"><div class="row between"><div class="row range">'+mSelect('start6',q.from)+'<span>~</span>'+mSelect('end6',q.to)+select6('period6',pres,'','간편 기간')+'</div>'+btn('reset6','조건 초기화','refresh','flat')+'</div><div class="row choose">'+
- (ict8()?select6('sector6',[['','전체 지역'],...counties11().map(g=>[g,county11(g)])],q.sector,'지역'):'')+select6('metric6',metric6,q.metric,'실적 기준')+btn('filter6',q.ids?q.ids.length+'개 선택':ict8()?'세부 지역 선택':'사업 선택','filter',q.ids?'active':'')+select6('status6',status6,q.status,'실적 상태')+select6('sort6',[['default','기본 순서'],['high','달성률 높은 순'],['low','달성률 낮은 순']],q.sort,'정렬')+'</div></section>'
+ (ict8()?select6('sector6',[['','전체 지역'],...counties11().map(g=>[g,county11(g)])],q.sector,'지역'):'')+select6('metric6',metric6,q.metric,'실적 기준')+btn('filter6',q.ids?q.ids.length+'개 선택':ict8()?'세부 지역 선택':'사업 선택','filter',q.ids?'active':'')+select6('status6',ict8()?status6.filter(pair=>['all','recorded','empty'].includes(pair[0])):status6,q.status,'실적 상태')+(ict8()?'':select6('sort6',[['default','기본 순서'],['high','달성률 높은 순'],['low','달성률 낮은 순']],q.sort,'정렬'))+'</div></section>'
 }
 
 ;
@@ -3547,7 +3868,7 @@ function whole10(c){
  const title=c.caption||name+' · '+(cumul?'월별 누계':'월별 실적')+(s.compare?' 비교':'');
  const subtitle=[year7+'년 '+period,deptNames8[team8],c.caption?name:'',s.nameMetric,s.count,s.compare&&pages>1?(page+1)+' / '+pages:''].filter(Boolean).join('   ·   ');
  const rows=s.compare?rs.slice(page*maximum,(page+1)*maximum).map(r=>({...r,series:cumul?r.running:r.series})):[summary];
- const hint=s.reason||[s.count+(s.compare?' 비교':' 합계'),team8==='public'&&m==='total'&&!q.ids&&!q.sector&&base7().some(r=>r.kind==='family')?'가구 단위 사업 제외':'',cumul&&!goal&&!s.compare?'일부 목표가 없어 목표선 생략':'',s.compare?'':'입력된 실적만 합산'].filter(Boolean).join('  ·  ');
+ const hint=s.reason||[s.count+(s.compare?' 비교':' 합계'),team8==='public'&&m==='total'&&!q.ids&&!q.sector&&base7().some(r=>r.kind==='family')?'가구 단위 사업 제외':'',!ict8()&&cumul&&!goal&&!s.compare?'일부 목표가 없어 목표선 생략':'',s.compare?'':'입력된 실적만 합산'].filter(Boolean).join('  ·  ');
  return {...c,kind:s.compare?'heat':c.kind,focus:allScope10,metric:m,metricLabel:s.nameMetric,months,title,subtitle,
   source:'강원특별자치도재활병원   ·   '+source6(),rows,ict:ict8(),whole10:true,cumulative10:cumul,compare10:s.compare,hint10:hint,byCounty:false};
 }
@@ -3657,7 +3978,7 @@ function ranks8(){
  const ict=ict8(),m=sortMode8,rs=ict?counties11().map(g=>row8(rows8().filter(s=>s.group===g),m,1,month,county11(g),g)):rows8().map(s=>row8([s],m));
  rs.sort((a,b)=>(b.value??-1)-(a.value??-1));
  const max=Math.max(1,...rs.map(r=>r.value));
- return '<section class="card rank7"><div class="row between"><h2>'+(ict?'시·군별':'사업별')+' 누계</h2>'+seg('sort8',metrics8(),m)+'</div><div class="rankRows7 rank8 '+(ict?'county8':'')+'">'+rs.map(r=>'<button data-run="'+(ict?'list8':'detail8')+'" data-key="'+(ict?r.group:r.id)+'"><span>'+esc(r.name)+'</span><i><b style="width:'+100*(r.value||0)/max+'%;background:'+(ict?'#16898b':'#6067d8')+'"></b></i><strong>'+textValue(r.value,r.unit)+'</strong></button>').join('')+'</div></section>';
+ return '<section class="card rank7"><div class="row between"><h2>'+(ict?'시·군별':'사업별')+' 누계</h2>'+seg('sort8',metrics8(),m)+'</div><div class="rankRows7 rank8 '+(ict?'county8':'')+'">'+rs.map(r=>'<button'+zone17(r.group)+' data-run="'+(ict?'list8':'detail8')+'" data-key="'+(ict?r.group:r.id)+'"><span>'+esc(r.name)+'</span><i><b style="width:'+100*(r.value||0)/max+'%;background:'+(ict?'var(--z17,#16898b)':'#6067d8')+'"></b></i><strong>'+textValue(r.value,r.unit)+'</strong></button>').join('')+'</div></section>';
 }
 function otherHome8(){
  const ict=ict8(),desc=ict?counties11().length+'개 시·군 '+rows8().length+'개 세부 지역':rows8().length+'개 사업';
@@ -3665,7 +3986,7 @@ function otherHome8(){
 }
 function tile8(s){
  const rows=metrics8().map(([m])=>row8([s],m));
- return '<button class="card tile8" data-run="detail8" data-key="'+s.id+'"><div class="row between"><h2>'+esc(fullName8(s))+(s.active?'':' · 종료')+'</h2>'+icon6('chev')+'</div>'+rows.map(r=>'<div class="line8"><span>'+r.metricName+'</span><b>'+textValue(r.value,r.unit)+'</b><small>'+(r.goal?'목표 '+fmt(r.goal)+' · '+pct(r.rate):'')+'</small></div>'+(r.goal?'<div class="fill8"><i style="width:'+Math.min(100,100*(r.rate||0))+'%"></i></div>':'')).join('')+'</button>';
+ return '<button class="card tile8"'+zone17(s.group)+' data-run="detail8" data-key="'+s.id+'"><div class="row between"><h2>'+esc(fullName8(s))+(s.active?'':' · 종료')+'</h2>'+icon6('chev')+'</div>'+rows.map(r=>'<div class="line8"><span>'+r.metricName+'</span><b>'+textValue(r.value,r.unit)+'</b><small>'+(r.goal?'목표 '+fmt(r.goal)+' · '+pct(r.rate):'')+'</small></div>'+(r.goal?'<div class="fill8"><i style="width:'+Math.min(100,100*(r.rate||0))+'%"></i></div>':'')).join('')+'</button>';
 }
 function otherProgram8(){
  const ict=ict8(),s=rows8().find(r=>r.id===detail8);
@@ -3793,9 +4114,302 @@ const specialForm8=(()=>{
 
  return {entry,bind(){const page=$('enPage');if(page&&screen==='entry'&&data6)bindEntry(page)}};
 })();
-function specialEntry8(){return specialForm8.entry()}
-function bindSpecial8(){specialForm8.bind()}
-function resetSpecial8(){}
+// ICT uses an annual region roster. Only active areas carry over.
+// Explicitly empty, later-year, restored and shared states never import the old numbers.
+let board17=null,jump17=null;
+function freshIct17(regions=baseRegions11()){
+ const values={};
+ regions.forEach((s,i)=>values['r'+i]=allMonths.map(()=>[null,null]));
+ return {plan:{year:year7,team:'ict',regions,targets:regions.map(()=>[null,null])},values};
+}
+function init17(){
+ if(board17?.base===data6)return board17;
+ const all=rows8(),groups=Array.from(new Set(all.map(x=>x.group)));
+ const rows=groups.flatMap(g=>all.filter(s=>s.group===g));
+ const cells=structuredClone(data6.values);
+ return board17={base:data6,rows,groups,cells,changes:new Map(),seen:[],scope:'month',focus:null};
+}
+function value17(x){
+ let t=String(x??'').trim();
+ if(!t)return null;
+ if(!/^(?:\d{1,7}|\d{1,3}(?:,\d{3}){1,2})$/.test(t))return NaN;
+ const n=+t.replaceAll(',','');return n<10000000?n:NaN;
+}
+const ikey17=(id,m,k)=>id+'_'+m+'_'+k;
+function update17(id,m,k,text){
+ const b=board17,n=value17(text),tag=ikey17(id,m,k),prev=b.base.values[id][m-1][k];
+ b.cells[id][m-1][k]=n;
+ if(n===prev)b.changes.delete(tag);
+ else b.changes.set(tag,{id,m,k,text,n,erased:n===null&&numeric(prev)});
+ dirty=!!b.changes.size;
+}
+function read17(id,m,k){
+ return board17.changes.get(ikey17(id,m,k))?.text??String(board17.cells[id][m-1][k]??'');
+}
+function totals17(rows,a=month,z=month){
+ let x=0,y=0,rx=0,ry=0,empty=0,active=0;
+ for(const row of rows)for(let i=a-1;i<z;i++){
+  const p=board17.cells[row.id][i];
+  if(numeric(p[0])){x+=p[0];rx++}
+  if(numeric(p[1])){y+=p[1];ry++}
+  if(row.active){empty+=Number(!numeric(p[0]))+Number(!numeric(p[1]));active+=2}
+ }
+ return {x:rx?x:null,y:ry?y:null,total:rx+ry?x+y:null,empty,active};
+}
+function button17(cmd,label,cls='',title=''){
+ return '<button type="button" class="'+cls+'" data-ict="'+cmd+'"'+(title?' title="'+esc(title)+'" aria-label="'+esc(title)+'"':'')+'>'+label+'</button>';
+}
+function zone17(g){
+ if(!g||g==='전체'||!ict8())return '';
+ const key=String(g).replace(/군$/,'');
+ const colors=new Map([['고성','coast'],['정선','hill'],['철원','field'],['횡성','river']]);
+ const other=['rose','stone','coast','hill','field','river'];
+ let hash=0;
+ for(const c of key)hash=(hash*31+c.codePointAt(0))>>>0;
+ return ' data-zone17="'+(colors.get(key)||other[hash%other.length])+'"';
+}
+function ictEntry17(){
+ const b=init17(),m=month;
+ const header='<div class="i17title"><h1>월별 진료 실적</h1><div class="i17tools">'+
+  regionButton11()+button17('matrix',icon6('program')+'연간표')+btn('annualBeta','연간 엑셀','down','soft')+'</div></div>';
+ const months='<div class="i17months" aria-label="입력할 월">'+allMonths.map(j=>
+    '<button type="button" data-month17="'+j+'" aria-pressed="'+(j===m)+'">'+j+'월<i></i></button>').join('')+'</div>';
+ let body='';
+ for(const g of b.groups){
+  const group=b.rows.filter(s=>s.group===g);
+  body+='<tbody'+zone17(g)+'>';
+  group.forEach((s,j)=>{
+   const field=k=>{
+    const label=fullName8(s)+' '+m+'월 '+(k?'대면':'원격');
+    return '<td class="i17field"><input id="i17_'+s.id+'_'+k+'" data-region17="'+s.id+'" data-measure17="'+k+'" aria-label="'+esc(label)+'" inputmode="numeric" autocomplete="off" spellcheck="false" placeholder="—" value="'+esc(read17(s.id,m,k))+'" '+(s.active?'':'readonly')+'></td>';
+   };
+   body+='<tr data-row17="'+s.id+'"'+(s.active?'':' class="i17off"')+'>'+
+   (j===0?'<th scope="rowgroup" class="i17county" rowspan="'+group.length+'"><b>'+esc(county11(g))+'</b></th>':'')+
+   '<th scope="row" class="i17place">'+esc(s.name)+(s.active?'':'<small> 종료</small>')+'</th>'+
+   field(0)+field(1)+'<td class="i17sum" id="sum17_'+s.id+'"></td><td class="i17acc" id="acc17_'+s.id+'"></td></tr>';
+  });
+  body+='</tbody>';
+ }
+ const table='<section class="i17grid"><div class="i17caption"><h2>'+m+'월 입력 <small>단위 건</small></h2><div>'+
+  button17('help',icon6('ask')+'입력 방법','flat')+button17('first','','i17find')+'</div></div>'+
+  '<table aria-label="'+m+'월 세부 지역 진료 실적"><colgroup>'+['county','place','remote','visit','sum','acc'].map(k=>'<col class="i17col'+k+'">').join('')+'</colgroup>'+
+  '<thead><tr><th>시·군</th><th>세부 지역</th><th><i class="i17pin"></i>원격</th><th><i class="i17pin blue"></i>대면</th><th>월 합계</th><th>누계</th></tr></thead>'+body+
+  '<tfoot><tr><th colspan="2">전체 합계</th><td id="x17"></td><td id="y17"></td><td id="s17"></td><td id="a17"></td></tr></tfoot></table></section>';
+ const side='<aside class="i17aside"><div class="i17hero" id="hero17"></div><div class="i17legend"><div class="i17regionTop"><h2>시·군별 소계</h2><div>'+
+  button17('month',m+'월')+button17('year','누계')+'</div></div><div class="i17mini i17head"><span>지역</span><span>원격</span><span>대면</span><span>합계</span></div><div id="by17"></div></div>'+
+  '<div class="i17tip" id="tip17"></div></aside>';
+ const footer='<div class="i17actions"><div id="status17" role="status"></div><div class="i17tools">'+button17('undo','되돌리기','flat')+button17('save',icon6('save')+'저장','primary','변경 내용 저장 (Ctrl+S)')+'</div></div>';
+ return '<div id="board17">'+header+months+'<div class="i17split">'+table+side+'</div>'+footer+'</div>';
+}
+function refresh17(){
+ const b=board17,work=$('board17');if(!work||!b)return;
+ const mo=totals17(b.rows),yr=totals17(b.rows,1,month);
+ const pending=Array.from(b.changes.values()),bad=pending.filter(x=>Number.isNaN(x.n)),deleted=pending.filter(x=>x.erased);
+ const action=key=>work.querySelector('[data-ict="'+key+'"]');
+ for(const s of b.rows){
+  for(let k=0;k<2;k++){
+   const input=$('i17_'+s.id+'_'+k),n=b.cells[s.id][month-1][k];
+   input.setAttribute('aria-invalid',String(Number.isNaN(n)));
+   input.classList.toggle('iedit17',b.changes.has(ikey17(s.id,month,k)));
+   input.classList.toggle('imissing17',s.active&&n===null&&mo.active>mo.empty);
+  }
+  $('sum17_'+s.id).textContent=fmt(totals17([s]).total);
+  $('acc17_'+s.id).textContent=fmt(totals17([s],1,month).total);
+ }
+ for(const el of work.querySelectorAll('[data-month17]')){
+  const m=Number(el.dataset.month17),stat=totals17(b.rows,m,m),unsaved=pending.some(x=>x.m===m);
+  el.dataset.state=bad.some(x=>x.m===m)?'bad':unsaved?'edit':!stat.empty?'full':stat.active===stat.empty?'blank':'partial';
+  el.title=m+'월 · '+(unsaved?'저장 전 · ':'')+(stat.empty?'미입력 '+stat.empty+'칸':'입력 완료');
+  el.setAttribute('aria-label',el.title);
+ }
+ const prefix=month===1?'1월':'1~'+month+'월';
+ for(const [id,n]of [['x17',mo.x],['y17',mo.y],['s17',mo.total],['a17',yr.total]])$(id).textContent=fmt(n);
+ action('first').innerHTML=mo.empty?'미입력 '+mo.empty+'칸 '+icon6('chev'):icon6('check')+'입력 완료';
+ action('first').disabled=!mo.empty;
+ action('first').classList.toggle('none17',!mo.empty);
+ $('hero17').innerHTML='<div class="i17main"><span>'+month+'월 진료</span><strong>'+fmt(mo.total)+'<small>건</small></strong></div>'+
+ '<div class="i17kpi"><span>원격 <b>'+fmt(mo.x)+'</b></span><span>대면 <b>'+fmt(mo.y)+'</b></span></div>'+
+ '<div class="i17annual"><span>'+prefix+' 누계</span><strong>'+fmt(yr.total)+'건</strong></div>'+
+ '<div class="i17kpi"><span>원격 <b>'+fmt(yr.x)+'</b></span><span>대면 <b>'+fmt(yr.y)+'</b></span></div>';
+ const localMonth=b.scope==='month';
+ action('month').setAttribute('aria-pressed',String(localMonth));
+ action('year').setAttribute('aria-pressed',String(!localMonth));
+ const values=b.groups.map(g=>totals17(b.rows.filter(r=>r.group===g),localMonth?month:1,month));
+ const top=Math.max(...values.map(v=>v.total||0),1);
+ $('by17').innerHTML=b.groups.map((g,i)=>{
+  const v=values[i];
+  return '<button type="button" class="i17cg"'+zone17(g)+' data-county17="'+i+'" title="'+esc(county11(g))+' 입력칸으로 이동"><span class="i17mini"><b>'+esc(county11(g))+'</b><span>'+fmt(v.x)+'</span><span>'+fmt(v.y)+'</span><strong>'+fmt(v.total)+'</strong></span>'+
+   '<span class="i17bar"><i style="width:'+((v.x||0)*100/top)+'%"></i><i style="width:'+((v.y||0)*100/top)+'%"></i></span></button>';
+ }).join('');
+ const missing=b.rows.filter(r=>r.active&&b.cells[r.id][month-1].some(x=>x===null));
+ const label=s=>b.rows.some(r=>s!==r&&s.name===r.name)?fullName8(s):s.name;
+ $('tip17').innerHTML=missing.length&&missing.length<=6?'<b>미입력</b> '+missing.map(s=>esc(label(s))+' '+b.cells[s.id][month-1].map((v,i)=>v===null?(i?'대면':'원격'):'').filter(Boolean).join('·')).join('　'):'<b>Enter</b> 다음 칸　 <b>Ctrl+V</b> 표 붙여넣기';
+ const status=$('status17');status.classList.toggle('err',!!bad.length);
+ const changedMonths=[...new Set(pending.map(x=>x.m))].sort((a,b)=>a-b);
+ status.textContent=bad.length?bad[0].m+'월 등 '+bad.length+'칸 확인 · 0~9,999,999 사이의 정수만 입력하세요.':dirty?(changedMonths.length>3?changedMonths.length+'개월':changedMonths.join('·')+'월')+' 변경 '+pending.length+'칸'+(deleted.length?' · '+deleted.length+'칸 삭제 예정':'')+' · 저장 전':month+'월 입력 '+(mo.active-mo.empty)+' / '+mo.active+'칸'+(mo.empty?'　빈칸은 미입력':'');
+ action('save').disabled=!dirty||!!bad.length;
+ action('undo').disabled=!dirty;
+ action('save').innerHTML=icon6('save')+(dirty?pending.length+'칸 저장':'저장');
+ return {pending,bad,deleted};
+}
+
+// The form is a local draft until the user saves. A month change never discards work.
+function pick17(el){
+ if(!el||el.readOnly)return;
+ el.focus({preventScroll:true});el.select();
+ const box=el.getBoundingClientRect();
+ if(box.bottom>innerHeight-90||box.top<90)el.scrollIntoView({block:'center',behavior:'instant'});
+}
+function visit17(m,id,k=0){
+ if(m<1||m>12)return;
+ if(month!==m){setPeriod8(m);render6()}
+ if(id)pick17($('i17_'+id+'_'+k));
+}
+function groupedPaste17(table,rows){
+ // A full month of two source columns may also contain per-county totals
+ // and the overall total. Validate the whole block before changing a cell.
+ const groups=[...new Set(rows.map(r=>r.group))];
+ const size=rows.length+groups.length,overall=table.length===size+1;
+ if(!(overall||table.length===size)||table.some(a=>a.length!==2))return null;
+ const equalSum=(line,items)=>line&&[0,1].every(k=>{
+  const cells=items.map(a=>value17(a[k])),v=value17(line[k]);
+  if(!cells.every(x=>x===null||numeric(x)))return false;
+  const sum=sum7(cells);
+  return v===sum||sum===null&&v===0;
+ });
+ const output=[];
+ let pos=overall?1:0;
+ for(const group of groups){
+  const len=rows.filter(r=>r.group===group).length;
+  const source=table.slice(pos,pos+len);pos+=len;
+  if(!equalSum(table[pos++],source))return null;
+  output.push(...source);
+ }
+ if(overall&&!equalSum(table[0],output))return null;
+ return output;
+}
+function paste17(el,raw){
+ const lines=raw.replace(/\r\n?/g,'\n').replace(/\n+$/,'').split('\n');
+ if(lines.length>129||raw.length>18000)return message('한 번에 64개 지역까지 붙여넣을 수 있습니다.');
+ let table=lines.map(x=>x.split('\t'));
+ const start=Number(el.dataset.measure17);
+ const width=table[0].length,b=board17,rows=b.rows.filter(s=>s.active),pos=rows.findIndex(x=>x.id===el.dataset.region17);
+ let grouped=false;
+ if(pos===0&&start===0&&width===2&&table.length>rows.length){
+  const data=rows.length===b.rows.length&&groupedPaste17(table,rows);
+  if(!data)return message('지역 수나 시·군별 소계가 맞지 않습니다. 붙여넣지 않았습니다.');
+  table=data;grouped=true;
+ }
+ if(pos<0||pos+table.length>rows.length||width+start>2||table.some(x=>x.length!==width))return message('선택한 지역부터 원격·대면 두 열까지만 붙여넣으세요. 가로 합계 열은 제외해 주세요.');
+ const patches=[];
+ for(let j=0;j<table.length;j++)for(let k=0;k<width;k++){
+   const text=table[j][k].trim();
+   if(!text)continue;
+   if(!numeric(value17(text)))return message('입력할 수 없는 값이 있어 붙여넣지 않았습니다. 숫자 칸만 선택해 주세요.');
+   const id=rows[pos+j].id,col=start+k;
+   patches.push({id,col,text,orig:read17(id,month,col)});
+ }
+ if(!patches.length)return;
+ const replace=patches.filter(x=>x.orig!==''&&value17(x.orig)!==value17(x.text));
+ const how=grouped?'시·군별 소계를 확인했습니다. 합계와 소계 행을 빼고 화면에 보이는 '+rows.length+'개 지역 순서로 넣습니다.\n':'';
+ if((replace.length||grouped)&&!confirm(how+(replace.length?'기존 값 '+replace.length+'칸을 바꿉니다. ':'')+month+'월에 붙여넣을까요?'))return;
+ for(const {id,col,text} of patches){
+   update17(id,month,col,text);
+   $('i17_'+id+'_'+col).value=text;
+ }
+ refresh17();message(patches.length+'칸을 붙여넣었습니다. 확인 후 저장하세요.');
+}
+async function save17(){
+ if(!dirty||!board17||loading||board17.base!==data6)return;
+ const state=refresh17();if(!state)return;
+ const {pending,bad,deleted}=state;
+ if(bad.length){const v=bad[0];visit17(v.m,v.id,v.k);return}
+ const months=[...new Set(pending.map(v=>v.m))].sort((a,b)=>a-b);
+ if(deleted.length&&!confirm('저장된 숫자 '+deleted.length+'칸을 비웁니다. 저장할까요?'))return;
+ const next=structuredClone(data6);
+ for(const p of pending)next.values[p.id][p.m-1][p.k]=p.n;
+ if(await saveState(next,months.join('·')+'월 ICT 진료 실적 '+pending.length+'칸을 저장했습니다.')){
+   board17=null;render6();
+ }
+}
+function yearly17(){
+ const b=board17;
+ if([...b.changes.values()].some(x=>Number.isNaN(x.n)))return message('잘못된 숫자를 먼저 수정해 주세요.');
+ modal(year7+'년 지역별 진료 실적','<div class="i17year"><div class="row between"><div class="i17types">'+
+  [['total','합계'],['x','원격'],['y','대면']].map(([v,t])=>button17(v,t)).join('')+'</div><span>'+ (dirty?'저장 전 변경 포함 · ':'')+'단위 건</span></div><div id="ytable17"></div><div class="row between">'+
+  '<small>월을 누르면 해당 월 입력 화면으로 이동합니다.</small>'+btn('close','닫기')+'</div></div>');
+ const dlg=$('modal');
+ function draw(metric){
+  for(const el of dlg.querySelectorAll('[data-ict]'))el.setAttribute('aria-pressed',String(el.dataset.ict===metric));
+  function line(rows,label,cls=''){
+   const t=totals17(rows,1,12),monthly=allMonths.map(m=>totals17(rows,m,m));
+   return '<tr class="'+cls+'"'+(cls==='yall17'?'':zone17(rows[0]?.group))+'><th scope="row">'+esc(label)+'</th><td>'+fmt(t[metric])+'</td>'+monthly.map((v,i)=>'<td class="'+(i+1===month?'focus17':'')+'">'+fmt(v[metric])+'</td>').join('')+'</tr>';
+  }
+  $('ytable17').innerHTML='<table><thead><tr><th>시·군 / 지역</th><th>연간</th>'+allMonths.map(m=>'<th><button data-jump17="'+m+'">'+m+'월</button></th>').join('')+'</tr></thead><tbody>'+
+   line(b.rows,'전체','yall17')+b.groups.map(g=>{
+    const rs=b.rows.filter(s=>s.group===g);
+    return line(rs,county11(g)+' 소계','yc17')+rs.map(s=>line([s],s.name+(s.active?'':' (종료)'))).join('');
+   }).join('')+'</tbody></table>';
+ }
+ draw('total');
+ dlg.querySelector('.i17year').onclick=e=>{
+  const btn=e.target.closest('button');if(!btn)return;
+  if(btn.dataset.ict)draw(btn.dataset.ict);
+  if(btn.dataset.jump17){dlg.close();visit17(+btn.dataset.jump17)}
+ };
+}
+function bindEntry17(){
+ const b=board17,p=$('board17');if(!b||!p)return;
+ const editables=()=>Array.from(p.querySelectorAll('input[data-region17]:not([readonly])'));
+ refresh17();
+ if(jump17){const id=jump17;jump17=null;pick17($('i17_'+id+'_0'))}
+ p.oninput=e=>{
+  const el=e.target;
+  if(!el.dataset.region17||el.readOnly)return;
+  update17(el.dataset.region17,month,Number(el.dataset.measure17),el.value);refresh17();
+ };
+ p.onfocusin=e=>{if(e.target.dataset.region17)e.target.select()};
+ p.onpaste=e=>{
+  const el=e.target;if(!el.dataset.region17||el.readOnly)return;
+  const raw=e.clipboardData?.getData('text/plain')||'';
+  if(!/[\r\n\t]/.test(raw))return;
+  e.preventDefault();paste17(el,raw);
+ };
+ p.onkeydown=e=>{
+  const el=e.target;if(!el.dataset.region17||el.readOnly||e.isComposing)return;
+  if(e.ctrlKey||e.metaKey){if(e.key==='Enter'){e.preventDefault();save17()}return}
+  const list=editables(),idx=list.indexOf(el);
+  const n=e.key==='Enter'?(e.shiftKey?-1:1):e.key==='ArrowUp'?-2:e.key==='ArrowDown'?2:0;
+  if(n){e.preventDefault();if(idx+n>=list.length)p.querySelector('[data-ict=save]').focus();else pick17(list[idx+n])}
+ };
+ p.onclick=async e=>{
+  const t=e.target.closest('button');if(!t||loading||t.disabled)return;
+  if(t.hasAttribute('data-month17'))return visit17(+t.dataset.month17);
+  if(t.hasAttribute('data-county17')){
+   const list=b.rows.filter(r=>r.active&&r.group===b.groups[+t.dataset.county17]),r=list.find(x=>b.cells[x.id][month-1].includes(null))||list[0];
+   if(r)visit17(month,r.id,Math.max(0,b.cells[r.id][month-1].indexOf(null)));
+   else message('이 지역은 입력이 종료됐습니다.');
+   return;
+  }
+  switch(t.dataset.ict){
+   case 'save':return save17();
+   case 'first':return pick17(editables().find(el=>!numeric(value17(el.value))));
+   case 'undo':if(confirm('저장 전 변경한 '+b.changes.size+'칸을 모두 되돌릴까요?')){board17=null;dirty=false;render6()}return;
+   case 'month':case 'year':b.scope=t.dataset.ict;refresh17();return;
+   case 'matrix':return yearly17();
+   case 'help':return modal('실적 입력 방법','<div class="i17guide"><p><b>Enter 또는 Tab</b> 원격 → 대면 → 다음 지역</p><p><b>↑ ↓</b> 같은 열에서 위아래로 이동</p><p><b>Ctrl+V</b> 한 열 또는 원격·대면 두 열 붙여넣기</p><p>한 달치 전체를 옮길 때는 지역 순서를 확인한 뒤 첫 번째 원격 칸에 붙여넣으세요. 두 열을 함께 복사하면 시·군별 소계 행을 확인해 제외합니다. 오른쪽 합계 열은 빼 주세요.</p><p>붙여넣은 빈칸은 기존 값을 유지합니다.</p><p><b>0</b> 실적 없음　 <b>빈칸</b> 미입력</p><p><b>Ctrl+S</b> 여러 달을 한 번에 저장</p></div>'+btn('close','닫기','','primary'));
+  }
+ };
+}
+document.addEventListener('keydown',e=>{
+ if((e.ctrlKey||e.metaKey)&&e.key.toLowerCase()==='s'&&screen==='entry'&&team8==='ict'&&$('board17')&&!$('modal').open){
+  e.preventDefault();save17().catch(err=>problem(err.message));
+ }
+});
+
+function specialEntry8(){return ict8()?ictEntry17():specialForm8.entry()}
+function bindSpecial8(){if(ict8())bindEntry17();else specialForm8.bind()}
+function resetSpecial8(){board17=null}
 
 ;
 // A plan is read in the selected workspace. Only numeric targets are saved.
@@ -4264,6 +4878,7 @@ function begin12(d){
  pending=d;dirty=true;problem();render6();window.scrollTo(0,0);
 }
 async function parsePlan6(file){
+ if(team8==='ict')return;
  if(!file||screen!=='plan'||!admin||demo7||loading||!ready||unavailable||pending)return;
  problem();loading=true;lock6(true);
  try{
@@ -4355,7 +4970,7 @@ function annualBeta(){
   }
   if(!m.rows.length)return message('등록된 항목이 없습니다.');
   m.title=year7+'년 '+deptNames8[team8]+' 연간 실적';
-  m.subtitle='1~12월 · 전체 항목';
+  m.subtitle=ict8()?'전체 지역': '1~12월 · 전체 항목';
   m.summary='';m.memo='';
   download6(year7+'_'+deptNames8[team8]+'_연간실적.xlsx',deptXlsx(m),'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
  }finally{ Object.assign(query6,old); }
@@ -4493,6 +5108,7 @@ document.addEventListener('keydown',e=>{if(e.target.id==='srcQuestion'&&e.key===
 window.addEventListener('beforeunload',e=>{if(dirty){e.preventDefault();e.returnValue=''}});
 const check6=()=>{if(!local&&ready&&!dirty&&!loading&&!document.hidden&&!$('modal').open&&!document.activeElement?.matches('input,select,textarea'))readSite(true)};
 window.addEventListener('focus',check6);setInterval(check6,120000);
+if(team8==='ict')screen='entry';
 if(default8[2]==='data')screen='data';
 configure8();readSite();
 
