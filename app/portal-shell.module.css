@@ -39,23 +39,23 @@
   gap: 2px;
   padding: 3px;
   border-radius: 10px;
-  background: #dbe5ec;
+  background: #dfe5ef;
 }
 .range button {
   min-height: 31px;
   padding: 3px 14px;
   border-radius: 7px;
   white-space: nowrap;
-  color: #40596c;
+  color: #42516a;
   font-size: 14px;
   font-weight: 590;
   cursor: pointer;
 }
 .range button:disabled { cursor: not-allowed; opacity: .58; }
-.range button:hover:enabled { background: #eef4f7; }
+.range button:hover:enabled { background: #f3f5fa; }
 .range button[aria-pressed=true]:enabled {
   background: white;
-  color: #075f55;
+  color: var(--portal-accent);
   font-weight: 710;
   box-shadow: 0 1px 4px #173e5e24;
 }

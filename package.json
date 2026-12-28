@@ -3,7 +3,9 @@
   "version": "0.1.0",
   "private": true,
   "scripts": {
+    "predev": "node tools/prepare-preview.mjs",
     "dev": "next dev",
+    "prebuild": "node tools/prepare-preview.mjs",
     "build": "next build",
     "start": "next start",
     "lint": "eslint",
@@ -14,13 +16,18 @@
     "test:team": "node --test tests/admin-team-participants-sql.test.cjs tests/team-chat-feed.test.cjs tests/team-chat-window.test.cjs tests/team-chat-mentions.test.cjs tests/team-chat-notice.test.cjs tests/team-chat-notices-sql.test.cjs tests/team-identity-components.test.cjs tests/team-identity-sql.test.cjs tests/schedule-team-owner.test.cjs tests/team-responsibility-sql.test.cjs"
   },
   "dependencies": {
+    "@rhwp/core": "0.9.3",
     "@supabase/supabase-js": "^2.104.0",
+    "@zrimo/viewer": "0.1.2",
+    "heic-to": "1.6.7",
     "jszip": "^3.10.1",
     "lucide-react": "^1.9.0",
     "next": "16.2.4",
+    "pako": "2.1.0",
     "pretendard": "1.3.9",
     "react": "19.2.4",
-    "react-dom": "19.2.4"
+    "react-dom": "19.2.4",
+    "utif": "3.1.0"
   },
   "devDependencies": {
     "@tailwindcss/postcss": "^4",

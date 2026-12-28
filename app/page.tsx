@@ -4,6 +4,7 @@ import { useCallback, useEffect, useMemo, useState, useRef } from 'react';
 import shell from './portal-shell.module.css';
 import { supabase } from '@/lib/supabase';
 import SharedDashboard from '@/app/components/shared-dashboard';
+import { usePortalInstall } from '@/app/components/use-portal-install';
 import DeviceAccessGate from '@/app/components/device-access-gate';
 import DeviceManagerModal from '@/app/components/device-manager-modal';
 import UndoToast, { type UndoNotice } from '@/app/components/undo-toast';
@@ -159,6 +160,7 @@ function createPortalUploadRunner() {
 }
 
 export default function IntegratedPortal() {
+  const installPortal = usePortalInstall();
   const [isAuthenticated, setIsAuthenticated] = useState(false);
   const team = useTeamIdentity(isAuthenticated);
   const [isDeviceAdmin, setIsDeviceAdmin] = useState(false);
@@ -185,7 +187,8 @@ export default function IntegratedPortal() {
   const [uploading, setUploading] = useState(false);
   const [uploadItems, setUploadItems] = useState<UploadItem[]>([]);
   const uploadBusyRef = useRef(false);
-  const [previewFile, setPreviewFile] = useState<DocumentFile | null>(null);
+  const [preview, setPreview] = useState<{ file: DocumentFile; group?: readonly DocumentFile[] } | null>(null);
+  const previewFile = preview?.file ?? null;
   const [metadataAvailable, setMetadataAvailable] = useState(false);
   const [responsibilityAvailable, setResponsibilityAvailable] = useState(false);
   const [myScheduleName, setMyScheduleName] = useState('');
@@ -224,6 +227,8 @@ export default function IntegratedPortal() {
 
   useEffect(() => {
     const frame = window.requestAnimationFrame(() => {
+      const initialView = new URLSearchParams(window.location.search).get('view');
+      if (initialView === 'files' || initialView === 'calendar') setViewMode(initialView);
       setIsMounted(true);
       try { setMyScheduleName(localStorage.getItem('portal-schedule-person') ?? ''); } catch { /* Optional preference. */ }
     });
@@ -1286,6 +1291,7 @@ export default function IntegratedPortal() {
               
               {viewMode === 'dashboard' ? (
                 <SharedDashboard
+                  onInstall={installPortal}
                   scopeControl={scheduleScope}
                   onAddSchedule={onAddSchedule}
                   schedules={visibleSchedules}
@@ -1396,7 +1402,7 @@ export default function IntegratedPortal() {
                   onDownload={(file) => void handleDownload(file.url, file.name)}
                   onDelete={onDeleteFile}
                   onUpdate={updateDocument}
-                  onPreview={setPreviewFile}
+                  onPreview={(file, group) => setPreview({ file, group })}
                 />
               )}
             </div>
@@ -1407,14 +1413,16 @@ export default function IntegratedPortal() {
       {isWeeklyPrintOpen && <WeeklySchedulePrint schedules={visibleSchedules} initialStartDate={todayStr} scopeLabel={showMySchedules ? `${effectiveScheduleName} 님의 일정` : '팀 전체 일정'} onClose={() => setIsWeeklyPrintOpen(false)} />}
       <DocumentPreviewModal
         file={previewFile}
-        onClose={() => setPreviewFile(null)}
+        group={preview?.group}
+        onSelect={file => setPreview({ file, group: preview?.group })}
+        onClose={() => setPreview(null)}
         onDownload={(file) => void handleDownload(file.url, file.name)}
         relatedSchedules={previewFile ? schedules.filter((schedule) => Array.isArray(schedule.linked_file_ids) && schedule.linked_file_ids.some((id: number | string) => Number(id) === Number(previewFile.id)))
           .sort((a, b) => a.date.localeCompare(b.date)).map((schedule) => ({ id: Number(schedule.id), title: formatScheduleTitle(schedule), date: formatScheduleDateRange(schedule) })) : []}
         onOpenSchedule={(id) => {
           const schedule = schedules.find((row) => Number(row.id) === id);
           if (!schedule) return;
-          setPreviewFile(null);
+          setPreview(null);
           setRecurrenceScope('this');
           showScheduleDetail(schedule);
         }}
@@ -1443,9 +1451,11 @@ export default function IntegratedPortal() {
         categories={categories}
         schedules={schedules}
         messages={messages}
-        onSelectFile={(result) => {
-          const file = files.find((entry) => String(entry.id) === String(result.id));
-          if (file) setPreviewFile(file);
+        onSelectFile={(result, matchingIds) => {
+          const byId = new Map(files.map(file => [String(file.id), file]));
+          const file = byId.get(String(result.id));
+          const group = matchingIds.map(id => byId.get(String(id))).filter(entry => entry !== undefined);
+          if (file) setPreview({ file, group });
         }}
         onSelectCategory={(category) => openFolder(category.name)}
         onSelectSchedule={openListedSchedule}
@@ -1534,7 +1544,10 @@ export default function IntegratedPortal() {
               {selectedSchedule.location && <p className="break-words"><span className="mr-2 font-bold text-slate-600">장소</span>{selectedSchedule.location}</p>}
               {!!selectedSchedule.linked_file_ids?.length && <div><p className="mb-2 font-bold text-slate-600">관련 문서</p><ul className="space-y-1">{selectedSchedule.linked_file_ids.map((id: number) => {
                 const file = files.find((candidate) => Number(candidate.id) === Number(id));
-                return <li key={id}>{file ? <button onClick={() => setPreviewFile(file)} className="min-h-10 w-full break-words rounded-lg border border-blue-200 bg-white px-3 py-2 text-left text-sm font-bold text-blue-700 hover:bg-blue-50">{file.name}</button> : <span className="text-xs text-slate-500">삭제되었거나 접근할 수 없는 문서</span>}</li>;
+                return <li key={id}>{file ? <button onClick={() => {
+                  const linked = selectedSchedule.linked_file_ids?.map((linkedId: number) => files.find(item => Number(item.id) === Number(linkedId)));
+                  setPreview({ file, group: linked?.filter((entry): entry is DocumentFile => Boolean(entry)) });
+                }} className="min-h-10 w-full break-words rounded-lg border border-blue-200 bg-white px-3 py-2 text-left text-sm font-bold text-blue-700 hover:bg-blue-50">{file.name}</button> : <span className="text-xs text-slate-500">삭제되었거나 접근할 수 없는 문서</span>}</li>;
               })}</ul></div>}
             </div> : null}
             {isRecurringSchedule(selectedSchedule) && (

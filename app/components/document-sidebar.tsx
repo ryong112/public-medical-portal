@@ -184,7 +184,7 @@ export default function DocumentSidebar({
     <aside
       aria-label="문서 분류"
       onKeyDown={drawerKeys}
-      className={`absolute inset-y-0 left-0 z-50 flex w-[min(23rem,95vw)] shrink-0 flex-col overflow-x-hidden border-r border-(--portal-line) bg-[#f1f5f8] text-slate-900 shadow-xl transition-transform duration-200 motion-reduce:transition-none xl:visible xl:relative xl:inset-auto xl:z-auto xl:w-[clamp(278px,17vw,308px)] xl:translate-x-0 xl:shadow-none ${open ? 'translate-x-0' : 'invisible -translate-x-full'}`}
+      className={`absolute inset-y-0 left-0 z-50 flex w-[min(23rem,95vw)] shrink-0 flex-col overflow-x-hidden border-r border-(--portal-line) bg-(--portal-sidebar) text-slate-900 shadow-xl transition-transform duration-200 motion-reduce:transition-none xl:visible xl:relative xl:inset-auto xl:z-auto xl:w-[clamp(278px,17vw,308px)] xl:translate-x-0 xl:shadow-none ${open ? 'translate-x-0' : 'invisible -translate-x-full'}`}
     >
       <nav aria-label="주요 화면" className={styles.nav}>
         <button type="button" onClick={() => { onHome(); onClose(); }} aria-current={view === 'dashboard' ? 'page' : undefined}>
@@ -304,8 +304,8 @@ export default function DocumentSidebar({
               if (event.key === 'Enter' && (event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229)) event.preventDefault();
             }}
             onChange={(event) => { setDraft(event.target.value); setCreateError(''); }}
-            className="h-10 min-w-0 flex-1 rounded-lg border border-[#adbfcc] bg-slate-50 px-3 text-base font-medium text-slate-900 outline-none placeholder:text-slate-600 focus:border-teal-600 focus:ring-2 focus:ring-teal-50 xl:text-sm" />
-          <button type="submit" disabled={busy || Boolean(loadError)} aria-label="분류 추가" className="flex h-10 shrink-0 items-center gap-1 rounded-lg bg-[#d6e9e6] px-3 text-sm font-semibold text-[#085e58] hover:bg-teal-800 hover:text-white disabled:opacity-50">
+            className="h-10 min-w-0 flex-1 rounded-lg border border-(--portal-line) bg-slate-50 px-3 text-base font-medium text-slate-900 outline-none placeholder:text-slate-600 focus:border-teal-600 focus:ring-2 focus:ring-teal-50 xl:text-sm" />
+          <button type="submit" disabled={busy || Boolean(loadError)} aria-label="분류 추가" className="flex h-10 shrink-0 items-center gap-1 rounded-lg bg-[#d9eee9] px-3 text-sm font-semibold text-[#085e58] hover:bg-teal-800 hover:text-white disabled:opacity-50">
             {saving ? <LoaderCircle size={16} className="animate-spin motion-reduce:animate-none" /> : <Plus size={16} />}추가
           </button>
         </div>

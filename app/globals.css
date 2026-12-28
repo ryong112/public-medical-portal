@@ -3,13 +3,17 @@
 :root {
   --background: #ffffff;
   --foreground: #171717;
-  --portal-ink: #172f43;
-  --portal-accent: #076e61;
-  --portal-line: #cbd7df;
-  --portal-paper: #f8fafc;
-  --portal-muted: #526979;
-  --portal-background: #e9eff3;
-  --portal-navy: #193449;
+  --portal-ink: #1c273d;
+  --portal-accent: #007669;
+  --portal-line: #d2d9e4;
+  --portal-paper: #fafbfe;
+  --portal-muted: #53617a;
+  --portal-background: #eef1f6;
+  --portal-navy: #19243b;
+  --portal-sidebar: #f5f7fb;
+  --portal-wash: #e4e9f2;
+  --portal-soft: #dff4ed;
+  --portal-depth: 0 2px 5px #1d305007, 0 6px 18px #1d305004;
 }
 
 @theme inline {

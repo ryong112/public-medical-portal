@@ -62,6 +62,27 @@ export async function downloadDocumentBlob(reference: unknown, signal?: AbortSig
     await response.body?.cancel().catch(() => undefined);
     throw tooBig();
   }
+  // A chunked response may not include Content-Length. Stop before buffering an oversized preview.
+  if (maxBytes !== undefined && response.body) {
+    const reader = response.body.getReader();
+    const chunks: BlobPart[] = [];
+    let length = 0;
+    try {
+      while (true) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        length += value.byteLength;
+        if (length > maxBytes) {
+          await reader.cancel().catch(() => undefined);
+          throw tooBig();
+        }
+        chunks.push(value);
+      }
+      return new Blob(chunks);
+    } finally {
+      reader.releaseLock();
+    }
+  }
   const blob = await response.blob();
   if (maxBytes !== undefined && blob.size > maxBytes) throw tooBig();
   return blob;

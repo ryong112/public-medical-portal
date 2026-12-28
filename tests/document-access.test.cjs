@@ -14,7 +14,7 @@ const compiled = ts.transpileModule(readFileSync(path.join(__dirname, '../lib/do
 const load = (fetchMock = fetch, token = 'approved-fixture') => {
   const exports = {};
   vm.runInNewContext(compiled, {
-    exports, URL, fetch: fetchMock,
+    exports, URL, Blob, fetch: fetchMock,
     process: { env: { NEXT_PUBLIC_SUPABASE_URL: project, NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY: 'fixture-key' } },
     require: () => ({ supabase: { auth: { getSession: async () => ({ data: { session: token ? { access_token: token } : null } }) } } }),
   });
@@ -61,4 +61,15 @@ test('a missing session or Storage access denial never falls back to unauthentic
   const access = load(async () => { requests += 1; return new Response(null, { status: 403 }); });
   await assert.rejects(access.downloadDocumentBlob('storage://files/report.pdf'), /권한/);
   assert.equal(requests, 1);
+});
+
+test('preview byte limit is enforced while reading a stream even without a trustworthy length', async () => {
+  const read = async (size, headers) => {
+    const { downloadDocumentBlob } = load(async () => new Response('test', { headers }));
+    return downloadDocumentBlob('storage://files/demo.txt', undefined, size);
+  };
+  assert.equal(await (await read(4)).text(), 'test');
+  await assert.rejects(read(3), /다운로드/);
+  await assert.rejects(read(3, { 'Content-Length': '2' }), /다운로드/);
+  await assert.rejects(read(3, { 'Content-Length': '4' }), /다운로드/);
 });

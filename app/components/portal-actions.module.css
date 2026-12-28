@@ -13,19 +13,19 @@
   cursor: pointer;
 }
 .navItem { color: #f5f9ff; font-weight: 620; }
-.navItem > svg { color: #c4d9e6; }
+.navItem > svg { color: #c8d5ec; }
 .navItem::after {
   content: '';
   position: absolute;
   inset: auto 12px 2px;
   height: 2px;
   border-radius: 2px;
-  background: #84e2ce;
+  background: #72e5ca;
   transform: scaleX(0);
 }
 .navItem:is(:hover, :focus-visible) { background: #ffffff20; }
 .navItem:is(:hover, :focus-visible, [aria-pressed='true'])::after { transform: scaleX(1); }
-.navItem[aria-pressed='true'] { color: #a1f2de; background: #ffffff0c; }
+.navItem[aria-pressed='true'] { color: #90eed7; background: #ffffff12; }
 .navItem[aria-pressed='true'] > svg { color: inherit; }
 
 .destinations {

@@ -8,10 +8,11 @@ import {
   documentMatches, documentType, documentTypes, folderDocuments, saveDocumentBlob, sortDocuments,
   type DocumentOrder, type DocumentType,
 } from '@/lib/document-folder';
-import DocumentLibrary, { formatDocumentSize, type DocumentLibraryProps } from './document-library';
+import DocumentLibrary, { formatDocumentSize, type DocumentFile, type DocumentLibraryProps } from './document-library';
 import { RenameCategoryDialog } from './category-actions';
 
-type Props = Omit<DocumentLibraryProps, 'selectedCategory' | 'selection' | 'searchQuery' | 'allFiles'> & {
+type Props = Omit<DocumentLibraryProps, 'selectedCategory' | 'selection' | 'searchQuery' | 'allFiles' | 'onPreview'> & {
+  onPreview: (file: DocumentFile, results: readonly DocumentFile[]) => void;
   selectedCategory: string;
   error: string;
   loading: boolean;
@@ -25,7 +26,7 @@ const secondary = button + ' border border-[var(--portal-line)] bg-white enabled
 const pageSize = 60;
 
 export default function DocumentWorkspace({
-  selectedCategory, files, loading, error, onUpload, onRefresh, onRename, uploadItems = [], ...library
+  selectedCategory, files, loading, error, onUpload, onRefresh, onRename, onPreview, uploadItems = [], ...library
 }: Props) {
   const [isDragOver, setIsDragOver] = useState(false);
   const [query, setQuery] = useState('');
@@ -179,10 +180,11 @@ export default function DocumentWorkspace({
         <div role="group" aria-label="파일 형식" className="grid w-full grid-cols-3 gap-1.5 min-[360px]:grid-cols-4 sm:flex sm:w-auto sm:flex-wrap">
           {documentTypes.map((item) => <button key={item} type="button" aria-pressed={type === item}
             onClick={() => { if (type !== item) { setType(item); resetList(); } }}
-            className={`flex min-h-8 cursor-pointer flex-wrap items-center justify-center gap-x-1.5 rounded-lg px-1 text-[13px] transition-colors first:col-span-3 focus-visible:outline-[var(--portal-accent)] min-[360px]:first:col-span-2 sm:px-3 sm:text-sm ${type === item ? 'bg-[#d2ebe6] font-bold text-teal-900' : 'font-medium text-[var(--portal-muted)] hover:bg-slate-100 hover:text-[var(--portal-ink)]'}`}>
+            className={`flex min-h-8 cursor-pointer flex-wrap items-center justify-center gap-x-1.5 rounded-lg px-1 text-[13px] transition-colors first:col-span-3 focus-visible:outline-[var(--portal-accent)] min-[360px]:first:col-span-2 sm:px-3 sm:text-sm ${type === item ? 'bg-(--portal-soft) font-bold text-teal-900' : 'font-medium text-[var(--portal-muted)] hover:bg-slate-100 hover:text-[var(--portal-ink)]'}`}>
             {item}{!!counts.get(item) && <span className="tabular-nums">{counts.get(item)}</span>}
           </button>)}
         </div>
+        {results.length > 0 && <span className="hidden text-xs font-medium text-(--portal-muted) 2xl:inline">파일명을 누르면 미리보기가 열립니다</span>}
         <div className="flex w-full items-center justify-between gap-3 text-xs sm:w-auto sm:text-sm">
           {results.length > 0 && <label className="flex cursor-pointer items-center gap-2 font-medium">
             <input type="checkbox" className="size-4 cursor-pointer accent-[var(--portal-accent)]" checked={selection.length === results.length}
@@ -197,7 +199,7 @@ export default function DocumentWorkspace({
       </div>
       <div ref={list} className="custom-scrollbar min-h-0 flex-1 overflow-y-auto md:scroll-pt-12 overscroll-contain rounded-b-2xl border-t border-[var(--portal-line)] bg-[var(--portal-paper)] [@media(max-height:640px)]:overflow-visible">
         {(!loading && !error || results.length > 0 || visibleUploads.length > 0) ? <>
-          <DocumentLibrary {...library} files={results.slice(0, limit)} allFiles={files} uploadItems={visibleUploads} selectedCategory={selectedCategory}
+          <DocumentLibrary {...library} onPreview={file => onPreview(file, results)} files={results.slice(0, limit)} allFiles={files} uploadItems={visibleUploads} selectedCategory={selectedCategory}
             selection={{ checked, toggle: (id) => setChecked((current) => {
               const next = new Set(current);
               if (next.has(id)) next.delete(id); else next.add(id);

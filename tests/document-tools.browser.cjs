@@ -236,13 +236,13 @@ const schedules = [{ id: 1, title: '문서 연결 확인 회의', date: '2026-11
     assert.ok(await scheduleDialog.getByRole('button', { name: '변경된 회의 자료.png', exact: true }).evaluate((element) => document.activeElement === element), 'preview restores focus to schedule document link');
     await scheduleDialog.getByRole('button', { name: '한글 문서.hwp', exact: true }).click();
     const officeDialog = page.getByRole('dialog', { name: '한글 문서.hwp', exact: true });
-    await officeDialog.getByText('이 형식은 브라우저 미리보기를 지원하지 않습니다.', { exact: false }).waitFor();
-    assert.equal(await officeDialog.locator('iframe, img').count(), 0, 'office format must never be embedded');
+    await officeDialog.getByRole('alert').filter({ hasText: '확장자와 일치하지 않거나' }).waitFor();
+    assert.equal(await officeDialog.locator('iframe, img').count(), 0, 'PNG bytes mislabeled as HWP must not be embedded');
     await officeDialog.getByRole('button', { name: '미리보기 닫기', exact: true }).click();
     assert.deepEqual(errors, []);
     assert.ok(readRequests.some((urlPath) => urlPath.endsWith('/preview.png')), 'a legacy record reads through the authenticated endpoint');
     assert.ok(readRequests.some((urlPath) => urlPath.endsWith('/fallback.png')), 'a canonical record reads through the authenticated endpoint');
-    console.log(JSON.stringify({ passed: true, legacySchema, cases: ['rename errors remain open', 'rename/move preserves extension and URL', '320px and 390px mobile cards fit', 'verified authenticated reads for legacy and new object references', 'preview download fallback', 'inline queued/uploading rows without global panel or fake progress', 'upload folder/search/mobile filtering', 'storage and metadata failures retry separately', 'retry retains captured category', 'real row replaces slot once and clears automatically', 'list-only refresh does not re-upload', 'failed upload dismissal leaves documents intact', 'schedule linked preview and focus restoration', 'office format download-only'], storageRequests: storageRequests.length, metadataRequests: metadataRequests.length, screenshots }, null, 2));
+    console.log(JSON.stringify({ passed: true, legacySchema, cases: ['rename errors remain open', 'rename/move preserves extension and URL', '320px and 390px mobile cards fit', 'verified authenticated reads for legacy and new object references', 'preview download fallback', 'inline queued/uploading rows without global panel or fake progress', 'upload folder/search/mobile filtering', 'storage and metadata failures retry separately', 'retry retains captured category', 'real row replaces slot once and clears automatically', 'list-only refresh does not re-upload', 'failed upload dismissal leaves documents intact', 'schedule linked preview and focus restoration', 'invalid Hancom file fails closed'], storageRequests: storageRequests.length, metadataRequests: metadataRequests.length, screenshots }, null, 2));
   } catch (error) {
     if (releaseImage) releaseImage();
     if (releaseUpload) releaseUpload();

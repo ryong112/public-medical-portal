@@ -61,7 +61,7 @@ interface CommandPaletteProps {
   categories: CommandPaletteCategory[];
   schedules: CommandPaletteSchedule[];
   messages: CommandPaletteMessage[];
-  onSelectFile: (file: CommandPaletteFile) => void;
+  onSelectFile: (file: CommandPaletteFile, matchingIds: readonly (number | string)[]) => void;
   onSelectCategory: (category: CommandPaletteCategory) => void;
   onSelectSchedule: (schedule: CommandPaletteSchedule) => void;
   onSelectMessage: (message: CommandPaletteMessage) => void;
@@ -197,7 +197,11 @@ function SearchDialog({ files, categories, schedules, messages, onSelectFile, on
   };
   const select = (result: PaletteResult) => {
     switch (result.group) {
-      case '문서': onSelectFile(result.item); break;
+      case '문서': {
+        const ids = matches.find(section => section.group === '문서')?.items.map(row => row.result.item.id) ?? [];
+        onSelectFile(result.item, ids);
+        break;
+      }
       case '분류': onSelectCategory(result.item); break;
       case '일정': onSelectSchedule(result.item); break;
       case '공유방': onSelectMessage(result.item); break;

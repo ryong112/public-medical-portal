@@ -3,7 +3,7 @@
 import { useEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react';
 import { getScheduleCategory, scheduleCategoryStyles, type ScheduleCategory } from '@/lib/schedule-category';
 import { type DashboardSchedule as Schedule, formatScheduleDateRange, formatScheduleTime, getAbsenceTypeLabel, getDashboardTodos, getScheduleEndDate, getSevenDayKeys, getTodoStatus, scheduleOccursOn, scheduleOverlaps, shiftDateKey, toLocalDateKey } from '@/lib/dashboard-schedules';
-import { ArrowUpRight, BellRing, CalendarDays, CalendarCheck2, Check, ChevronLeft, ChevronRight, FolderOpen, MessageCircle, MoreHorizontal, Plus, ListChecks, Palmtree, Printer, Siren, X } from 'lucide-react';
+import { ArrowUpRight, BellRing, CalendarDays, CalendarCheck2, Check, ChevronLeft, ChevronRight, FolderOpen, MessageCircle, MonitorDown, MoreHorizontal, Plus, ListChecks, Palmtree, Printer, Siren, X } from 'lucide-react';
 import AnchoredPreview, { useAnchoredPreview } from './anchored-preview';
 import AbsenceMiniCalendar from './absence-mini-calendar';
 import CampusPhoto from './campus-photo';
@@ -18,6 +18,7 @@ import styles from './shared-dashboard.module.css';
 type DashboardView = 'files' | 'calendar' | 'external_calendar' | 'dashboard';
 type DetailKey = 'todo' | 'notice' | 'week' | 'absence' | 'today-absence' | `date:${string}` | `person:${string}`;
 interface SharedDashboardProps {
+  onInstall?: () => void;
   scopeControl: ReactNode;
   onAddSchedule: (date: string) => void;
   schedules: Schedule[];
@@ -280,7 +281,7 @@ function UpcomingAbsences({ groups, today, paused, onOpen, onGroup }: {
   }} />;
 }
 
-export default function SharedDashboard({ scopeControl, onAddSchedule, schedules, teamSchedules = schedules, members = [], holidaysByDate = {}, onChangeView, onOpenChat, onOpenSchedule, onToggleScheduleComplete, onOpenAbsenceBoard, onPrintWeek, onOpenCalendarDate }: SharedDashboardProps) {
+export default function SharedDashboard({ scopeControl, onInstall, onAddSchedule, schedules, teamSchedules = schedules, members = [], holidaysByDate = {}, onChangeView, onOpenChat, onOpenSchedule, onToggleScheduleComplete, onOpenAbsenceBoard, onPrintWeek, onOpenCalendarDate }: SharedDashboardProps) {
   const [detailKey, setDetailKey] = useState<DetailKey | null>(null);
   const [detailOpener, setDetailOpener] = useState<HTMLElement | null>(null);
   const [previewRowHeight, setPreviewRowHeight] = useState(64);
@@ -380,12 +381,14 @@ export default function SharedDashboard({ scopeControl, onAddSchedule, schedules
     <div className={styles.toolbar}>
       <div className={styles.scope}>{scopeControl}</div>
       <div className={styles.headerActions}>
+        {onInstall && <button type="button" className={styles.installAction} onClick={onInstall} title="공공의료지원과 문서함을 앱으로 설치"><MonitorDown size={17} />앱 설치</button>}
         <button type="button" className={styles.calendarAction} title="달력 보기" aria-label="달력 보기" onClick={() => openCalendar(today)}><CalendarDays size={17} /><span>달력 보기</span></button>
         <button type="button" className={styles.addAction} aria-label="오늘 일정 등록" title="오늘 일정 등록" onClick={() => onAddSchedule(today)}><Plus size={18} /><span>일정 등록</span></button>
         {onPrintWeek && <button type="button" className={styles.printAction} aria-label="주간 인쇄" title="주간 인쇄" onClick={onPrintWeek}><Printer size={18} /></button>}
         <details ref={menu} className={styles.tools}>
           <summary aria-label="대시보드 메뉴" title="더보기"><MoreHorizontal size={20} /></summary>
           <div className={styles.toolsMenu}>
+            {onInstall && <button type="button" onClick={() => runMenu(onInstall)}><MonitorDown size={16} />앱 설치</button>}
             <button type="button" onClick={() => runMenu(() => onChangeView('files'))}><FolderOpen size={16} />문서함</button>
             <button type="button" onClick={() => runMenu(() => openCalendar(today))}><CalendarDays size={16} />달력 보기</button>
             {onPrintWeek && <button type="button" onClick={() => runMenu(onPrintWeek)}><Printer size={16} />주간 인쇄</button>}

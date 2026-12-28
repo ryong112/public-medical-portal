@@ -1,4 +1,4 @@
-import type { Metadata } from "next";
+import type { Metadata, Viewport } from "next";
 import { Geist, Geist_Mono } from "next/font/google";
 import "pretendard/dist/web/variable/pretendardvariable-dynamic-subset.css";
 import "./globals.css";
@@ -13,9 +13,12 @@ const geistMono = Geist_Mono({
   subsets: ["latin"],
 });
 
+export const viewport: Viewport = { themeColor: "#19243b" };
+
 export const metadata: Metadata = {
   title: "공공의료지원과 문서함",
   description: "공공의료지원과 공유 문서와 일정을 확인하는 포털",
+  icons: { apple: "/portal-192.png" },
 };
 
 export default function RootLayout({

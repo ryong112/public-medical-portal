@@ -25,10 +25,11 @@ export function documentType(name: string): Exclude<DocumentType, '전체'> {
   switch (extension) {
     case 'hwp': case 'hwpx': return '한글';
     case 'pdf': return 'PDF';
-    case 'xls': case 'xlsx': case 'xlsm': case 'csv': return '엑셀';
+    case 'xls': case 'xlsx': case 'xlsm': case 'csv': case 'tsv': return '엑셀';
     case 'ppt': case 'pptx': case 'pptm':
     case 'pps': case 'ppsx': case 'ppsm': return 'PPT';
-    case 'png': case 'jpg': case 'jpeg': case 'webp': case 'gif': case 'heic': case 'bmp': return '이미지';
+    case 'png': case 'jpg': case 'jpeg': case 'webp': case 'gif': case 'heic': case 'heif':
+    case 'tif': case 'tiff': case 'avif': case 'bmp': return '이미지';
     default: return '기타';
   }
 }

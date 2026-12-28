@@ -44,11 +44,18 @@ export interface DocumentLibraryProps {
   onPreview: (file: DocumentFile) => void;
 }
 
-export function getDocumentPreviewKind(file: Pick<DocumentFile, 'name' | 'url'>): 'pdf' | 'image' | null {
+export function getDocumentPreviewKind(file: Pick<DocumentFile, 'name' | 'url'>) {
   if (!getDocumentStoragePath(file.url)) return null;
-  const extension = file.name.split('.').pop()?.toLowerCase();
-  if (extension === 'pdf') return 'pdf';
-  return ['png', 'jpg', 'jpeg', 'webp', 'gif'].includes(extension ?? '') ? 'image' : null;
+  const ext = /\.([a-z0-9]+)$/i.exec(file.name)?.[1].toLowerCase();
+  if (!ext) return null;
+  if (ext === 'pdf') return 'pdf' as const;
+  if (['png', 'jpg', 'jpeg', 'webp', 'gif', 'bmp', 'avif', 'heic', 'heif'].includes(ext)) return 'image' as const;
+  if (['hwp', 'hwpx'].includes(ext)) return 'hwp' as const;
+  if (['doc', 'docx', 'docm', 'ppt', 'pptx', 'pptm', 'pps', 'ppsx', 'ppsm', 'xls', 'xlsx', 'xlsm', 'csv', 'tsv', 'tif', 'tiff'].includes(ext)) return 'document' as const;
+  if (['txt', 'md', 'log', 'json'].includes(ext)) return 'text' as const;
+  if (['mp4', 'webm', 'mov', 'wav', 'mp3', 'm4a', 'ogg'].includes(ext)) return 'media' as const;
+  if (ext === 'zip') return 'archive' as const;
+  return null;
 }
 
 export function formatDocumentSize(size?: number | null): string {
@@ -79,7 +86,7 @@ export function useDocumentDialog(onClose: () => void, busy = false) {
     if (!restoreTarget.current) restoreTarget.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
     const container = ref.current;
     if (!container) return;
-    const focusable = () => Array.from(container.querySelectorAll<HTMLElement>('button:not([disabled]), input:not([disabled]), select:not([disabled]), a[href], iframe, [tabindex="0"]')).filter((element) => element.getClientRects().length > 0);
+    const focusable = () => Array.from(container.querySelectorAll<HTMLElement>('button:not([disabled]), input:not([disabled]), select:not([disabled]), a[href], audio[controls], video[controls], iframe, [tabindex="0"]')).filter((element) => element.getClientRects().length > 0);
     (focusable()[0] ?? container).focus();
     const keydown = (event: KeyboardEvent) => {
       if (container.closest('[inert]') || event.isComposing) return;
@@ -244,7 +251,7 @@ export default function DocumentLibrary({ files, selection, allFiles = files, ca
                 {uploadActions(row.item)}
               </div>
             </article> :
-            <article key={row.uploadId ? `upload-${row.uploadId}` : `file-${row.file.id}`} data-document-file-id={row.file.id} className={`px-3 pt-3 pb-1.5 ${selection?.checked.has(row.file.id) ? 'bg-[#dcefeb]' : ''}`}>
+            <article key={row.uploadId ? `upload-${row.uploadId}` : `file-${row.file.id}`} data-document-file-id={row.file.id} className={`px-3 pt-3 pb-1.5 ${selection?.checked.has(row.file.id) ? 'bg-(--portal-soft)' : ''}`}>
               {title(row.file)}
               <div className="mt-1 flex flex-wrap items-center justify-between gap-x-3 text-xs text-[var(--portal-muted)]">
                 <div className="flex flex-wrap items-center gap-x-2 gap-y-1 py-1">
@@ -256,7 +263,7 @@ export default function DocumentLibrary({ files, selection, allFiles = files, ca
             </article>)}
         </div>
         <table className="hidden w-full table-fixed text-left md:table">
-          <thead className="sticky top-0 z-10 bg-[#dfe9ef] text-[13px] text-[var(--portal-muted)]">
+          <thead className="sticky top-0 z-10 bg-(--portal-wash) text-[13px] text-[var(--portal-muted)]">
             <tr>
               <th scope="col" className="px-5 py-3">문서 이름</th>
               {showCategory && <th scope="col" className="w-[18%] px-2">분류</th>}
@@ -275,7 +282,7 @@ export default function DocumentLibrary({ files, selection, allFiles = files, ca
                 <td className="py-2 pr-3 text-right">{uploadActions(row.item)}</td>
               </tr> :
               <tr key={row.uploadId ? `upload-${row.uploadId}` : `file-${row.file.id}`} data-document-file-id={row.file.id}
-                className={selection?.checked.has(row.file.id) ? 'bg-[#dcefeb]' : 'transition-colors hover:bg-[#eaf2f6] focus-within:bg-[#eaf2f6]'}>
+                className={selection?.checked.has(row.file.id) ? 'bg-(--portal-soft)' : 'transition-colors hover:bg-[#edf2fa] focus-within:bg-[#edf2fa]'}>
                 <td className="px-5 py-[9px] text-[var(--portal-ink)]">{title(row.file)}</td>
                 {showCategory && <td className="break-all px-2 py-2 font-medium">{row.file.category || '미분류'}</td>}
                 <td className="px-2 tabular-nums">{formatDate(row.file.created_at)}</td>

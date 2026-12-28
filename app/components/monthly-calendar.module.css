@@ -36,20 +36,20 @@
   height: 36px;
   padding-inline: 12px;
   border-radius: 9px;
-  border: 1px solid #b9ccd9;
+  border: 1px solid #bdc9dc;
   background: var(--portal-paper);
   font-weight: 650;
   white-space: nowrap;
 }
-.actions button:hover, .navigation button:hover, .legendButton:hover { background: #deebf1; border-color: #94adbf; }
-.navigation { gap: 2px; padding-right: 14px; border-right: 1px solid #bacdd9; }
+.actions button:hover, .navigation button:hover, .legendButton:hover { background: #e3eaf5; border-color: #94adbf; }
+.navigation { gap: 2px; padding-right: 14px; border-right: 1px solid var(--portal-line); }
 .navigation h3 { white-space: nowrap; font-size: 24px; font-weight: 750; letter-spacing: -.04em; margin-right: 10px; line-height: 1.25; }
 .navigation button { width: 33px; padding: 0; background: transparent; border-color: transparent; }
-.navigation .todayButton { width: auto; padding-inline: 13px; margin-left: 6px; background: var(--portal-paper); border-color: #b9ccd9; }
+.navigation .todayButton { width: auto; padding-inline: 13px; margin-left: 6px; background: var(--portal-paper); border-color: #bdc9dc; }
 
 /* The key gets the remaining space, including when a new schedule arrives. */
 .key { flex: 1 0 80px; container: key / inline-size; display: grid; justify-items: center; }
-.legend, .legendPopup { gap: 12px; color: #344e60; font-size: 13px; font-weight: 600; }
+.legend, .legendPopup { gap: 12px; color: #44516b; font-size: 13px; font-weight: 600; }
 .key span { display: inline-flex; align-items: center; gap: 5px; white-space: nowrap; }
 .key i, .event i { flex: none; width: 7px; height: 7px; border-radius: 50%; }
 .legendButton { display: none; gap: 3px; padding-inline: 8px; font-size: 13px; }
@@ -93,11 +93,11 @@
 }
 .month { container: month / inline-size; }
 .weekdays, .grid { display: grid; grid-template-columns: repeat(7,minmax(0,1fr)); }
-.weekdays { background: #dfe9ef; color: #385166; text-align: center; font-weight: 700; line-height: 36px; border-bottom: 1px solid var(--line); }
+.weekdays { background: var(--portal-wash); color: #43506a; text-align: center; font-weight: 700; line-height: 36px; border-bottom: 1px solid var(--line); }
 .weekdays span:first-child { color: #bb3847; }
 .weekdays span:last-child { color: #235eb6; }
 .grid { --day-height: 97px; flex: 1; background: var(--line); gap: 1px; }
-.blank { background: #e5edf3; }
+.blank { background: #e7ecf4; }
 .day {
   --gutter: 5px;
   container: day / size;
@@ -107,11 +107,11 @@
   display: flex;
   flex-direction: column;
 }
-.day:nth-child(7n) { background: #f1f6fd; }
-.day:nth-child(7n+1), .day[data-holiday] { background: #faf5f6; }
-.day:hover { background: #e8f0f6; }
+.day:nth-child(7n) { background: #f3f6fe; }
+.day:nth-child(7n+1), .day[data-holiday] { background: #fbf6f8; }
+.day:hover { background: #edf1fa; }
 .day:has([aria-current=date]) { background: #eff8f6; }
-.day:has([aria-pressed=true]) { background: #e3f4ef; box-shadow: inset 0 0 0 2px var(--teal); }
+.day:has([aria-pressed=true]) { background: var(--portal-soft); box-shadow: inset 0 0 0 2px var(--teal); }
 /* The date button covers the empty area. Events and quick add sit above it as sibling buttons. */
 .dayHead { padding: 4px var(--gutter) 3px; gap: 4px; }
 .dayHead::before { content: ''; position: absolute; inset: 0; }
@@ -134,7 +134,7 @@
 .todayText, .holiday { color: #08665a; font-size: 12px; font-weight: 750; white-space: nowrap; }
 .holiday { overflow: hidden; text-overflow: ellipsis; color: #bd2636; }
 .count, .more { margin-left: auto; font-size: 12px; font-weight: 650; color: #526777; white-space: nowrap; padding-inline: 3px; }
-.more { display: inline-flex; align-items: center; background: #35546b; color: #fff; border-radius: 6px; padding-inline: 5px; }
+.more { display: inline-flex; align-items: center; background: #344768; color: #fff; border-radius: 6px; padding-inline: 5px; }
 .quickAdd {
   display: grid;
   place-items: center;
@@ -144,7 +144,7 @@
   top: 4px;
   right: 5px;
   opacity: 0;
-  background: #26445b;
+  background: #293c5c;
   color: #fff;
   border-radius: 6px;
   pointer-events: none;
