@@ -4,6 +4,7 @@ const { readFile } = require('node:fs/promises');
 const path = require('node:path');
 const { chromium } = require(process.env.PLAYWRIGHT_MODULE || 'playwright');
 const JSZip = require('jszip');
+const legacyPresentation = require('./fixtures/legacy-presentation.cjs');
 
 const origin = new URL(process.env.DOCUMENT_TEST_URL || 'http://127.0.0.1:3000').origin;
 assert.ok(['127.0.0.1', 'localhost'].includes(new URL(origin).hostname));
@@ -30,6 +31,10 @@ async function samples() {
     ['암호.hwp', Buffer.from(doc.exportHwpWithPassword('test-only'))],
     ['과대.pdf', Buffer.from('too large')],
     ['파일.html', Buffer.from('<html/>')],
+    ['업무표.PPT', legacyPresentation()],
+    ['발표.pps', legacyPresentation()],
+    ['잠긴.ppt', legacyPresentation({ encrypted: true })],
+    ['손상.ppt', Buffer.from('invalid')],
   ];
   doc.free();
   return files.map(([name, body], i) => ({ body, row: {
@@ -140,11 +145,64 @@ async function samples() {
     const encrypted = await open('암호.hwp');
     await encrypted.getByRole('alert').filter({ hasText: '암호' }).waitFor();
     await close();
+
+    const deck = await open('업무표.PPT');
+    const checkSlide = async (number) => {
+      const image = deck.getByRole('img', { name: '업무표.PPT 슬라이드 ' + number, exact: true });
+      await image.waitFor();
+      await deck.getByRole('status').filter({ hasText: '슬라이드를 여는 중' }).waitFor({ state: 'hidden' });
+      const slide = await image.evaluate(async img => {
+        await img.decode();
+        // Read only the generated image for layout checks. It must stay out of the document DOM.
+        const svg = await (await fetch(img.src)).text();
+        const xml = new DOMParser().parseFromString(svg, 'image/svg+xml');
+        return {
+          text: xml.documentElement.textContent,
+          size: [img.naturalWidth, img.naturalHeight],
+          colors: [...xml.querySelectorAll('rect')].map(el => el.getAttribute('fill')),
+          positions: [...xml.querySelectorAll('g[transform]')].map(el => el.getAttribute('transform')),
+        };
+      });
+      assert.deepEqual(slide.size, [960, 720]);
+      assert.doesNotMatch(slide.text, /마스터 제목/);
+      assert.match(slide.text, number === 1 ? /실적\s*42건/ : /다음\s*달\s*계획/);
+      assert.doesNotMatch(slide.text, number === 1 ? /계획/ : /실적/);
+      if (number === 1) {
+        assert.ok(slide.colors.includes('#ffe696') && slide.colors.includes('#aaf5d5'));
+        assert.ok(slide.positions.includes('translate(50 100)') && slide.positions.includes('translate(500 100)'));
+      }
+    };
+    await checkSlide(1);
+    assert.ok(await button('이전 슬라이드').isDisabled());
+    await button('다음 슬라이드').click();
+    await checkSlide(2);
+    assert.ok(await button('다음 슬라이드').isDisabled());
+    await page.keyboard.press('ArrowLeft');
+    await checkSlide(1);
+    const find = deck.getByRole('searchbox');
+    await find.fill('계획');
+    await find.press('ArrowRight');
+    await find.press('Enter');
+    await deck.getByText('1/1', { exact: true }).waitFor();
+    await checkSlide(2);
+    await button('본문 보기').click();
+    await deck.getByLabel('슬라이드 본문').getByText('다음 달 계획').waitFor();
+    await close();
+    const show = await open('발표.pps');
+    await show.getByRole('img', { name: '발표.pps 슬라이드 1' }).waitFor();
+    await close();
+    for (const [name, message] of [['잠긴.ppt', '암호'], ['손상.ppt', '손상']]) {
+      const rejected = await open(name);
+      await rejected.getByRole('alert').filter({ hasText: message }).waitFor();
+      await close();
+    }
+    assert.ok(runtime.some(path => path.endsWith('/ppt/pptjs.mjs')));
+    assert.ok(!runtime.some(path => path.includes('legacy-converter')));
     await page.goto(origin + '/?view=calendar');
     await button('이 날짜에 일정 추가').waitFor();
     assert.deepEqual(other, []);
     assert.deepEqual(errors, []);
-    console.log('OK: approval, shortcuts, scoped previews, Korean text, sheets, archive and size/format guards');
+    console.log('OK: approval, shortcuts, scoped previews, Korean text, slides, sheets, archive and size/format guards');
   } finally {
     await browser.close();
   }

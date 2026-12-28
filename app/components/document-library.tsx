@@ -51,7 +51,8 @@ export function getDocumentPreviewKind(file: Pick<DocumentFile, 'name' | 'url'>)
   if (ext === 'pdf') return 'pdf' as const;
   if (['png', 'jpg', 'jpeg', 'webp', 'gif', 'bmp', 'avif', 'heic', 'heif'].includes(ext)) return 'image' as const;
   if (['hwp', 'hwpx'].includes(ext)) return 'hwp' as const;
-  if (['doc', 'docx', 'docm', 'ppt', 'pptx', 'pptm', 'pps', 'ppsx', 'ppsm', 'xls', 'xlsx', 'xlsm', 'csv', 'tsv', 'tif', 'tiff'].includes(ext)) return 'document' as const;
+  if (ext === 'ppt' || ext === 'pps') return 'ppt' as const;
+  if (['doc', 'docx', 'docm', 'pptx', 'pptm', 'ppsx', 'ppsm', 'xls', 'xlsx', 'xlsm', 'csv', 'tsv', 'tif', 'tiff'].includes(ext)) return 'document' as const;
   if (['txt', 'md', 'log', 'json'].includes(ext)) return 'text' as const;
   if (['mp4', 'webm', 'mov', 'wav', 'mp3', 'm4a', 'ogg'].includes(ext)) return 'media' as const;
   if (ext === 'zip') return 'archive' as const;

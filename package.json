@@ -16,6 +16,7 @@
     "test:team": "node --test tests/admin-team-participants-sql.test.cjs tests/team-chat-feed.test.cjs tests/team-chat-window.test.cjs tests/team-chat-mentions.test.cjs tests/team-chat-notice.test.cjs tests/team-chat-notices-sql.test.cjs tests/team-identity-components.test.cjs tests/team-identity-sql.test.cjs tests/schedule-team-owner.test.cjs tests/team-responsibility-sql.test.cjs"
   },
   "dependencies": {
+    "@file-viewer/ppt": "1.0.2",
     "@rhwp/core": "0.9.3",
     "@supabase/supabase-js": "^2.104.0",
     "@zrimo/viewer": "0.1.2",

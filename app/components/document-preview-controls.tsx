@@ -27,7 +27,10 @@ export function PreviewControls({ index, count, label, zoom, sheets, onPage, onZ
           <select className="max-w-36 rounded border border-slate-300 bg-white p-1 text-xs" aria-label="시트 선택" value={index} onChange={event => onPage(Number(event.target.value))}>
             {sheets.map((name, i) => <option key={i} value={i}>{name}</option>)}
           </select>
-        ) : <span aria-live="polite" className="min-w-12 text-center text-xs">{index + 1} / {count}<span className="sr-only">{label}</span></span>}
+        ) : <span aria-live="polite" className="min-w-12 text-center text-xs">
+          {label === '슬라이드' && <span className="mr-1 text-slate-500 max-[360px]:sr-only">슬라이드{' '}</span>}
+          {index + 1} / {count}{label !== '슬라이드' && <span className="sr-only">{label}</span>}
+        </span>}
         <button type="button" aria-label={'다음 ' + label} className={controlClass} disabled={index + 1 >= count} onClick={() => onPage(index + 1)}><ChevronRight size={17} /></button>
       </div>}
       <div className="flex items-center">

@@ -22,7 +22,8 @@ test('preview uses a fixed set of portal document formats and excludes active co
   for (const name of ['report.pdf', 'REPORT.PDF']) assert.equal(getDocumentPreviewKind({ name, url: 'storage://files/file' }), 'pdf');
   for (const name of ['image.png', 'image.JPG', 'image.jpeg', 'image.webp', 'image.gif']) assert.equal(getDocumentPreviewKind({ name, url: 'https://portal-test.invalid/storage/v1/object/public/files/image' }), 'image');
   for (const [kind, names] of Object.entries({
-    document: ['회의.ppt', '회의.PPTX', '공유.pps', '샘플.ppsm', '문서.DOC', '문서.docx', '시트.xls', '시트.xlsx', '명단.csv', '스캔.tiff'],
+    ppt: ['회의.ppt', '회의.PPT', '공유.pps', '공유.PpS'],
+    document: ['회의.PPTX', '회의.pptm', '공유.ppsx', '샘플.ppsm', '문서.DOC', '문서.docx', '시트.xls', '시트.xlsx', '명단.csv', '스캔.tiff'],
     hwp: ['회의.hwp', '문서.hwpx'], text: ['텍스트.txt', '메모.md'], archive: ['모음.ZIP'], media: ['영상.mp4', '소리.mp3'],
   })) for (const name of names) assert.equal(getDocumentPreviewKind({ name, url: 'storage://files/file' }), kind);
   for (const name of ['image.svg', 'page.html', 'page.htm', 'file.pdf.exe', 'pdf', 'hwp', 'file.js', 'fake.docx.url']) assert.equal(getDocumentPreviewKind({ name, url: 'storage://files/file' }), null, name);

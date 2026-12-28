@@ -71,7 +71,7 @@ export function DocumentOfficePreview({ bytes, name, onError }: OfficePreviewPro
     const open = async () => {
       const runtime = await import('@zrimo/viewer');
       if (signal.aborted) return;
-      const fileName = name.replace(/\.pps$/i, '.ppt').replace(/\.ppsm$/i, '.pptm');
+      const fileName = name.replace(/\.ppsm$/i, '.pptm');
       const expected = runtime.formatFromFileName(fileName);
       if (!expected || expected === 'svg' || runtime.detectFormat(bytes, { fileName }).format !== expected) {
         onError(INVALID_FORMAT);

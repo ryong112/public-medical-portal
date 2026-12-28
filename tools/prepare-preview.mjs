@@ -6,6 +6,7 @@ import { gzipSync } from 'node:zlib';
 
 const output = resolve('public/preview-runtime');
 const packages = [
+  ['@file-viewer/ppt', 'ppt', ['dist/pptjs.mjs', 'LICENSE', 'NOTICE.md']],
   ['@rhwp/core', 'rhwp', ['rhwp.js', 'LICENSE', 'notices']],
   ['@zrimo/viewer', 'zrimo', [
     'dist/assets/legacy', 'dist/assets/pdfjs', 'dist/workers/legacy-converter-worker.js',

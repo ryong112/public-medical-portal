@@ -42,7 +42,7 @@ function decodeHeic(blob: Blob, signal: AbortSignal) {
 
 type Preview =
   | { kind: 'image' | 'media'; url: string; mime: string }
-  | { kind: 'hwp' | 'tiff' | 'document' | 'pdf'; bytes: Uint8Array }
+  | { kind: 'hwp' | 'tiff' | 'ppt' | 'document' | 'pdf'; bytes: Uint8Array }
   | { kind: 'text'; value: string }
   | { kind: 'archive'; files: ArchiveEntry[] };
 
@@ -107,6 +107,7 @@ function PreviewContent({ file, onDownload }: Pick<DocumentPreviewModalProps, 'o
   if (!preview) return <div role="status" className="flex flex-1 flex-col items-center justify-center gap-3 text-sm font-semibold text-slate-500"><LoaderCircle className="motion-safe:animate-spin text-[var(--portal-accent)]" size={30} /><span>미리보기를 불러오는 중…</span></div>;
   switch (preview.kind) {
     case 'hwp':
+    case 'ppt':
     case 'tiff': return <DocumentPagePreview name={file.name} bytes={preview.bytes} format={preview.kind} onError={setError} />;
     case 'image': return <DocumentPagePreview name={file.name} source={preview.url} onError={setError} />;
     case 'pdf':
