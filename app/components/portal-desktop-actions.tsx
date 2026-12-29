@@ -11,7 +11,7 @@ import {
   FolderSync,
   History,
   MessageCircle,
-  MonitorPlay,
+  MonitorDown,
   PackageOpen,
   Search,
   ShieldCheck,
@@ -29,7 +29,7 @@ export interface PortalDesktopActionsProps {
   onChat: () => void;
   onSearch: () => void;
   onQuickAdd: () => void;
-  onKiosk: () => void;
+  onWindows: () => void;
   onHistory: () => void;
   onDevices: () => void;
   onCleanup: () => void;
@@ -155,8 +155,8 @@ export default function PortalDesktopActions(props: PortalDesktopActionsProps) {
         <button type="button" onClick={props.onQuickAdd} aria-label="빠른 일정 입력" title="빠른 일정 입력" className={utilityClass}>
           <Zap size={18} aria-hidden="true" />
         </button>
-        <button type="button" onClick={props.onKiosk} aria-label="전광판 모드" title="전광판 모드 · 전광판 창에서 F8로 접기/복귀" className={utilityClass}>
-          <MonitorPlay size={18} aria-hidden="true" />
+        <button type="button" onClick={props.onWindows} aria-label="Windows 문서함 설정" title="Windows 알림 · 우클릭 업로드" className={utilityClass}>
+          <MonitorDown size={18} aria-hidden="true" />
         </button>
         {props.isAdmin && (
           <details ref={adminMenu} className="relative">

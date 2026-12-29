@@ -131,14 +131,9 @@ const assertColor = async (locator, property, category) => {
     }
     await page.getByRole('button', { name: '일정 창 닫기', exact: true }).click();
     await page.setViewportSize({ width: 1600, height: 1000 });
-    await page.goto(`${baseUrl}/kiosk`);
-    for (const category of ['internal', 'business_trip', 'meeting', 'leave', 'general']) {
-      await assertColor(page.locator(`div[data-schedule-category="${category}"].border-l-4`).first(), 'border-left-color', category);
-    }
-    await page.screenshot({ path: path.join(os.tmpdir(), 'my-portal-category-kiosk.png') });
     assert.deepEqual(errors, []);
     assert.deepEqual(writes, []);
-    console.log(JSON.stringify({ passed: true, cases: ['dashboard rows and static legend', 'calendar category chips', 'selected date cards', 'notice and period retain category', 'mobile dots and width', 'new schedule type controls', 'kiosk categories'], screenshots: ['dashboard', 'calendar', 'mobile', 'kiosk'].map((name) => path.join(os.tmpdir(), `my-portal-category-${name}.png`)) }, null, 2));
+    console.log(JSON.stringify({ passed: true, cases: ['dashboard rows and static legend', 'calendar category chips', 'selected date cards', 'notice and period retain category', 'mobile dots and width', 'new schedule type controls'], screenshots: ['dashboard', 'calendar', 'mobile'].map((name) => path.join(os.tmpdir(), `my-portal-category-${name}.png`)) }, null, 2));
   } catch (error) {
     console.error((await page.locator('body').innerText()).slice(0, 3000));
     console.error('Browser errors:', errors);

@@ -71,7 +71,6 @@ const notice = event(10, '11월 부서 운영자료 제출 안내', { date: '202
     await context.addInitScript(() => {
       // This browser visited the schedule calendar before the last two entries.
       if (window.top === window) localStorage.setItem('last_seen_schedule_id', '2');
-      // The kiosk is deliberately NOT launched in this header-only test.
       window.__headerQaPopupCalls = [];
       window.open = (...args) => { window.__headerQaPopupCalls.push(args.map(String)); return { focus() {} }; };
     });
@@ -201,12 +200,12 @@ const notice = event(10, '11월 부서 운영자료 제출 안내', { date: '202
     await quick.waitFor();
     await quick.getByRole('button', { name: '닫기', exact: true }).click();
     await quick.waitFor({ state: 'detached' });
-    await header().getByRole('button', { name: '전광판 모드', exact: true }).click({ trial: true });
-    assert.match(await header().getByRole('button', { name: '전광판 모드', exact: true }).getAttribute('title'), /F8/);
+    assert.equal(await header().getByRole('button', { name: '전광판 모드', exact: true }).count(), 0);
+    await header().getByRole('button', { name: 'Windows 문서함 설정', exact: true }).click({ trial: true });
     await header().getByRole('button', { name: '화면 나가기 (기기 승인 유지)', exact: true }).focus();
     assert.ok(await header().getByRole('button', { name: '화면 나가기 (기기 승인 유지)', exact: true }).evaluate((node) => node === document.activeElement));
-    assert.deepEqual(await page.evaluate(() => window.__headerQaPopupCalls), [], 'Header-only QA never launches a kiosk or opens an external tab');
-    checks.push('Search returns mocked files; quick input opens; kiosk and exit are accessible without activating either');
+    assert.deepEqual(await page.evaluate(() => window.__headerQaPopupCalls), [], 'Header-only QA never opens an external tab');
+    checks.push('Search returns mocked files; quick input opens; Windows settings and exit are accessible without activating either');
 
     const adminSummary = header().locator('summary[aria-label="관리 메뉴"]');
     const adminDetails = adminSummary.locator('..');

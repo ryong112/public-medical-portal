@@ -1,5 +1,9 @@
 [functions.analyze-whiteboard]
 verify_jwt = true
 
+[functions.document-push]
+# Database webhook. Each delivery requires a single-use, expiring server nonce.
+verify_jwt = false
+
 [storage.buckets.files]
 public = false

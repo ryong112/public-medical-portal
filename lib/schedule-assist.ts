@@ -110,7 +110,7 @@ export function linkedDocuments<T extends { id: number; document_state?: string 
     Number(b.document_state === 'final') - Number(a.document_state === 'final') || ids!.indexOf(a.id) - ids!.indexOf(b.id));
 }
 
-// Derived tasks share their source's lifecycle. They never create extra calendar or kiosk rows.
+// Derived tasks share their source's lifecycle. They never create extra calendar rows.
 export function linkedTasks(schedules: DashboardSchedule[], today: string, currentMemberId?: string | null, personal = false) {
   const tasks: DashboardSchedule[] = [];
   const upcoming = shiftDateKey(today, 7);

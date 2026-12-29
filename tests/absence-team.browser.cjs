@@ -68,13 +68,10 @@ const token = `${Buffer.from('{"alg":"HS256","typ":"JWT"}').toString('base64url'
     assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
     await capture('mobile-320');
     await page.setViewportSize({ width: 1600, height: 1000 });
-    await page.goto(`${baseUrl}/kiosk`);
-    const today = page.locator('[data-kiosk-panel="absences-today"]');
-    await today.getByText('김민수 (@minsu-a) · 김민수 (@minsu-b)', { exact: true }).waitFor();
-    assert.ok(!(await today.innerText()).includes('이름 미상'));
-    await capture('kiosk');
+    const retired = await page.goto(`${baseUrl}/kiosk`);
+    assert.equal(retired.status(), 404);
     assert.deepEqual(writes, []);
     assert.deepEqual(errors, []);
-    console.log(JSON.stringify({ passed: true, cases: ['cleaned absence titles use selected members', 'UUID count distinguishes equal names and deduplicates repeat types', 'mini calendar participant names', 'monthly board ID rows', '320px mobile rows', 'dedicated kiosk roster lookup'], screenshots }, null, 2));
+    console.log(JSON.stringify({ passed: true, cases: ['cleaned absence titles use selected members', 'UUID count distinguishes equal names and deduplicates repeat types', 'mini calendar participant names', 'monthly board ID rows', '320px mobile rows', 'retired display URL has no content'], screenshots }, null, 2));
   } finally { await browser.close(); }
 })().catch((error) => { console.error(error); process.exitCode = 1; });

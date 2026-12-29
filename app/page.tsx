@@ -12,7 +12,7 @@ import ScheduleFormModal, { type NewScheduleInput, type ScheduleRecurrenceSubmis
 import WhiteboardImportModal, { type WhiteboardCorrectionInput, type WhiteboardScheduleUpdate } from '@/app/components/whiteboard-import-modal';
 import CommandPalette from '@/app/components/command-palette';
 import ActivityHistoryModal, { type ActivityLogRow } from '@/app/components/activity-history-modal';
-import DashboardKiosk from '@/app/components/dashboard-kiosk';
+import WindowsDocuments from '@/app/components/windows-documents';
 import MonthlyCalendar from '@/app/components/monthly-calendar';
 import MonthlyAbsenceBoard from '@/app/components/monthly-absence-board';
 import ScheduleBrief from '@/app/components/schedule-brief';
@@ -77,14 +77,6 @@ function ScheduleDetailDialog({ children, onClose, busy }: {
 const EXTERNAL_CALENDAR_EMBED_URL = `${EXTERNAL_CALENDAR_URL}/?embed=1`;
 
 const getLocalDateKey = (date = new Date()) => `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`;
-const isDedicatedKioskLocation = () => typeof window !== 'undefined'
-  && new URLSearchParams(window.location.search).get('kiosk') === '1';
-
-type ManagedScreen = Screen & {
-  availLeft?: number;
-  availTop?: number;
-};
-
 const readSeenId = (key: string) => {
   try { return Number(localStorage.getItem(key)) || 0; } catch { return 0; }
 };
@@ -229,10 +221,8 @@ export default function IntegratedPortal() {
   const [isWhiteboardImportOpen, setIsWhiteboardImportOpen] = useState(false);
   const [isCommandPaletteOpen, setIsCommandPaletteOpen] = useState(false);
   const [isActivityHistoryOpen, setIsActivityHistoryOpen] = useState(false);
-  const [isKioskOpen, setIsKioskOpen] = useState(isDedicatedKioskLocation);
-  const [kioskLaunchNotice, setKioskLaunchNotice] = useState('');
-  const [isDedicatedKiosk] = useState(isDedicatedKioskLocation);
-  const importantSchedules = useImportantSchedules(isAuthenticated && !isDedicatedKiosk ? myId : null, true, team.member?.id);
+  const [windowsOpen, setWindowsOpen] = useState(false);
+  const importantSchedules = useImportantSchedules(isAuthenticated ? myId : null, true, team.member?.id);
   const [isAbsenceBoardOpen, setIsAbsenceBoardOpen] = useState(false);
   const [isQuickScheduleOpen, setIsQuickScheduleOpen] = useState(false);
   const [isYearlyCleanupOpen, setIsYearlyCleanupOpen] = useState(false);
@@ -254,17 +244,6 @@ export default function IntegratedPortal() {
     });
     return () => window.cancelAnimationFrame(frame);
   }, []);
-
-  useEffect(() => {
-    if (!isDedicatedKiosk) return;
-    const kioskUrl = new URL('/kiosk', window.location.origin);
-    // 오래된 전광판 링크도 기본은 설치 없는 브라우저 창으로 엽니다.
-    // 실행기를 명시한 기존 링크만 별도 호환 경로를 유지합니다.
-    if (new URLSearchParams(window.location.search).get('launcher') === '1') {
-      kioskUrl.searchParams.set('launcher', '1');
-    }
-    window.location.replace(kioskUrl.toString());
-  }, [isDedicatedKiosk]);
 
   useEffect(() => {
     const refreshToday = () => setTodayStr(getLocalDateKey());
@@ -297,6 +276,8 @@ export default function IntegratedPortal() {
         setIsDeviceAdmin(false);
         setIsDeviceManagerOpen(false);
         setIsActivityHistoryOpen(false);
+        setWindowsOpen(false);
+        setPreview(null);
         setIsYearlyCleanupOpen(false);
         return;
       }
@@ -353,6 +334,24 @@ export default function IntegratedPortal() {
   const documentError = [fileError, folderError].filter(Boolean).join(' ');
   const documentsLoading = filesLoading || categoriesLoading;
   const refreshDocuments = useCallback(async () => { await Promise.all([fetchCategories(), fetchFiles()]); }, [fetchCategories, fetchFiles]);
+  // A notification contains an ID only. Resolve it after approval against the current list.
+  useEffect(() => {
+    if (!isAuthenticated || documentsLoading || documentError) return;
+    const url = new URL(window.location.href);
+    const id = url.searchParams.get('document');
+    if (!id || !/^[1-9]\d{0,18}$/.test(id)) return;
+    const frame = window.requestAnimationFrame(() => {
+      url.searchParams.delete('document');
+      window.history.replaceState(window.history.state, '', url);
+      const file = files.find(row => String(row.id) === id);
+      setViewMode('files');
+      if (!file) { alert('문서가 삭제되었거나 더 이상 열 수 없습니다.'); return; }
+      setSelectedCategoryId(categories.find(category => category.name === file.category)?.id ?? null);
+      setPreview({ file, group: files.filter(row => row.category === file.category) });
+    });
+    return () => window.cancelAnimationFrame(frame);
+  }, [isAuthenticated, documentsLoading, documentError, files, categories]);
+
   const [messageError, setMessageError] = useState(false);
   const messageRequest = useRef<AbortController | null>(null);
   const fetchMessages = useCallback(async () => {
@@ -1214,51 +1213,6 @@ export default function IntegratedPortal() {
     window.location.assign('about:blank');
   };
 
-  const openKioskWindow = () => {
-    const openInlineKiosk = (notice = '') => {
-      setKioskLaunchNotice(notice);
-      setIsKioskOpen(true);
-      if (!document.fullscreenElement) {
-        void document.documentElement.requestFullscreen?.().catch(() => undefined);
-      }
-    };
-
-    // 모바일 브라우저는 별도 창의 크기 조절을 지원하지 않으므로 현재 화면에서 엽니다.
-    if (window.matchMedia('(max-width: 767px)').matches) {
-      openInlineKiosk();
-      return;
-    }
-
-    const kioskUrl = new URL('/kiosk', window.location.origin);
-
-    // 팝업은 클릭 이벤트와 같은 실행 흐름에서 즉시 열어야 브라우저가
-    // 사용자 동작으로 인식합니다. 설치나 모니터 접근 권한은 요청하지 않습니다.
-    // 같은 이름의 창을 재사용하고, 다른 모니터로의 이동은 사용자가 선택합니다.
-    const targetScreen = window.screen as ManagedScreen;
-    const left = targetScreen.availLeft ?? 0;
-    const top = targetScreen.availTop ?? 0;
-    const width = targetScreen.availWidth || window.screen.availWidth;
-    const height = targetScreen.availHeight || window.screen.availHeight;
-    let kioskWindow: Window | null;
-    try {
-      kioskWindow = window.open(
-        kioskUrl.toString(),
-        'dphs-dashboard-kiosk',
-        `popup,fullscreen,left=${left},top=${top},width=${width},height=${height}`,
-      );
-    } catch {
-      openInlineKiosk('별도 창을 열지 못해 현재 화면에서 전광판을 열었습니다.');
-      return;
-    }
-
-    if (!kioskWindow) {
-      openInlineKiosk('별도 창을 열지 못해 현재 화면에서 전광판을 열었습니다.');
-      return;
-    }
-
-    kioskWindow.focus();
-  };
-
   const notificationControl = team.available ? <PortalNotifications
     items={team.notifications}
     loading={team.notificationLoading}
@@ -1271,10 +1225,6 @@ export default function IntegratedPortal() {
   /> : undefined;
 
   if (!isMounted) return null;
-
-  if (isDedicatedKiosk) {
-    return <main className="min-h-dvh bg-[#071022]" aria-label="전광판 전용 화면으로 이동 중" />;
-  }
 
   if (!isAuthenticated) {
     return <DeviceAccessGate onApproved={handleDeviceApproved} />;
@@ -1320,7 +1270,7 @@ export default function IntegratedPortal() {
           onChat={() => isChatOpen ? closeShareRoom() : openShareRoom(shareRoomTab)}
           onSearch={() => setIsCommandPaletteOpen(true)}
           onQuickAdd={() => setIsQuickScheduleOpen(true)}
-          onKiosk={openKioskWindow}
+          onWindows={() => setWindowsOpen(true)}
           onHistory={() => void openActivityHistory()}
           onDevices={() => setIsDeviceManagerOpen(true)}
           onCleanup={() => setIsYearlyCleanupOpen(true)}
@@ -1331,7 +1281,7 @@ export default function IntegratedPortal() {
           newScheduleCount={unread.length}
           notificationControl={notificationControl}
         />
-        <PortalMobileActions newScheduleCount={unread.length} view={viewMode} onView={setViewMode} onChat={() => openShareRoom(shareRoomTab)} onSearch={() => setIsCommandPaletteOpen(true)} onQuickAdd={() => setIsQuickScheduleOpen(true)} onKiosk={openKioskWindow} onHistory={() => void openActivityHistory()} onDevices={() => setIsDeviceManagerOpen(true)} onCleanup={() => setIsYearlyCleanupOpen(true)} onExit={handlePortalExit} isAdmin={isDeviceAdmin} notificationControl={notificationControl} />
+        <PortalMobileActions onWindows={() => setWindowsOpen(true)} newScheduleCount={unread.length} view={viewMode} onView={setViewMode} onChat={() => openShareRoom(shareRoomTab)} onSearch={() => setIsCommandPaletteOpen(true)} onQuickAdd={() => setIsQuickScheduleOpen(true)} onHistory={() => void openActivityHistory()} onDevices={() => setIsDeviceManagerOpen(true)} onCleanup={() => setIsYearlyCleanupOpen(true)} onExit={handlePortalExit} isAdmin={isDeviceAdmin} notificationControl={notificationControl} />
       </header>
 
       <main className="flex-1 flex overflow-hidden relative">
@@ -1555,10 +1505,8 @@ export default function IntegratedPortal() {
         />
       )}
 
-      {isKioskOpen && <DashboardKiosk schedules={schedules} members={team.members} dedicatedWindow={isDedicatedKiosk} initialNotice={kioskLaunchNotice} onClose={() => {
-        if (isDedicatedKiosk) window.close();
-        else setIsKioskOpen(false);
-      }} />}
+      {myId && <WindowsDocuments key={myId} userId={myId} open={windowsOpen}
+        onClose={() => setWindowsOpen(false)} />}
 
       <MonthlyAbsenceBoard
         members={team.members}

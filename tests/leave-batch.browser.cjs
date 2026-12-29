@@ -21,6 +21,7 @@ const token = `${Buffer.from('{"alg":"HS256","typ":"JWT"}').toString('base64url'
   await context.route('**/*', async (route) => {
     const request = route.request(), url = new URL(request.url());
     const reply = (body, status = 200) => route.fulfill({ status, contentType: 'application/json', body: JSON.stringify(body) });
+    if (url.pathname.endsWith('/rpc/windows_status') && route.request().method() === 'GET') return reply({ connected: true, pending: false, push: false });
     if (url.pathname.startsWith('/auth/v1/')) return reply({ access_token: token, refresh_token: 'local-refresh', token_type: 'bearer', expires_in: 3600, expires_at: 2100000000, user: { id: userId, aud: 'authenticated', role: 'authenticated', is_anonymous: true, created_at: '2026-11-01T00:00:00Z' } });
     if (url.pathname.endsWith('/get_device_access_status')) return reply({ status: 'approved', user_id: userId, is_admin: false });
     if (url.pathname.includes('/rest/v1/rpc/')) {

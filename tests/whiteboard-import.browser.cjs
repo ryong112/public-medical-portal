@@ -39,6 +39,7 @@ const largePhoto = Buffer.from('<svg xmlns="http://www.w3.org/2000/svg" width="3
     const request = route.request();
     const url = new URL(request.url());
     const reply = (body) => route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(body) });
+    if (url.pathname.endsWith('/rpc/windows_status') && route.request().method() === 'GET') return reply({ connected: true, pending: false, push: false });
     if (url.pathname.startsWith('/auth/v1/')) return reply({
       access_token: token, refresh_token: 'local-refresh', token_type: 'bearer', expires_in: 3600, expires_at: 2100000000,
       user: { id: userId, aud: 'authenticated', role: 'authenticated', is_anonymous: true, created_at: '2026-11-01T00:00:00Z' },

@@ -23,7 +23,6 @@ function load(relative) {
   return current.exports;
 }
 const dashboard = load('lib/dashboard-schedules.ts');
-const kiosk = load('lib/kiosk-schedules.ts');
 const annual = load('lib/annual-leave-part.ts');
 const category = load('lib/schedule-category.ts');
 
@@ -49,18 +48,16 @@ function calendarHelpers() {
 }
 const calendar = calendarHelpers();
 
-test('dashboard and kiosk label explicit annual half days without changing their stored subtype', () => {
+test('dashboard labels explicit annual half days without changing their stored subtype', () => {
   for (const [title, label] of [['오전반차) 김직원', '오전반차'], ['오후 반차） 이직원', '오후반차'], ['휴가) 오후반차) 박직원', '오후반차']]) {
     const schedule = { title, absence_type: 'annual' };
     assert.equal(dashboard.getAbsenceTypeLabel(schedule), label);
-    assert.equal(kiosk.getKioskAbsenceLabel(schedule), label);
     assert.equal(schedule.absence_type, 'annual');
   }
-  for (const reader of [dashboard.getAbsenceTypeLabel, kiosk.getKioskAbsenceLabel]) {
-    assert.equal(reader({ title: '오전반차 안내회의', absence_type: 'annual' }), '연차');
-    assert.equal(reader({ title: '오후반차) 김직원', absence_type: 'early_am' }), '오전 조퇴');
-    assert.equal(reader({ title: '오전반차) 김직원', absence_type: 'outing' }), '외출');
-  }
+  const reader = dashboard.getAbsenceTypeLabel;
+  assert.equal(reader({ title: '오전반차 안내회의', absence_type: 'annual' }), '연차');
+  assert.equal(reader({ title: '오후반차) 김직원', absence_type: 'early_am' }), '오전 조퇴');
+  assert.equal(reader({ title: '오전반차) 김직원', absence_type: 'outing' }), '외출');
 });
 
 test('calendar titles have only one half-day caption and matching detail badges', () => {
@@ -75,13 +72,6 @@ test('calendar titles have only one half-day caption and matching detail badges'
   assert.equal(calendar.getCalendarScheduleTypeLabel({ title: '기관회의', schedule_type: 'meeting' }), '회의');
   assert.equal(calendar.formatScheduleTitle({ title: '회의) 기관회의', schedule_type: 'meeting' }), '회의 · 기관회의');
   assert.equal(calendar.formatScheduleTitle({ title: '출장 보고서', schedule_type: 'internal' }), '내부일정 · 출장 보고서');
-});
-
-test('kiosk separates half-day labels from people while preserving ordinary title text', () => {
-  assert.equal(kiosk.cleanKioskTitle('오전반차) 김직원'), '김직원');
-  assert.equal(kiosk.cleanKioskTitle('휴가) 오후반차) 이직원'), '이직원');
-  assert.equal(kiosk.cleanKioskTitle('회의) 오전반차) 제도 안내'), '오전반차) 제도 안내');
-  assert.equal(kiosk.cleanKioskTitle('오전반차 관련 협의'), '오전반차 관련 협의');
 });
 
 test('leave draft chips display the half label once next to the unchanged person name', () => {

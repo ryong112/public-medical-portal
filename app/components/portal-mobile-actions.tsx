@@ -15,7 +15,7 @@ interface Props {
   onChat: () => void;
   onSearch: () => void;
   onQuickAdd: () => void;
-  onKiosk: () => void;
+  onWindows: () => void;
   onHistory: () => void;
   onDevices: () => void;
   onCleanup: () => void;
@@ -56,7 +56,6 @@ export default function PortalMobileActions(props: Props) {
         <button className={actionClass} onClick={() => run(props.onSearch)}>통합 검색</button>
         <button className={actionClass} onClick={() => run(props.onQuickAdd)}>빠른 일정 입력</button>
         <button className={actionClass} onClick={() => run(props.onChat)}>정보공유방</button>
-        <button className={actionClass} onClick={() => run(props.onKiosk)}>전광판 모드</button>
         <button className={actionClass} onClick={() => run(() => props.onView('external_calendar'))}>손)일정확인</button>
         <a className={`${styles.external} ${styles.supplies}`} aria-label="홍보물품 반출대장 (새 탭)" href="https://docs.google.com/spreadsheets/d/1yz_fMbsVe0__VJWe6F0ObbrV2jvnRotqi03-mrnnZUc/edit?usp=sharing" target="_blank" rel="noopener noreferrer">
           <PackageOpen size={17} aria-hidden="true" />홍보물품 반출대장<ArrowUpRight size={15} aria-hidden="true" />
@@ -65,6 +64,7 @@ export default function PortalMobileActions(props: Props) {
           <ChartColumnIncreasing size={17} aria-hidden="true" />실적공유<ArrowUpRight size={15} aria-hidden="true" />
         </a>
         <DepartmentHub onNavigate={props.onView} />
+        <button className={actionClass} onClick={() => run(props.onWindows)}>Windows 문서함 설정</button>
         {props.isAdmin && <div className="mt-1 border-t border-slate-200 pt-1">
           <button className={actionClass} onClick={() => run(props.onHistory)}>변경 이력</button>
           <button className={actionClass} onClick={() => run(props.onDevices)}>승인 기기 관리</button>

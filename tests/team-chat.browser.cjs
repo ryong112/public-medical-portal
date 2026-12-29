@@ -194,7 +194,7 @@ const buildContext = async (browser, isAdmin) => {
     await pc.getByRole('button', { name: '이름 수정', exact: true }).waitFor();
     assert.equal(await kiosk.getByRole('combobox').count(), 0);
     assert.equal(await kiosk.getByRole('button', { name: '이름 수정', exact: true }).count(), 0);
-    assert.equal(await kiosk.getByText('전광판 · 자동 연결', { exact: true }).count(), 1);
+    assert.equal(await kiosk.getByText('이전 전광판 전용 기기 · 서비스 종료', { exact: true }).count(), 1);
     await pc.getByRole('button', { name: '이름 수정', exact: true }).click();
     await pc.getByRole('textbox').fill('김연결');
     await pc.getByRole('button', { name: '이름 저장', exact: true }).click();
