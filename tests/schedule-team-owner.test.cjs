@@ -38,7 +38,8 @@ test('draft/copy snapshot keeps the selected ID while legacy schema omits its ne
   assert.match(form, /ownerAssignmentAvailable = false/);
   assert.match(form, /owner_member_id: ownerMemberId/);
   assert.match(form, /ownerAssignmentAvailable \? \{ owner_member_id: ownerMemberId \} : \{\}/);
-  assert.match(form, /loadDraft\(batch \? batch\.drafts\[batch\.activeIndex\] : savedDraft\)/);
+  assert.match(form, /drafts: savedDraft\.leaveBatch\.drafts\.map\(restore\)/);
+  assert.match(form, /loadDraft\(batch \? batch\.drafts\[batch\.activeIndex\] : restore\(savedDraft\)\)/);
   assert.match(form, /setOwnerMemberId\(normalizeOwnerMemberId\(draft\.owner_member_id\)\)/);
   assert.match(form, /ownerAssignmentAvailable \? \{ owner_member_id: draft\.owner_member_id \?\? null \} : \{\}/);
   assert.match(form, /normalizeOwnerMemberId\(initialSchedule\?\.owner_member_id\)/);

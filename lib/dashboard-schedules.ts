@@ -1,6 +1,10 @@
 import { ANNUAL_LEAVE_PRESETS, getHalfDayPart } from './annual-leave-part';
 
-export interface DashboardSchedule {
+import type { WorkFields } from './schedule-assist';
+
+export interface DashboardSchedule extends WorkFields {
+  source_id?: number;
+  task_kind?: 'handoff' | 'materials';
   id: number;
   title: string;
   date: string;

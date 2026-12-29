@@ -237,7 +237,80 @@ async function verifyFolderOrder(page) {
   }
 }
 
+async function verifyDaily(page, dashboard, writes, versions) {
+  const click = (name) => page.getByRole('button', { name, exact: true }).filter({ visible: true }).first().click();
+  const form = page.locator('dialog[open]');
+  const created = () => writes.filter(([kind]) => kind === 'create').at(-1)[1];
+  await click('오늘 일정 등록');
+  await form.getByRole('button', { name: '내일', exact: true }).click();
+  const title = form.locator('[name=title]');
+  await title.fill('1630 팀회의');
+  await form.getByText(/오후 4:30/).first().waitFor();
+  await title.press('Enter');
+  await form.waitFor({ state: 'hidden' });
+  assert.deepEqual([created().title, created().date, created().start_time, created().schedule_type],
+    ['팀회의', '2026-11-26', '16:30', 'meeting']);
+
+  // The third member has been renamed by an administrator since saving this draft.
+  const draft = createSchedule(101, today, '임시 회의', 'meeting', {
+    owner_member_id: teammate.id, owner_name: teammate.display_name,
+    attendee_member_ids: [third.id], attendee_names: [third.display_name],
+  });
+  await page.evaluate(row => localStorage.setItem('schedule-draft:' + row.date, JSON.stringify(row)), draft);
+  await click('오늘 일정 등록');
+  await click('복원');
+  for (const field of ['담당 팀원', '참석 팀원']) {
+    const input = form.getByRole('combobox', { name: new RegExp(field) });
+    await input.click();
+    const options = form.getByRole('listbox', { name: field + ' 검색 결과' });
+    await options.getByRole('option').first().waitFor();
+    assert.match(await options.innerText(), /김하늘/);
+    assert.doesNotMatch(await options.innerText(), /박지우|과장/);
+    await input.press('Escape');
+  }
+  await form.getByRole('button', { name: '일정 추가', exact: true }).click();
+  await form.waitFor({ state: 'hidden' });
+  assert.equal(created().owner_member_id, teammate.id);
+  assert.deepEqual(created().attendee_member_ids, []);
+  assert.deepEqual(created().attendee_names, []);
+
+  await dashboard.locator('[data-dashboard-summary="todo"] button').first().click();
+  await click('전체 목록 보기');
+  await form.locator('[data-checklist]').click();
+  const box = page.getByRole('checkbox', { name: /회의실 예약/ });
+  await box.click();
+  await page.getByText('1 / 2 완료').waitFor();
+  assert.equal(await box.isChecked(), true);
+  assert.deepEqual(writes.find(([kind]) => kind === 'checklist')[1].map(line => line.done), [true, false]);
+
+  await page.reload({ waitUntil: 'domcontentloaded' });
+  await click('📁 26년 팀회의');
+  const name = '지역 연계 간담회 자료.hwp 문서 정보 수정';
+  const panel = page.getByRole('dialog', { name: '문서 정보 수정' });
+  await click(name);
+  const file = panel.locator('input[type=file]');
+  await file.setInputFiles({ name: 'wrong.pdf', mimeType: 'application/pdf', buffer: Buffer.from('other') });
+  await panel.getByText(/확장자\(.hwp\)/).waitFor();
+  await file.setInputFiles({ name: 'new.hwp', mimeType: 'application/hwp', buffer: Buffer.from('replacement') });
+  await click('최종본');
+  await click('변경 저장');
+  await panel.waitFor({ state: 'hidden' });
+  await click(name);
+  await click('이전 버전 보기');
+  await panel.getByRole('button', { name: '복원', exact: true }).click();
+  await panel.getByText(/v1 복원/).waitFor();
+  await click('변경 저장');
+  await panel.waitFor({ state: 'hidden' });
+  assert.deepEqual(versions.map(row => [row.file_id, row.version_no, row.document_state]), [[21, 2, 'final'], [21, 1, null]]);
+  assert.deepEqual(writes.filter(([kind]) => kind === 'replace'), [['replace', 21, 2, 11], ['replace', 21, 3, 8]]);
+}
+
 async function verify(browser, label, size) {
+  const daily = label === 'daily';
+  const versions = [];
+  const meetingFile = { ...documents[0], document_state: null, version_no: 1 };
+  const leave = { ...schedules[2], brief_revision: 1, handoff_member_id: member.id,
+    handoff_items: [{ text: '회의실 예약', done: false }, { text: '제출 목록 확인', done: false }] };
   const context = await browser.newContext({ viewport: size, timezoneId: 'Asia/Seoul', serviceWorkers: 'block', reducedMotion: 'reduce', isMobile: label === 'mobile', hasTouch: label === 'mobile' });
   const errors = [], writes = [], unexpected = [];
   const published = [
@@ -251,7 +324,7 @@ async function verify(browser, label, size) {
     if (url.origin === origin) return url.pathname === '/api/korean-holidays' ? reply({ holidays: [] }) : route.continue();
     if (url.pathname.startsWith('/auth/v1/')) return reply({ access_token: token, refresh_token: 'test-only', expires_in: 3600, expires_at: 2100000000, token_type: 'bearer', user: { id: userId, role: 'authenticated', aud: 'authenticated', is_anonymous: true, created_at: '2026-11-01T00:00:00Z' } });
     if (url.pathname.endsWith('/get_device_access_status')) return reply({ status: 'approved', user_id: userId, is_admin: false });
-    if (url.pathname.endsWith('/list_team_members')) return reply([member, teammate, third]);
+    if (url.pathname.endsWith('/list_team_members')) return reply([member, teammate, daily ? { ...third, display_name: '박지우 (과장님)' } : third]);
     if (url.pathname.endsWith('/get_my_team_member')) return reply(member);
     if (url.pathname.endsWith('/team_responsibility_available')) return reply(true);
     if (url.pathname.endsWith('/list_my_team_notifications')) return reply([]);
@@ -271,9 +344,37 @@ async function verify(browser, label, size) {
       if (row) row.read = true;
       return reply(Boolean(row));
     }
+    if (daily && req.method() === 'POST' && url.pathname.endsWith('/schedules')) {
+      writes.push(['create', [req.postDataJSON()].flat()[0]]);
+      return reply(null, 201);
+    }
+    if (daily && req.method() === 'PATCH' && url.pathname.endsWith('/schedules')) {
+      assert.equal(url.searchParams.get('id'), 'eq.' + leave.id);
+      assert.equal(url.searchParams.get('handoff_items'), 'eq.' + JSON.stringify(leave.handoff_items));
+      Object.assign(leave, req.postDataJSON());
+      writes.push(['checklist', leave.handoff_items]);
+      return reply(req.headers().accept?.includes('vnd.pgrst.object') ? leave : [leave]);
+    }
+    if (daily && url.pathname.startsWith('/storage/v1/object/')) {
+      if (req.method() === 'POST') return reply({ Key: 'files/mock.hwp', Id: 'test' });
+      if (req.method() === 'GET') return route.fulfill({ contentType: 'application/octet-stream', body: Buffer.from('original') });
+    }
+    if (daily && url.pathname.endsWith('/files') && req.method() === 'PATCH') {
+      assert.equal(url.searchParams.get('id'), 'eq.' + meetingFile.id);
+      assert.equal(url.searchParams.get('version_no'), 'eq.' + meetingFile.version_no);
+      versions.unshift({ ...meetingFile, file_id: meetingFile.id, replaced_at: '2026-11-25T03:00:00Z' });
+      Object.assign(meetingFile, req.postDataJSON(), { version_no: meetingFile.version_no + 1 });
+      writes.push(['replace', meetingFile.id, meetingFile.version_no, meetingFile.size]);
+      return reply([{ id: meetingFile.id }]);
+    }
+    if (daily && url.pathname.endsWith('/document_versions')) return reply(versions);
+    if (daily && url.pathname.endsWith('/read_schedule_brief')) return reply({ seen: 2, total: 3 });
     if (url.pathname.startsWith('/rest/v1/') && req.method() === 'GET') {
       const table = url.pathname.split('/').at(-1);
-      const items = { schedules, messages, files: documents, categories }[table] ?? [];
+      const items = {
+        schedules: daily ? schedules.map(row => row.id === leave.id ? leave : row) : schedules,
+        files: daily ? [meetingFile, ...documents.slice(1)] : documents, messages, categories,
+      }[table] ?? [];
       const id = url.searchParams.get('id')?.match(/^eq\.(\d+)$/u)?.[1];
       return reply(id ? items.filter((item) => item.id === Number(id)) : items);
     }
@@ -292,6 +393,12 @@ async function verify(browser, label, size) {
   } catch (error) {
     console.error('Preview setup:', label, errors, await page.locator('body').innerText());
     throw error;
+  }
+  if (daily) {
+    await verifyDaily(page, dashboard, writes, versions);
+    assert.deepEqual(unexpected, []);
+    assert.deepEqual(errors, []);
+    return context.close();
   }
   await previewHome(page, label, size);
   if (label === 'pc') await verifyFolderOrder(page);
@@ -362,6 +469,7 @@ async function verify(browser, label, size) {
 (async () => {
   const browser = await chromium.launch({ headless: true });
   try {
+    await verify(browser, 'daily', { width: 1440, height: 860 });
     await verify(browser, 'pc', { width: 1440, height: 900 });
     await verify(browser, 'mobile', { width: 390, height: 844 });
     console.log(JSON.stringify({ passed: true, captures }, null, 2));

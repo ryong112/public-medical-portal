@@ -1,6 +1,9 @@
 'use client';
 
 import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { useDocumentSearch } from './use-document-search';
+import { normalizeTerm as normalize, portalQuery, searchDate, searchMemberText } from '@/lib/portal-search';
+import { documentStates } from '@/lib/document-versions';
 import { getScheduleCategory, scheduleCategoryStyles } from '@/lib/schedule-category';
 import {
   ArrowDown,
@@ -58,6 +61,7 @@ interface CommandPaletteProps {
   onOpen?: () => void;
   onClose: () => void;
   files: CommandPaletteFile[];
+  members?: { id: string; display_name: string; handle?: string }[];
   categories: CommandPaletteCategory[];
   schedules: CommandPaletteSchedule[];
   messages: CommandPaletteMessage[];
@@ -74,7 +78,7 @@ type PaletteResult =
   | { group: '공유방'; item: CommandPaletteMessage };
 
 type Group = PaletteResult['group'];
-type SearchRow = { key: string; target: string; result: PaletteResult };
+type SearchRow = { key: string; target: string; owner: string; start: string; end?: string; result: PaletteResult };
 const groupOrder: Group[] = ['문서', '분류', '일정', '공유방'];
 const groupStyle = {
   문서: { icon: FileText, iconClass: 'bg-blue-50 text-blue-700' },
@@ -82,8 +86,6 @@ const groupStyle = {
   일정: { icon: CalendarDays, iconClass: 'bg-violet-50 text-violet-700' },
   공유방: { icon: MessageCircle, iconClass: 'bg-amber-50 text-amber-700' },
 };
-
-const normalize = (value: string) => value.normalize('NFKC').toLowerCase().replace(/[\s\p{P}\p{S}]+/gu, '');
 
 const scheduleLabel = (item: CommandPaletteSchedule) => scheduleCategoryStyles[getScheduleCategory(item)].label;
 const messageTime = new Intl.DateTimeFormat('ko-KR', {
@@ -133,7 +135,7 @@ export default function CommandPalette(props: CommandPaletteProps) {
   return open ? <SearchDialog {...props} /> : null;
 }
 
-function SearchDialog({ files, categories, schedules, messages, onSelectFile, onSelectCategory, onSelectSchedule, onSelectMessage, onClose }: CommandPaletteProps) {
+function SearchDialog({ members, files, categories, schedules, messages, onSelectFile, onSelectCategory, onSelectSchedule, onSelectMessage, onClose }: CommandPaletteProps) {
   const dialog = useRef<HTMLDialogElement>(null);
   const input = useRef<HTMLInputElement>(null);
   const list = useRef<HTMLDivElement>(null);
@@ -151,34 +153,48 @@ function SearchDialog({ files, categories, schedules, messages, onSelectFile, on
 
   const index = useMemo(() => {
     const groups: Record<Group, SearchRow[]> = { 문서: [], 분류: [], 일정: [], 공유방: [] };
-    const add = (result: PaletteResult, fields: (string | null | undefined)[]) => {
+    const person = searchMemberText(members ?? []);
+    const add = (result: PaletteResult, fields: (string | null | undefined)[], owner = '') => {
+      const schedule = result.group === '일정' ? result.item : null;
+      const start = searchDate(schedule ? schedule.date : result.group === '분류' ? null : result.item.created_at as string);
+      const end = searchDate(schedule?.end_date) || undefined;
       groups[result.group].push({
         key: `${result.group}-${result.item.id}`,
-        target: normalize(fields.join(' ')),
+        owner, start, end,
+        target: normalize([...fields, owner, start].join(' ')),
         result,
       });
     };
-    for (const item of files) add({ group: '문서', item }, [item.name, item.category]);
+    for (const item of files) {
+      const state = documentStates[item.document_state as keyof typeof documentStates];
+      add({ group: '문서', item }, [item.name, item.category, state], person(item.owner_member_id));
+    }
     for (const item of categories) add({ group: '분류', item }, [item.name]);
     for (const item of schedules) {
       add({ group: '일정', item }, [
         item.title, item.date, item.end_date, item.schedule_type, scheduleLabel(item),
         item.is_notice ? '공지사항' : '', item.owner_name, item.attendee_names?.join(' '), item.location,
-      ]);
+        Array.isArray(item.attendee_member_ids) ? item.attendee_member_ids.map(person).join(' ') : '',
+        person(item.handoff_member_id),
+      ], person(item.owner_member_id) || item.owner_name || '');
     }
     const recent = messages.map((item) => ({ item, time: Date.parse(item.created_at ?? '') || 0 }))
       .sort((a, b) => b.time - a.time || Number(b.item.id) - Number(a.item.id));
     for (const { item } of recent) add({ group: '공유방', item }, [item.content, item.sender_display_name]);
     return groups;
-  }, [files, categories, schedules, messages]);
+  }, [files, categories, schedules, messages, members]);
 
-  const matches = useMemo(() => {
-    const tokens = query.trim().split(/\s+/u).map(normalize).filter(Boolean);
-    return groupOrder.map((group) => ({
-      group,
-      items: tokens.length ? index[group].filter(({ target }) => tokens.every((token) => target.includes(token))) : index[group],
-    })).filter(({ items }) => items.length);
-  }, [index, query]);
+  const parsed = useMemo(() => portalQuery(query), [query]);
+  const scoped = useMemo(() => groupOrder.map(group => ({
+    group, items: index[group].filter(row => parsed.scope(group, row.owner, row.start, row.end,
+      row.result.group === '문서' ? row.result.item.name : '')),
+  })), [index, parsed]);
+  const candidates = useMemo(() => scoped[0].items.flatMap(({ key, result, target }) =>
+    result.group === '문서' ? [{ key, file: result.item, terms: parsed.tokens.filter(term => !target.includes(term)) }] : []), [parsed, scoped]);
+  const body = useDocumentSearch(candidates);
+  const matches = useMemo(() => scoped.map(({ group, items }) => ({
+    group, items: items.filter(({ key, target }) => parsed.matches(target) || body.hits.has(key)),
+  })).filter(section => section.items.length), [parsed, scoped, body.hits]);
 
   const initialLimit = query.trim() ? 6 : 3;
   const groups = matches.map(({ group, items }) => ({
@@ -268,6 +284,22 @@ function SearchDialog({ files, categories, schedules, messages, onSelectFile, on
           </button>
         </header>
 
+        {!query.trim() && <p className="px-5 pt-3 text-xs text-slate-600">예시 · 지난달 출장 · 12월 확대간부회의 · 이름 담당 문서</p>}
+        {parsed.period && <div className="flex flex-wrap items-center gap-2 bg-slate-50 px-5 pt-2 text-xs text-slate-600">
+          <span>{parsed.period} 기준</span>
+          <button type="button" onClick={() => { search('"' + query.trim() + '"'); input.current?.focus(); }} className="min-h-8 font-semibold text-teal-800 underline underline-offset-2">날짜 대신 문구로 찾기</button>
+        </div>}
+        {body.count > 0 && <div className="flex shrink-0 flex-wrap items-center gap-x-3 gap-y-1 border-b border-slate-200 bg-slate-50 px-4 py-2 text-xs text-slate-600">
+          <span className="flex-1 basis-40" role="status">{body.busy || body.cursor
+            ? `본문 ${body.cursor}/${body.count}개 · 일치 ${body.hits.size}개${body.skipped ? ' · 읽기 불가 ' + body.skipped + '개' : ''}`
+            : '이 기기에서만 파일을 읽습니다.'}</span>
+          {body.busy ? <button type="button" onClick={body.stop} className="min-h-9 px-2 font-bold text-rose-700">검색 중지</button> : body.remaining > 0 && <>
+            <button type="button" onClick={() => void body.scan()} className="min-h-9 rounded-lg bg-teal-800 px-3 font-bold text-white">
+              {body.cursor ? '다음' : '본문 검색'} {Math.min(body.batch, body.remaining)}개
+            </button>
+            {body.remaining > body.batch && <button type="button" className="min-h-9 font-bold text-teal-900" onClick={() => void body.scan(true)}>전체 {body.remaining}개</button>}
+          </>}
+        </div>}
         <div ref={list} id={listId} className="min-h-0 overflow-y-auto overscroll-contain px-2 pb-3 sm:px-4">
           <p className="sr-only" role="status">검색 결과 {total}건</p>
           {groups.map(({ group, count, visible }) => {
@@ -277,7 +309,8 @@ function SearchDialog({ files, categories, schedules, messages, onSelectFile, on
                 <h3 className="flex items-center gap-2 px-2 pb-1 pt-3 text-sm font-bold">
                   {group}<span className="text-xs font-semibold tabular-nums text-slate-600">{count.toLocaleString('ko-KR')}건</span>
                 </h3>
-                {visible.map(({ key, result }) => {
+                {visible.map(({ key, result, owner }) => {
+                  const hit = body.hits.get(key);
                   const { title, detail } = describe(result);
                   const highlighted = active?.key === key;
                   return (
@@ -293,7 +326,8 @@ function SearchDialog({ files, categories, schedules, messages, onSelectFile, on
                       </span>
                       <span className="min-w-0 flex-1" title={`${title} · ${detail}`}>
                         <span className="block truncate text-sm font-bold sm:text-[15px]">{title}</span>
-                        <span className="mt-0.5 block truncate text-xs font-medium text-slate-600">{detail}</span>
+                        <span className="mt-0.5 block truncate text-xs font-medium text-slate-600">{detail}{result.group === '문서' && owner ? ' · 담당 ' + owner.split(' ')[0] : ''}</span>
+                        {hit && <span className="mt-1 line-clamp-2 text-xs leading-5 text-teal-800 [overflow-wrap:anywhere]">본문 {hit.page}쪽 · {hit.excerpt}</span>}
                       </span>
                       {highlighted && <CornerDownLeft className="hidden shrink-0 text-blue-700 sm:block" size={17} aria-hidden="true" />}
                     </button>
@@ -308,7 +342,7 @@ function SearchDialog({ files, categories, schedules, messages, onSelectFile, on
               </section>
             );
           })}
-          {total === 0 && (
+          {total === 0 && !body.busy && (
             <div className="px-4 py-12 text-center">
               <p className="font-bold text-slate-900">검색 결과가 없습니다.</p>
               <p className="mt-1 text-sm text-slate-600">{query.trim() ? '다른 이름이나 날짜로 검색해 보세요.' : '표시할 항목이 없습니다.'}</p>

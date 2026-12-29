@@ -15,6 +15,7 @@ export interface ImportantSchedule {
   file_count: number;
   status: 'published' | 'changed' | 'cancelled';
   revision: number;
+  changes?: import('./schedule-assist').ScheduleChange[];
   read: boolean;
   source_available: boolean;
   can_withdraw: boolean;

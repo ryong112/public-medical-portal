@@ -1,5 +1,7 @@
 'use client';
 
+import { ScheduleChanges } from './schedule-brief';
+
 import { useState } from 'react';
 import { ArrowUpRight, CalendarDays, Check, ChevronDown, Clock3, FileText, LoaderCircle, MapPin, RefreshCw, Users } from 'lucide-react';
 import type { ImportantSchedule, ImportantSchedules } from '@/lib/use-important-schedules';
@@ -52,6 +54,7 @@ export default function ImportantScheduleFeed({ feed, onOpenSchedule }: {
         {dates && <span className={item.read ? 'text-slate-600' : ''}>{dates}</span>}
       </div>
       <h3 className="mt-1 text-[15px] font-extrabold leading-snug text-slate-900 [overflow-wrap:anywhere]">{item.title}</h3>
+      {item.status === 'changed' && <ScheduleChanges changes={item.changes} />}
       <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1 text-[12px] font-medium leading-5 text-slate-600">
         {times && <span className="inline-flex items-center gap-1"><Clock3 size={13} aria-hidden="true" />{times}</span>}
         {item.location && <span className="inline-flex min-w-0 max-w-full items-start gap-1 [overflow-wrap:anywhere]"><MapPin className="mt-[3px] shrink-0" size={13} aria-hidden="true" />{item.location}</span>}

@@ -3,7 +3,8 @@
 import { useEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react';
 import { getScheduleCategory, scheduleCategoryStyles, type ScheduleCategory } from '@/lib/schedule-category';
 import { type DashboardSchedule as Schedule, formatScheduleDateRange, formatScheduleTime, getAbsenceTypeLabel, getDashboardTodos, getScheduleEndDate, getSevenDayKeys, getTodoStatus, scheduleOccursOn, scheduleOverlaps, shiftDateKey, toLocalDateKey } from '@/lib/dashboard-schedules';
-import { ArrowUpRight, BellRing, CalendarDays, CalendarCheck2, Check, ChevronLeft, ChevronRight, FolderOpen, MessageCircle, MonitorDown, MoreHorizontal, Plus, ListChecks, Palmtree, Printer, Siren, X } from 'lucide-react';
+import { dailyTimeline, linkedDocuments, linkedTasks } from '@/lib/schedule-assist';
+import { Paperclip, ArrowUpRight, BellRing, CalendarDays, CalendarCheck2, Check, ChevronLeft, ChevronRight, FolderOpen, MessageCircle, MonitorDown, MoreHorizontal, Plus, ListChecks, Palmtree, Printer, Siren, X } from 'lucide-react';
 import AnchoredPreview, { useAnchoredPreview } from './anchored-preview';
 import AbsenceMiniCalendar from './absence-mini-calendar';
 import CampusPhoto from './campus-photo';
@@ -20,6 +21,10 @@ type DetailKey = 'todo' | 'notice' | 'week' | 'absence' | 'today-absence' | `dat
 interface SharedDashboardProps {
   onInstall?: () => void;
   scopeControl: ReactNode;
+  files?: { id: number; document_state?: string | null }[];
+  onOpenFiles?: (ids: number[]) => void;
+  currentMemberId?: string | null;
+  personal?: boolean;
   onAddSchedule: (date: string) => void;
   schedules: Schedule[];
   teamSchedules?: Schedule[];
@@ -61,12 +66,26 @@ interface ListProps {
   onComplete: (schedule: Schedule) => void;
   onAddEmptyDay?: () => void;
   navigation?: 'arrows' | 'dots';
+  now?: Date;
+  files?: SharedDashboardProps['files'];
+  onOpenFiles?: SharedDashboardProps['onOpenFiles'];
 }
-function SchedulePages({ items, label, listKey, today, showDate = false, showProximity = false, proximityDate, onOpen, onComplete, onAddEmptyDay, navigation = 'arrows' }: ListProps) {
+function TaskAction({ schedule, onOpen, onComplete }: Pick<ListProps, 'onOpen' | 'onComplete'> & { schedule: Schedule }) {
+  if (schedule.task_kind === 'handoff' && (schedule.handoff_items?.length ?? 0) > 1) {
+    return <button type="button" aria-label={schedule.title + ' 체크리스트 열기'} className={styles.completeButton}
+      data-checklist onClick={() => onOpen(schedule)}><ListChecks size={17} /></button>;
+  }
+  return <button type="button" aria-label={schedule.title + (schedule.is_completed ? ' 완료 취소' : ' 완료 처리')}
+    aria-pressed={Boolean(schedule.is_completed)} className={`${styles.completeButton} ${schedule.is_completed ? styles.checked : ''}`}
+    onClick={() => onComplete(schedule)}><Check size={17} /></button>;
+}
+
+function SchedulePages({ now, files, onOpenFiles, items, label, listKey, today, showDate = false, showProximity = false, proximityDate, onOpen, onComplete, onAddEmptyDay, navigation = 'arrows' }: ListProps) {
   const list = useRef<HTMLDivElement>(null);
   const viewport = useRef<HTMLDivElement>(null);
   const [pageSize, setPageSize] = useState(1);
-  const [page, setPage] = useState(0);
+  const [page, setPage] = useState<number | null>(null);
+  const timeline = listKey === 'today' && now ? dailyTimeline(items, now) : null;
   const [dotLimit, setDotLimit] = useState(7);
   const wheelGesture = useRef(createPreviewWheelGesture());
   useEffect(() => {
@@ -99,7 +118,8 @@ function SchedulePages({ items, label, listKey, today, showDate = false, showPro
     };
   }, [items.length, navigation]);
   const pages = Math.max(1, Math.ceil(items.length / pageSize));
-  const visiblePage = Math.min(page, pages - 1);
+  const suggestedPage = Math.floor((timeline?.focus ?? 0) / pageSize);
+  const visiblePage = Math.min(page ?? suggestedPage, pages - 1);
   const rows = items.slice(visiblePage * pageSize, (visiblePage + 1) * pageSize);
   useEffect(() => {
     const element = list.current;
@@ -136,6 +156,11 @@ function SchedulePages({ items, label, listKey, today, showDate = false, showPro
         const category = getScheduleCategory(schedule);
         const tone = scheduleCategoryStyles[category];
         const title = cleanTitle(schedule.title);
+        const statusNow = timeline?.statuses.get(schedule.id);
+        const linked = files && onOpenFiles && schedule.linked_file_ids?.length ? linkedDocuments(schedule.linked_file_ids, files) : [];
+        const hasFinal = linked[0]?.document_state === 'final';
+        const due = schedule.materials_due_date && !schedule.materials_done && !schedule.task_kind
+          ? '자료 마감 ' + shortDate(schedule.materials_due_date) + (schedule.materials_due_time ? ' ' + schedule.materials_due_time.slice(0, 5) : '') : '';
         const start = schedule.start_time?.slice(0, 5);
         const end = schedule.end_time?.slice(0, 5);
         const time = formatScheduleTime({ start_time: start ?? null, end_time: end ?? null });
@@ -143,9 +168,9 @@ function SchedulePages({ items, label, listKey, today, showDate = false, showPro
         const details = [category === 'leave' && listKey === 'detail' ? dayKind : '', showDate ? formatScheduleDateRange(schedule) : '', schedule.owner_name && `담당 ${schedule.owner_name}`, schedule.location].filter(Boolean).join(' · ');
         const status = getTodoStatus(schedule, today);
         const proximity = showProximity ? proximityDate ? getDayProximityLabel(proximityDate, today) : getScheduleProximityLabel(schedule, today) : '';
-        return <div key={schedule.id} data-schedule-id={schedule.id} data-schedule-category={category} className={`${styles.scheduleRow} border-l-4 ${tone.accent} ${schedule.is_completed ? styles.completed : ''}`}>
-          {schedule.is_todo && <button type="button" aria-label={`${schedule.title} ${schedule.is_completed ? '완료 취소' : '완료 처리'}`} aria-pressed={Boolean(schedule.is_completed)} className={`${styles.completeButton} ${schedule.is_completed ? styles.checked : ''}`} onClick={() => onComplete(schedule)}><Check size={17} /></button>}
-          <button type="button" onClick={() => onOpen(schedule)} aria-label={[proximity, tone.label, schedule.title, time, details].filter(Boolean).join(' · ')} title={[proximity, schedule.title, time, details].filter(Boolean).join(' · ')} className={styles.scheduleButton}>
+        return <div key={schedule.id} data-time-status={statusNow?.state} data-schedule-id={schedule.id} data-schedule-category={category} className={`${styles.scheduleRow} border-l-4 ${tone.accent} ${schedule.is_completed ? styles.completed : ''}`}>
+          {schedule.is_todo && <TaskAction schedule={schedule} onOpen={onOpen} onComplete={onComplete} />}
+          <button type="button" onClick={() => onOpen(schedule)} aria-label={[statusNow?.text, due, proximity, tone.label, schedule.title, time, details].filter(Boolean).join(' · ')} title={[statusNow?.text, due, proximity, schedule.title, time, details].filter(Boolean).join(' · ')} className={styles.scheduleButton}>
             {listKey !== 'detail' && <span className={styles.eventTime}>
               <i data-schedule-dot className={tone.dot} aria-hidden="true" />
               <strong>{start || end || '미정'}</strong>
@@ -158,8 +183,14 @@ function SchedulePages({ items, label, listKey, today, showDate = false, showPro
               {schedule.is_todo && status === '기한 지남' && <span className={styles.overdue}>지연</span>}
               <span className={styles.eventTitle}>{title}</span>
             </span>
-            <span className={styles.metadata}><span className={tone.time}>{listKey === 'detail' ? time : dayKind}</span>{details && <span className={styles.eventDetails}>{details}</span>}</span>
+            <span className={styles.metadata}><span className={tone.time}>{listKey === 'detail' ? time : dayKind}</span>
+              {statusNow && <strong className={styles.timeNote}>{statusNow.text}</strong>}
+              {(due || details) && <span className={styles.eventDetails}>{[due, details].filter(Boolean).join(' · ')}</span>}</span>
           </button>
+          {linked.length > 0 && <button type="button" className={styles.fileShortcut} aria-label={title + ' 자료 ' + linked.length + '개 열기' + (hasFinal ? ' · 최종본 먼저' : '')}
+            title={hasFinal ? '최종본부터 미리보기' : '연결 문서 미리보기'} onClick={() => onOpenFiles?.(linked.map(file => file.id))}>
+            <Paperclip size={14} aria-hidden="true" /><span>{hasFinal && linked.length === 1 ? '최종본' : '자료'}</span>{linked.length > 1 && linked.length}
+          </button>}
         </div>;
       }) : <div className={styles.empty}>
         {listKey !== 'detail' && <CalendarCheck2 size={18} aria-hidden="true" />}
@@ -173,6 +204,7 @@ function SchedulePages({ items, label, listKey, today, showDate = false, showPro
       {pages > dotLimit && <span className={styles.dotTotal} aria-hidden="true" title={`${visiblePage + 1} / ${pages}페이지`}>{visiblePage + 1}/{pages}</span>}
     </nav>}
     {pages > 1 && navigation === 'arrows' && <nav className={styles.pagination} aria-label={`${label} 페이지`}>
+      {timeline && page !== null && page !== suggestedPage && <button type="button" className={styles.backToNow} onClick={() => setPage(null)}>지금 일정</button>}
       <span className={styles.pageCount} aria-live="polite">{items.length ? `${visiblePage + 1} / ${pages}` : '0건'}</span>
       <button type="button" aria-label={`${label} 이전 페이지`} disabled={visiblePage === 0} onClick={() => setPage(visiblePage - 1)}><ChevronLeft size={17} /></button>
       <button type="button" aria-label={`${label} 다음 페이지`} disabled={visiblePage >= pages - 1} onClick={() => setPage(visiblePage + 1)}><ChevronRight size={17} /></button>
@@ -229,7 +261,7 @@ function PreviewRows({ kind, items, today, paused, onOpen, onComplete }: { kind:
       end_time: schedule.end_time?.slice(0, 5) ?? null,
     });
     return <div key={schedule.id} className={styles.previewRow} data-schedule-category={category}>
-      {schedule.is_todo && <button type="button" aria-label={`${schedule.title} ${schedule.is_completed ? '완료 취소' : '완료 처리'}`} aria-pressed={Boolean(schedule.is_completed)} className={`${styles.completeButton} ${schedule.is_completed ? styles.checked : ''}`} onClick={() => onComplete(schedule)}><Check size={16} /></button>}
+      {schedule.is_todo && <TaskAction schedule={schedule} onOpen={onOpen} onComplete={onComplete} />}
       <button type="button" data-preview-schedule-id={schedule.id} className={styles.previewButton} title={schedule.title} onClick={() => onOpen(schedule)}>
         <span className={styles.previewTitle}>
           {schedule.is_urgent && <Siren size={13} className={styles.urgent} />}
@@ -281,7 +313,7 @@ function UpcomingAbsences({ groups, today, paused, onOpen, onGroup }: {
   }} />;
 }
 
-export default function SharedDashboard({ scopeControl, onInstall, onAddSchedule, schedules, teamSchedules = schedules, members = [], holidaysByDate = {}, onChangeView, onOpenChat, onOpenSchedule, onToggleScheduleComplete, onOpenAbsenceBoard, onPrintWeek, onOpenCalendarDate }: SharedDashboardProps) {
+export default function SharedDashboard({ files, onOpenFiles, currentMemberId, personal, scopeControl, onInstall, onAddSchedule, schedules, teamSchedules = schedules, members = [], holidaysByDate = {}, onChangeView, onOpenChat, onOpenSchedule, onToggleScheduleComplete, onOpenAbsenceBoard, onPrintWeek, onOpenCalendarDate }: SharedDashboardProps) {
   const [detailKey, setDetailKey] = useState<DetailKey | null>(null);
   const [detailOpener, setDetailOpener] = useState<HTMLElement | null>(null);
   const [previewRowHeight, setPreviewRowHeight] = useState(64);
@@ -321,7 +353,8 @@ export default function SharedDashboard({ scopeControl, onInstall, onAddSchedule
   const monthEnd = toLocalDateKey(new Date(now.getFullYear(), now.getMonth() + 1, 0));
   const todayItems = schedules.filter((schedule) => scheduleOccursOn(schedule, today)).sort(sortSchedules);
   const tomorrowItems = schedules.filter((schedule) => scheduleOccursOn(schedule, tomorrow)).sort(sortSchedules);
-  const todos = getDashboardTodos(schedules, today);
+  const todos = [...getDashboardTodos(schedules, today), ...linkedTasks(teamSchedules, today, currentMemberId, personal)]
+    .sort((a, b) => Number(!!a.is_completed) - Number(!!b.is_completed) || getScheduleEndDate(a).localeCompare(getScheduleEndDate(b)) || (a.start_time ?? a.end_time ?? '99:99').localeCompare(b.start_time ?? b.end_time ?? '99:99'));
   const pendingTodos = todos.filter((schedule) => !schedule.is_completed);
   const overdue = pendingTodos.filter((schedule) => getScheduleEndDate(schedule) < today).length;
   const notices = teamSchedules.filter((schedule) => schedule.is_notice && getScheduleEndDate(schedule) >= today).sort((a, b) => Number(Boolean(b.is_urgent)) - Number(Boolean(a.is_urgent)) || sortSchedules(a, b));
@@ -405,7 +438,7 @@ export default function SharedDashboard({ scopeControl, onInstall, onAddSchedule
           <time dateTime={day.date}>{weekdayDate(day.date)}</time>
           <button type="button" aria-label={`${day.label} 달력 보기`} title="달력 보기" onClick={() => openCalendar(day.date)}><ArrowUpRight size={16} /></button>
         </header>
-        <SchedulePages key={day.key} items={day.items} label={day.label} listKey={day.key} today={today} onOpen={openSchedule} onComplete={onToggleScheduleComplete} onAddEmptyDay={() => onAddSchedule(day.date)} />
+        <SchedulePages key={day.date + ':' + personal} now={now} files={files} onOpenFiles={onOpenFiles} items={day.items} label={day.label} listKey={day.key} today={today} onOpen={openSchedule} onComplete={onToggleScheduleComplete} onAddEmptyDay={() => onAddSchedule(day.date)} />
       </section>)}
       </section>
       <aside className={styles.context} aria-label="확인할 내용">

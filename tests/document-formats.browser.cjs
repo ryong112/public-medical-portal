@@ -198,6 +198,25 @@ async function samples() {
     }
     assert.ok(runtime.some(path => path.endsWith('/ppt/pptjs.mjs')));
     assert.ok(!runtime.some(path => path.includes('legacy-converter')));
+    // Only explicit requests may read document contents. Don't search PPT master placeholders.
+    await page.keyboard.press('Control+k');
+    const beforeSearch = reads.length;
+    const term = page.getByLabel('통합 검색어');
+    await term.fill('공개 테스트');
+    const scan = page.getByRole('button', { name: /^본문 검색 / });
+    await scan.waitFor();
+    assert.equal(reads.length, beforeSearch);
+    await scan.click();
+    await page.getByText(/본문 10\/10개 · 일치 2개/).waitFor();
+    await page.getByText(/본문 1쪽 · 팀회의 공개 테스트/).first().waitFor();
+    await term.fill('"다음 달 계획"');
+    await scan.click();
+    await page.locator('[data-search-result="문서-9"]').getByText(/본문 2쪽/).waitFor();
+    await term.fill('마스터 제목');
+    await scan.click();
+    await page.getByText(/본문 10\/10개 · 일치 0개/).waitFor();
+    await page.keyboard.press('Escape');
+    assert.equal(reads.filter(i => i === 6).length, 0, 'never download oversized files');
     await page.goto(origin + '/?view=calendar');
     await button('이 날짜에 일정 추가').waitFor();
     assert.deepEqual(other, []);

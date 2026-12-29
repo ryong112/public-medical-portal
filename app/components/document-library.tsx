@@ -5,6 +5,8 @@ import { CircleAlert, Download, Eye, FileImage, FileText, FolderOpen, LoaderCirc
 import { getDocumentListRows, type UploadItem } from '@/lib/document-upload';
 import { documentType } from '@/lib/document-folder';
 import { getDocumentStoragePath } from '@/lib/document-access';
+import { documentStates, type DocumentVersion } from '@/lib/document-versions';
+import DocumentRevisions from './document-revisions';
 import TeamMemberPicker, { type TeamMember } from '@/app/components/team-member-picker';
 
 export type DocumentFile = {
@@ -15,9 +17,13 @@ export type DocumentFile = {
   category?: string | null;
   created_at?: string | null;
   owner_member_id?: string | null;
+  document_state?: 'draft' | 'review' | 'final' | null;
+  version_no?: number;
 }
 
 export interface DocumentUpdateValues {
+  replacement?: File | DocumentVersion;
+  document_state?: DocumentFile['document_state'];
   name: string;
   category: string;
   owner_member_id?: string | null;
@@ -134,6 +140,8 @@ function DocumentEditor({ file, categories, teamMembers, teamMembersLoading, tea
   const extension = lastDot > 0 ? file.name.slice(lastDot) : '';
   const [name, setName] = useState(extension ? file.name.slice(0, lastDot) : file.name);
   const [category, setCategory] = useState(file.category ?? '');
+  const [state, setState] = useState(file.document_state);
+  const [next, setNext] = useState<File | DocumentVersion | null>(null);
   const [ownerMemberId, setOwnerMemberId] = useState(file.owner_member_id ?? null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
@@ -154,6 +162,8 @@ function DocumentEditor({ file, categories, teamMembers, teamMembersLoading, tea
       await onUpdate(file, {
         name: `${baseName}${extension}`,
         category,
+        ...(next ? { replacement: next } : {}),
+        ...(next || state !== file.document_state ? { document_state: state ?? null } : {}),
         ...(ownerAssignmentAvailable && ownerMemberId !== (file.owner_member_id ?? null) ? { owner_member_id: ownerMemberId } : {}),
       });
       onClose();
@@ -167,10 +177,11 @@ function DocumentEditor({ file, categories, teamMembers, teamMembersLoading, tea
     <div className="fixed inset-0 z-[310] flex items-center justify-center bg-slate-950/60 p-4 backdrop-blur-sm" onMouseDown={(event) => { if (event.target === event.currentTarget && !busy) onClose(); }}>
       <section ref={dialog} tabIndex={-1} role="dialog" aria-modal="true" aria-labelledby={`${id}-title`} aria-describedby={`${id}-description`} aria-busy={busy} className="max-h-[calc(100dvh-2rem)] w-full max-w-lg overflow-y-auto rounded-3xl bg-white p-5 shadow-2xl outline-none sm:p-7">
         <header className="mb-5 flex items-center justify-between gap-3"><h2 id={`${id}-title`} className="text-lg font-black text-slate-900">문서 정보 수정</h2><button type="button" disabled={busy} onClick={onClose} aria-label="문서 변경 창 닫기" className="rounded-xl bg-slate-100 p-2 text-slate-500 disabled:opacity-40"><X size={18} /></button></header>
-        <p id={`${id}-description`} className="mb-5 text-xs leading-relaxed text-slate-500">파일 내용과 다운로드 주소는 유지됩니다. 확장자는 변경되지 않습니다.</p>
+        <p id={`${id}-description`} className="mb-5 text-xs leading-relaxed text-slate-500">{file.version_no ? '파일 이름, 분류, 담당자와 버전을 관리합니다.' : '파일 내용과 다운로드 주소는 유지됩니다. 확장자는 변경되지 않습니다.'}</p>
         <form onSubmit={(event) => void submit(event)} className="space-y-5">
           <div><label htmlFor={`${id}-name`} className="mb-2 block text-xs font-bold text-slate-700">파일 이름</label><div className="flex items-center gap-2"><input id={`${id}-name`} disabled={busy} maxLength={240} value={name} onChange={(event) => setName(event.target.value)} className="min-w-0 flex-1 rounded-xl border border-slate-200 px-3 py-3 text-sm text-slate-900 outline-none focus:border-blue-500 focus:ring-2 focus:ring-blue-100" />{extension && <span className="max-w-28 truncate rounded-lg bg-slate-100 px-2 py-2 text-xs font-bold text-slate-500" title={extension}>{extension}</span>}</div></div>
           <div><label htmlFor={`${id}-category`} className="mb-2 block text-xs font-bold text-slate-700">이동할 분류</label><select id={`${id}-category`} disabled={busy} value={category} onChange={(event) => setCategory(event.target.value)} className="w-full rounded-xl border border-slate-200 bg-white px-3 py-3 text-sm text-slate-900 outline-none focus:border-blue-500 focus:ring-2 focus:ring-blue-100">{options.map((option) => <option key={option} value={option}>{option || '미분류'}</option>)}</select></div>
+          {file.version_no != null && <DocumentRevisions file={file} disabled={busy} state={state} onState={setState} next={next} onNext={setNext} />}
           {ownerAssignmentAvailable && <TeamMemberPicker members={teamMembers} selectedIds={ownerMemberId ? [ownerMemberId] : []} onChange={(ids) => setOwnerMemberId(ids[0] ?? null)} multiple={false} label="문서 담당자" placeholder="담당 팀원 선택 (선택 사항)" loading={teamMembersLoading} error={teamMembersError} disabled={busy} />}
           {error && <p role="alert" className="rounded-xl bg-red-50 px-3 py-3 text-xs font-semibold text-red-600">{error}</p>}
           <footer className="flex justify-end gap-2"><button type="button" disabled={busy} onClick={onClose} className="rounded-xl bg-slate-100 px-4 py-3 text-xs font-bold text-slate-600 disabled:opacity-40">취소</button><button type="submit" disabled={busy} className="inline-flex items-center gap-2 rounded-xl bg-blue-600 px-5 py-3 text-xs font-bold text-white hover:bg-blue-700 disabled:opacity-50">{busy && <LoaderCircle size={14} className="animate-spin" />}{busy ? '저장 중…' : '변경 저장'}</button></footer>
@@ -211,7 +222,10 @@ export default function DocumentLibrary({ files, selection, allFiles = files, ca
       <button type="button" onClick={() => onPreview(file)} className="flex min-h-9 min-w-0 items-center gap-2 rounded-md text-left transition-colors hover:text-[var(--portal-accent)] focus-visible:outline-[var(--portal-accent)] sm:gap-3" title={kind ? '미리보기' : '문서 열기'}>
         <span className={`flex w-8 shrink-0 flex-col items-center justify-center ${tone}`}><Icon size={18} /><span className="mt-0.5 max-w-9 truncate text-[10px] font-bold leading-none">{extension}</span></span>
         <span className="min-w-0">
-          <span className="block break-all text-sm font-semibold lg:text-[15px]">{file.name}</span>
+          <span className="block break-all text-sm font-semibold lg:text-[15px]">
+            {file.document_state && <span className={`mr-1.5 inline-block rounded-md px-1.5 py-0.5 align-middle text-xs font-bold ${file.document_state === 'final' ? 'bg-teal-100 text-teal-900' : file.document_state === 'review' ? 'bg-amber-100 text-amber-900' : 'bg-slate-200 text-slate-700'}`}>{documentStates[file.document_state]}</span>}
+            {file.name}{(file.version_no ?? 1) > 1 && <span className="ml-1.5 text-xs font-medium text-slate-500">v{file.version_no}</span>}
+          </span>
           {file.owner_member_id && <span data-document-owner={file.owner_member_id} className="mt-1 block text-xs font-medium text-slate-600" title={owner ? `@${owner.handle}` : '현재 팀원 목록에 없는 기존 담당자입니다.'}>담당 {owner?.display_name ?? '기존 담당자'}</span>}
         </span>
       </button>

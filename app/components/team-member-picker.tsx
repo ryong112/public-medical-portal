@@ -22,6 +22,7 @@ export interface TeamMemberPickerProps {
   error?: string | null;
   unavailable?: boolean;
   legacyNames?: string[];
+  canChoose?: (member: TeamMember) => boolean;
   onRetry?: () => void;
   className?: string;
 }
@@ -43,6 +44,7 @@ export default function TeamMemberPicker({
   error = null,
   unavailable = false,
   legacyNames = [],
+  canChoose,
   onRetry,
   className = '',
 }: TeamMemberPickerProps) {
@@ -56,9 +58,9 @@ export default function TeamMemberPicker({
   const selected = [...new Set(selectedIds)];
   const membersById = useMemo(() => new Map(members.map((member) => [member.id, member])), [members]);
   const search = normalizeSearch(query).replace(/^@/u, '');
-  const options = useMemo(() => members.filter((member) => member.active !== false && (
+  const options = useMemo(() => members.filter((member) => member.active !== false && (!canChoose || canChoose(member)) && (
     !search || normalizeSearch(member.display_name).includes(search) || normalizeSearch(member.handle).replace(/^@/u, '').includes(search)
-  )), [members, search]);
+  )), [members, search, canChoose]);
   const activeIndex = Math.max(0, options.findIndex((member) => member.id === activeId));
   const activeMember = options[activeIndex];
   const showOptions = open && !locked;
@@ -86,7 +88,7 @@ export default function TeamMemberPicker({
     }
   };
   const choose = (member: TeamMember) => {
-    if (locked || loading || member.active === false) return;
+    if (locked || loading || member.active === false || (canChoose && !canChoose(member))) return;
     onChange(multiple
       ? selected.includes(member.id) ? selected.filter((value) => value !== member.id) : [...selected, member.id]
       : [member.id]);

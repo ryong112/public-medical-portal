@@ -2,6 +2,8 @@
 
 import { useEffect, useId, useMemo, useRef, useState } from 'react';
 import { Archive, ArrowDownWideNarrow, CircleAlert, FilePlus, FolderOpen, LoaderCircle, Pencil, RefreshCw, Search, Upload, X } from 'lucide-react';
+import { normalizeTerm, portalQuery, searchDate, searchMemberText } from '@/lib/portal-search';
+import { documentStates } from '@/lib/document-versions';
 import { downloadDocumentBlob } from '@/lib/document-access';
 import { createDocumentArchive } from '@/lib/document-archive';
 import {
@@ -47,9 +49,14 @@ export default function DocumentWorkspace({
   const folder = useMemo(() => folderDocuments(files, selectedCategory), [files, selectedCategory]);
   const matches = useMemo(() => documentMatches(query), [query]);
   const searched = useMemo(() => {
-    const owners = new Map(library.teamMembers?.map((member) => [member.id, member.display_name]));
-    return folder.filter((file) => matches(file.name, file.category || '미분류', owners.get(file.owner_member_id ?? '') || ''));
-  }, [folder, library.teamMembers, matches]);
+    const ownerOf = searchMemberText(library.teamMembers ?? []);
+    const parsed = portalQuery(query);
+    return folder.filter(file => {
+      const owner = ownerOf(file.owner_member_id);
+      return parsed.scope('문서', owner, searchDate(file.created_at), undefined, file.name) &&
+        parsed.matches(normalizeTerm([file.name, file.category || '미분류', owner, file.document_state && documentStates[file.document_state]].join(' ')));
+    });
+  }, [folder, library.teamMembers, query]);
   const counts = useMemo(() => {
     const result = new Map<DocumentType, number>([['전체', searched.length]]);
     for (const file of searched) {

@@ -5,20 +5,7 @@ import { AlignLeft, ChevronDown, ChevronUp, FileText, LoaderCircle, Search } fro
 import { INVALID_FORMAT, PREVIEW_LIMIT, PROTECTED_FILE } from '@/lib/document-preview';
 import { controlClass, PreviewControls } from './document-preview-controls';
 
-// Only immutable compiled code survives closing the dialog. Each worker creates
-// a separate WASM instance and owns all the bytes and state of its document.
-let compiledHancom: WebAssembly.Module | undefined;
-async function getHancomEngine(signal: AbortSignal) {
-  if (compiledHancom) return compiledHancom;
-  const response = await fetch('/preview-runtime/rhwp/rhwp_bg.wasm.gz', { signal, credentials: 'omit' });
-  if (!response.ok || !response.body) throw new Error('Hancom viewer unavailable');
-  // Some hosts set Content-Encoding for .gz and the browser decodes it already.
-  const stream = response.headers.get('Content-Encoding')?.includes('gzip')
-    ? response.body : response.body.pipeThrough(new DecompressionStream('gzip'));
-  const engine = await WebAssembly.compileStreaming(new Response(stream, { headers: { 'Content-Type': 'application/wasm' } }));
-  if (!signal.aborted) compiledHancom = engine;
-  return engine;
-}
+import { getHancomEngine } from '@/lib/document-engines';
 
 interface PageImage {
   source: string;

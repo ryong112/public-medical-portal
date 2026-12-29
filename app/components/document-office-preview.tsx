@@ -1,9 +1,11 @@
 'use client';
 
+import { createOfflineReader } from '@/lib/document-engines';
+
 import { useEffect, useRef, useState } from 'react';
 import { ChevronDown, ChevronUp, LoaderCircle, Search } from 'lucide-react';
 import type { DocumentInfo, DocumentViewer, SearchResult, ViewerClient, ViewerState } from '@zrimo/viewer';
-import { INVALID_FORMAT, MAX_PREVIEW_BYTES, PREVIEW_LIMIT, PROTECTED_FILE } from '@/lib/document-preview';
+import { INVALID_FORMAT, PREVIEW_LIMIT, PROTECTED_FILE } from '@/lib/document-preview';
 import { controlClass, PreviewControls } from './document-preview-controls';
 
 function describeFailure(error: unknown) {
@@ -77,22 +79,7 @@ export function DocumentOfficePreview({ bytes, name, onError }: OfficePreviewPro
         onError(INVALID_FORMAT);
         return;
       }
-      const assetBaseUrl = new URL('/preview-runtime/zrimo/', window.location.origin);
-      client = runtime.ViewerClient.create({
-        assetBaseUrl,
-        adapters: [runtime.createOfficeAdapter(), runtime.createPdfAdapter(), runtime.createCsvAdapter()],
-        fontPolicy: { mode: 'offline' },
-        fetch(input, init) {
-          const url = new URL(input instanceof Request ? input.url : input, assetBaseUrl);
-          if (!url.href.startsWith(assetBaseUrl.href)) throw new Error('External viewer resource');
-          return fetch(url, { ...init, credentials: 'omit', redirect: 'error', referrerPolicy: 'no-referrer' });
-        },
-        limits: {
-          maxInputBytes: MAX_PREVIEW_BYTES, maxExpandedOfficeBytes: 180 * 1024 * 1024,
-          maxZipEntryBytes: MAX_PREVIEW_BYTES, maxDocumentUnits: 2000,
-          maxDecodedPixels: 32000000, maxCsvCells: 250000, maxOperationMs: 30000,
-        },
-      });
+      client = createOfflineReader(runtime);
       const sheet = /^(xls|csv|tsv)/.test(expected);
       const slide = expected.startsWith('pp');
       const viewer = client.createViewer({

@@ -12,6 +12,7 @@ export interface YearlyCleanupCategory {
 }
 
 export interface YearlyCleanupFile {
+  version_no?: number;
   id: number | string;
   name: string;
   url: string;
@@ -242,7 +243,7 @@ function CleanupDialog({
           </div>
 
           <div className="mt-5 rounded-2xl border border-red-100 bg-red-50/60 p-4 md:p-5">
-            <div className="flex items-start gap-3"><AlertTriangle size={18} className="mt-0.5 shrink-0 text-red-700" /><div><h3 className="text-sm font-black text-red-800">실행 전 확인</h3><p className="mt-1 text-sm font-medium leading-relaxed text-red-800">내려받은 ZIP을 직접 열어 문서가 모두 저장됐는지 확인한 뒤 아래 문구를 입력해 주세요. 삭제한 문서는 이 화면에서 복원할 수 없습니다.</p></div></div>
+            <div className="flex items-start gap-3"><AlertTriangle size={18} className="mt-0.5 shrink-0 text-red-700" /><div><h3 className="text-sm font-black text-red-800">실행 전 확인</h3><p className="mt-1 text-sm font-medium leading-relaxed text-red-800">ZIP에는 이전 버전도 포함됩니다. 내려받은 ZIP을 직접 열어 문서가 모두 저장됐는지 확인한 뒤 아래 문구를 입력해 주세요. 삭제한 문서는 이 화면에서 복원할 수 없습니다.</p></div></div>
             <label className="mt-4 block">
               <span className="mb-2 block text-sm font-bold text-slate-800">확인 문구 · {requiredConfirmation}</span>
               <input value={confirmationText} onChange={(event) => setConfirmation({ snapshot, text: event.target.value })} disabled={!allDownloadsComplete || blocked} placeholder={allDownloadsComplete ? requiredConfirmation : '먼저 ZIP을 모두 받아 주세요.'} className="w-full rounded-xl border border-red-200 bg-white px-4 py-3 text-sm font-bold text-slate-800 outline-none placeholder:text-sm placeholder:font-medium placeholder:text-slate-500 focus:border-red-400 disabled:cursor-not-allowed disabled:bg-slate-100" />

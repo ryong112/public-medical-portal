@@ -15,7 +15,9 @@ import ActivityHistoryModal, { type ActivityLogRow } from '@/app/components/acti
 import DashboardKiosk from '@/app/components/dashboard-kiosk';
 import MonthlyCalendar from '@/app/components/monthly-calendar';
 import MonthlyAbsenceBoard from '@/app/components/monthly-absence-board';
-import QuickScheduleInput from '@/app/components/quick-schedule-input';
+import ScheduleBrief from '@/app/components/schedule-brief';
+import { linkedDocuments } from '@/lib/schedule-assist';
+import type { DashboardSchedule } from '@/lib/dashboard-schedules';
 import YearlyDocumentCleanupModal, { type YearlyCleanupCategory, type YearlyCleanupFile, type YearlyDocumentCleanupTarget } from '@/app/components/yearly-document-cleanup-modal';
 import { attachRecurrenceMetadata, createRecurrenceGroupId, isRecurringSchedule, type RecurrenceOccurrenceFields, type RecurrenceScope } from '@/lib/schedule-recurrence';
 import { getScheduleCategory, scheduleCategoryStyles } from '@/lib/schedule-category';
@@ -31,6 +33,7 @@ import DocumentWorkspace from '@/app/components/document-workspace';
 import DocumentPreviewModal from '@/app/components/document-preview-modal';
 import { createFolderMeetingLookup } from '@/lib/folder-meetings';
 import DocumentSidebar from '@/app/components/document-sidebar';
+import { archiveVersions, readVersions, uploadReplacement } from '@/lib/document-versions';
 import { createDocumentArchive, documentSnapshot } from '@/lib/document-archive';
 import { folderDocuments, saveDocumentBlob, validateCategoryName, type DocumentCategory } from '@/lib/document-folder';
 import { readPortalPages } from '@/lib/portal-pages';
@@ -109,6 +112,9 @@ function verifyFolder(
 
 async function removeUnreferencedStorage(paths: string[], files: DocumentFile[]) {
   const remaining = new Set(files.map((file) => getDocumentStoragePath(file.url)));
+  if (files.some(file => (file.version_no ?? 1) > 1)) {
+    for (const version of await readVersions()) remaining.add(getDocumentStoragePath(version.url));
+  }
   const removable = [...new Set(paths)].filter((path) => !remaining.has(path));
   for (let offset = 0; offset < removable.length; offset += 100) {
     const { error } = await supabase.storage.from('files').remove(removable.slice(offset, offset + 100));
@@ -120,17 +126,30 @@ async function removeFolderDocuments(
   files: DocumentFile[], categories: DocumentCategory[], category: YearlyCleanupCategory, expected: YearlyCleanupFile[],
 ) {
   verifyFolder(files, categories, category, expected);
-  for (let offset = 0; offset < expected.length; offset += 100) {
-    const ids = expected.slice(offset, offset + 100).map((file) => file.id);
-    const { data, error } = await supabase.from('files').delete().in('id', ids).eq('category', category.name).select('id');
-    if (error || data?.length !== ids.length) throw new Error(`‘${category.name}’의 문서 정리를 중단했습니다. 목록을 다시 확인해 주세요.`);
+  const previous = await archiveVersions(expected);
+  const paths = [...expected, ...previous].map(file => getDocumentStoragePath(file.url));
+  if (paths.includes(null)) throw new Error('문서 저장 위치를 확인할 수 없어 정리를 중단했습니다.');
+  const groups = new Map<number | undefined, (number|string)[]>();
+  for (const file of expected) {
+    const group = groups.get(file.version_no) ?? [];
+    group.push(file.id);
+    groups.set(file.version_no, group);
+  }
+  for (const [version, group] of groups) {
+    for (let offset = 0; offset < group.length; offset += 100) {
+      const ids = group.slice(offset, offset + 100);
+      let query = supabase.from('files').delete().in('id', ids).eq('category', category.name);
+      if (version !== undefined) query = query.eq('version_no', version);
+      const { data, error } = await query.select('id');
+      if (error || data?.length !== ids.length) throw new Error(`‘${category.name}’의 문서 정리를 중단했습니다. 목록을 다시 확인해 주세요.`);
+    }
   }
   const remaining = await readFiles();
   const targetIds = new Set(expected.map((file) => file.id));
   if (remaining.some((file) => file.category === category.name || targetIds.has(file.id))) {
     throw new Error('분류에 남은 문서 또는 변경된 문서가 있어 정리를 중단했습니다.');
   }
-  if (expected.length) await removeUnreferencedStorage(expected.map((file) => getDocumentStoragePath(file.url)!), remaining);
+  if (paths.length) await removeUnreferencedStorage(paths.filter((path): path is string => path !== null), remaining);
 }
 
 function createPortalUploadRunner() {
@@ -189,6 +208,7 @@ export default function IntegratedPortal() {
   const uploadBusyRef = useRef(false);
   const [preview, setPreview] = useState<{ file: DocumentFile; group?: readonly DocumentFile[] } | null>(null);
   const previewFile = preview?.file ?? null;
+  const [workAvailable, setWorkAvailable] = useState(false);
   const [metadataAvailable, setMetadataAvailable] = useState(false);
   const [responsibilityAvailable, setResponsibilityAvailable] = useState(false);
   const [myScheduleName, setMyScheduleName] = useState('');
@@ -394,6 +414,9 @@ export default function IntegratedPortal() {
           setMetadataAvailable(!error);
         });
 
+      void supabase.from('schedules').select('materials_due_date,handoff_items,brief_revision').limit(1)
+        .then(({ error }) => { if (chatActive) setWorkAvailable(!error); });
+
       const receiveChatMessage = (message: PortalMessage) => {
         if (!chatActive) return;
         chatReconciler.upsert(message);
@@ -459,10 +482,11 @@ export default function IntegratedPortal() {
 
   // [신규 추가] 정밀 디데이 계산기 함수
   const effectiveScheduleName = team.member?.display_name ?? myScheduleName;
+  const selectedFiles = linkedDocuments(selectedSchedule?.linked_file_ids, files);
   const currentPublication = importantSchedules.items.find((entry) => entry.schedule_id === Number(selectedSchedule?.id));
   const canManageOpenSchedule = !currentPublication || isDeviceAdmin || Boolean(team.member && selectedSchedule?.owner_member_id === team.member.id);
   const visibleSchedules = showMySchedules ? schedules.filter((schedule) => team.available && team.member
-    ? (Array.isArray(schedule.attendee_member_ids) && schedule.attendee_member_ids.includes(team.member.id)) || (schedule.owner_member_id ? schedule.owner_member_id === team.member.id : schedule.owner_name === team.member.display_name)
+    ? schedule.handoff_member_id === team.member.id || (Array.isArray(schedule.attendee_member_ids) && schedule.attendee_member_ids.includes(team.member.id)) || (schedule.owner_member_id ? schedule.owner_member_id === team.member.id : schedule.owner_name === team.member.display_name)
     : scheduleMatchesPerson(schedule, myScheduleName)) : schedules;
   const schedulePeople = [...new Set([...getSchedulePeople(schedules), ...team.members.map((member) => member.display_name)])];
   const getCalendarScheduleTypeLabel = (schedule: (typeof schedules)[number]) => {
@@ -586,7 +610,7 @@ export default function IntegratedPortal() {
     const ids = new Set(targetFiles.map((file) => file.id));
     const targetCategory = categories.find((category) => category.id === id);
     if (!targetCategory) return;
-    const confirmMsg = targetFiles.length > 0 ? `'${catName}' 분류와 파일 ${targetFiles.length}개를 삭제하시겠습니까?\n8초 동안 삭제를 되돌릴 수 있습니다.` : `'${catName}' 분류를 삭제하시겠습니까?`;
+    const confirmMsg = targetFiles.length > 0 ? `'${catName}' 분류와 파일 ${targetFiles.length}개${targetFiles.some(file => (file.version_no ?? 1) > 1) ? ' 및 이전 버전' : ''}를 삭제하시겠습니까?\n8초 동안 삭제를 되돌릴 수 있습니다.` : `'${catName}' 분류를 삭제하시겠습니까?`;
     if (!confirm(confirmMsg)) return;
 
     queueUndoableDeletion({
@@ -630,7 +654,7 @@ export default function IntegratedPortal() {
   };
 
   const onDeleteFile = (file: DocumentFile) => {
-    if (!confirm(`‘${file.name}’ 파일을 삭제하시겠습니까?\n8초 동안 삭제를 되돌릴 수 있습니다.`)) return;
+    if (!confirm(`‘${file.name}’ 파일${(file.version_no ?? 1) > 1 ? '과 이전 버전을 모두' : '을'} 삭제하시겠습니까?\n8초 동안 삭제를 되돌릴 수 있습니다.`)) return;
     const path = getDocumentStoragePath(file.url);
     queueUndoableDeletion({
       label: `'${file.name}' 파일이 삭제 대기 중입니다.`,
@@ -638,10 +662,12 @@ export default function IntegratedPortal() {
       hide: () => setFiles((current) => current.filter((item) => item.id !== file.id)),
       restore: () => setFiles((current) => current.some((item) => item.id === file.id) ? current : [file, ...current]),
       commit: async () => {
-        const query = supabase.from('files').delete().eq('id', file.id).eq('url', file.url).eq('name', file.name);
+        const previous = await archiveVersions([file]);
+        let query = supabase.from('files').delete().eq('id', file.id).eq('url', file.url).eq('name', file.name);
+        if (file.version_no !== undefined) query = query.eq('version_no', file.version_no);
         const { data, error } = await (file.category == null ? query.is('category', null) : query.eq('category', file.category)).select('id');
         if (error || !data?.length) throw new Error('문서가 변경되었거나 삭제할 수 없습니다. 목록을 확인해 주세요.');
-        if (path) await removeUnreferencedStorage([path], await readFiles());
+        if (path) await removeUnreferencedStorage([path, ...previous.map(version => getDocumentStoragePath(version.url)).filter((p): p is string => !!p)], await readFiles());
       },
     });
   };
@@ -667,7 +693,7 @@ export default function IntegratedPortal() {
   const restoreActivityLog = async (log: ActivityLogRow) => {
     if (!log.record_id || !log.before_data || (log.table_name !== 'schedules' && log.table_name !== 'messages')) return;
     const allowedFields = log.table_name === 'schedules'
-      ? ['title', 'date', 'end_date', 'start_time', 'end_time', 'is_notice', 'is_urgent', 'is_completed', 'is_todo', 'schedule_type', 'absence_type', 'recurrence_group_id', 'recurrence_original_date', 'recurrence_index', 'recurrence_status', 'recurrence_is_exception', 'recurrence_cancelled_at', ...(metadataAvailable ? ['owner_name', 'attendee_names', 'location', 'linked_file_ids'] : []), ...('attendee_member_ids' in log.before_data ? ['attendee_member_ids'] : []), ...(responsibilityAvailable && 'owner_member_id' in log.before_data ? ['owner_member_id'] : [])]
+      ? ['title', 'date', 'end_date', 'start_time', 'end_time', 'is_notice', 'is_urgent', 'is_completed', 'is_todo', 'schedule_type', 'absence_type', 'recurrence_group_id', 'recurrence_original_date', 'recurrence_index', 'recurrence_status', 'recurrence_is_exception', 'recurrence_cancelled_at', ...(metadataAvailable ? ['owner_name', 'attendee_names', 'location', 'linked_file_ids'] : []), ...(workAvailable ? ['materials_due_date', 'materials_due_time', 'materials_done', 'handoff_member_id', 'handoff_items'] : []), ...('attendee_member_ids' in log.before_data ? ['attendee_member_ids'] : []), ...(responsibilityAvailable && 'owner_member_id' in log.before_data ? ['owner_member_id'] : [])]
       : ['content', 'sender_id', 'created_at', ...('mentioned_member_ids' in log.before_data ? ['mentioned_member_ids'] : [])];
     const restoredValues = Object.fromEntries(
       allowedFields
@@ -750,7 +776,7 @@ export default function IntegratedPortal() {
       if (notification.kind !== 'chat_mention') {
         const opened = await openExactSchedule(Number(notification.source_id));
         if (!opened) {
-          if (notification.kind === 'schedule_attendee') throw new Error('삭제되었거나 취소된 일정입니다.');
+          if (notification.kind !== 'important_schedule') throw new Error('삭제되었거나 취소된 일정입니다.');
           openShareRoom('important');
         }
       } else {
@@ -767,7 +793,8 @@ export default function IntegratedPortal() {
     } catch (failure) { alert(failure instanceof Error ? failure.message : '알림 내용을 열지 못했습니다.'); }
   };
   const downloadCleanupCategoryZip = async (category: YearlyCleanupCategory, targetFiles: YearlyCleanupFile[], signal?: AbortSignal) => {
-    const blob = await createDocumentArchive(targetFiles, downloadDocumentBlob, { signal });
+    const previous = await archiveVersions(targetFiles, signal);
+    const blob = await createDocumentArchive([...targetFiles, ...previous], downloadDocumentBlob, { signal });
     signal?.throwIfAborted();
     saveDocumentBlob(blob, `${category.name}_전체문서.zip`);
   };
@@ -825,9 +852,23 @@ export default function IntegratedPortal() {
     if (values.category !== (file.category ?? '') && !categories.some((item) => item.name === values.category)) {
       throw new Error('이동할 분류가 변경되었습니다. 목록을 확인해 주세요.');
     }
-    const query = supabase.from('files').update(values).eq('id', file.id).eq('name', file.name).eq('url', file.url);
-    const { data, error } = await (file.category == null ? query.is('category', null) : query.eq('category', file.category)).select('id');
-    if (error || !data?.length) throw new Error(error?.message ?? '문서가 삭제되었거나 수정할 수 없습니다.');
+    const { replacement, ...metadata } = values;
+    const uploaded = replacement ? await uploadReplacement(file, replacement) : null;
+    let query = supabase.from('files').update({ ...metadata, ...uploaded }).eq('id', file.id).eq('name', file.name).eq('url', file.url);
+    if (file.version_no !== undefined) {
+      query = query.eq('version_no', file.version_no);
+      query = file.document_state == null ? query.is('document_state', null) : query.eq('document_state', file.document_state);
+      if (metadata.owner_member_id !== undefined) query = file.owner_member_id == null
+        ? query.is('owner_member_id', null) : query.eq('owner_member_id', file.owner_member_id);
+    }
+    const { data, error, status } = await (file.category == null ? query.is('category', null) : query.eq('category', file.category)).select('id');
+    if (error || !data?.length) {
+      // Only discard a new UUID on a definite rejection, never on an ambiguous transport failure.
+      const path = uploaded && getDocumentStoragePath(uploaded.url);
+      if (path && (status === 200 || status >= 400 && status < 500)) await removeUnreferencedStorage([path], await readFiles());
+      await fetchFiles();
+      throw new Error(error?.message ?? '문서가 변경되었습니다. 최신 버전을 확인하고 다시 시도해 주세요.');
+    }
     await fetchFiles();
   };
   const renameCategory = async (id: number, value: string) => {
@@ -957,8 +998,17 @@ export default function IntegratedPortal() {
         const update = isRecurringSchedule(editingSchedule)
           ? { ...schedule, recurrence_is_exception: true }
           : schedule;
-        const { error } = await supabase.from('schedules').update(update).eq('id', editingSchedule.id);
-        if (error) throw new Error(`일정을 저장하지 못했습니다: ${error.message}`);
+        let query = supabase.from('schedules').update(update).eq('id', editingSchedule.id);
+        if (editingSchedule.brief_revision != null) query = query.eq('brief_revision', editingSchedule.brief_revision);
+        if (schedule.handoff_items !== undefined) query = query.eq('handoff_items', JSON.stringify(editingSchedule.handoff_items ?? []));
+        if (schedule.materials_done !== undefined) query = query.eq('materials_done', Boolean(editingSchedule.materials_done));
+        if (editingSchedule.brief_revision == null) {
+          const { error } = await query;
+          if (error) throw new Error(`일정을 저장하지 못했습니다: ${error.message}`);
+        } else {
+          const { error, data } = await query.select('id');
+          if (error || !data?.length) throw new Error(error?.message ?? '다른 팀원이 일정을 변경했습니다. 최신 내용을 확인해 주세요.');
+        }
       }
     } else if (recurrence) {
       const recurrenceGroupId = createRecurrenceGroupId();
@@ -979,6 +1029,7 @@ export default function IntegratedPortal() {
       if (error) throw new Error(`일정을 저장하지 못했습니다: ${error.message}`);
     }
     await fetchSchedules();
+    setIsQuickScheduleOpen(false);
     setScheduleFormDate(null);
     setEditingSchedule(null);
     setIsCopyingSchedule(false);
@@ -1060,12 +1111,37 @@ export default function IntegratedPortal() {
     await fetchSchedules();
   };
 
-  const openListedSchedule = ({ id }: { id: number | string }) => {
-    const schedule = schedules.find((entry) => String(entry.id) === String(id));
+  const openListedSchedule = ({ id, source_id }: { id: number | string; source_id?: number }) => {
+    const schedule = schedules.find((entry) => String(entry.id) === String(source_id ?? id));
     if (schedule) showScheduleDetail(schedule);
   };
 
-  const onToggleScheduleComplete = async ({ id }: { id: number }) => {
+  const toggleWork = async (item: DashboardSchedule, line?: number) => {
+    const update = line === undefined
+      ? { materials_done: !item.materials_done }
+      : { handoff_items: item.handoff_items?.map((row, i) => i === line ? { ...row, done: !row.done } : row) };
+    let query = supabase.from('schedules').update(update).eq('id', item.id).eq('recurrence_status', 'active');
+    if (item.brief_revision != null) query = query.eq('brief_revision', item.brief_revision);
+    if (line === undefined) query = query.eq('materials_done', Boolean(item.materials_done));
+    else if (item.handoff_member_id) query = query.eq('handoff_member_id', item.handoff_member_id).eq('handoff_items', JSON.stringify(item.handoff_items));
+    const { data, error } = await query.select('*').maybeSingle();
+    if (error || !data) {
+      await fetchSchedules();
+      alert(error ? '업무 상태를 저장하지 못했습니다. 다시 시도해 주세요.' : '업무가 변경되었습니다. 다시 열어 최신 내용을 확인하세요.');
+      if (!error) setSelectedSchedule(current => current?.id === item.id ? null : current);
+      return;
+    }
+    setSchedules(current => current.map(row => row.id === item.id ? data : row));
+    setSelectedSchedule(current => current?.id === item.id ? data : current);
+  };
+
+  const onToggleScheduleComplete = async ({ id, source_id, task_kind }: DashboardSchedule) => {
+    if (source_id != null) {
+      const source = schedules.find(row => row.id === source_id);
+      if (!source) return;
+      if (task_kind === 'handoff' && source.handoff_items?.length !== 1) return showScheduleDetail(source);
+      return toggleWork(source, task_kind === 'handoff' ? 0 : undefined);
+    }
     const schedule = schedules.find((entry) => entry.id === id);
     if (!schedule) return;
     const nextCompleted = !schedule.is_completed;
@@ -1296,6 +1372,13 @@ export default function IntegratedPortal() {
                   onAddSchedule={onAddSchedule}
                   schedules={visibleSchedules}
                   teamSchedules={schedules}
+                  currentMemberId={team.member?.id}
+                  personal={showMySchedules}
+                  files={files}
+                  onOpenFiles={ids => {
+                    const group = linkedDocuments(ids, files);
+                    if (group[0]) setPreview({ file: group[0], group });
+                  }}
                   members={team.members}
                   holidaysByDate={koreanHolidays}
                   onChangeView={setViewMode}
@@ -1444,6 +1527,7 @@ export default function IntegratedPortal() {
       {isDeviceManagerOpen && <DeviceManagerModal onClose={() => setIsDeviceManagerOpen(false)} />}
 
       <CommandPalette
+        members={team.members}
         open={isCommandPaletteOpen}
         onOpen={() => setIsCommandPaletteOpen(true)}
         onClose={() => setIsCommandPaletteOpen(false)}
@@ -1485,13 +1569,6 @@ export default function IntegratedPortal() {
         onOpenSchedule={(schedule) => { setIsAbsenceBoardOpen(false); openListedSchedule(schedule); }}
       />
 
-      <QuickScheduleInput
-        open={isQuickScheduleOpen}
-        onClose={() => setIsQuickScheduleOpen(false)}
-        defaultDate={todayStr}
-        onSubmit={async (schedule) => { await onSaveSchedule([schedule]); }}
-      />
-
       <YearlyDocumentCleanupModal
         open={isDeviceAdmin && isYearlyCleanupOpen}
         onClose={() => setIsYearlyCleanupOpen(false)}
@@ -1504,10 +1581,13 @@ export default function IntegratedPortal() {
         unavailableReason={documentError || (documentsLoading ? '문서 목록을 확인하고 있습니다.' : uploadItems.length ? '업로드 대기 또는 실패 항목을 먼저 정리해 주세요.' : '')}
       />
 
-      {scheduleFormDate && (
+      {(scheduleFormDate || isQuickScheduleOpen) && (
         <ScheduleFormModal
           key={`${scheduleFormDate}-${editingSchedule?.id ?? 'new'}`}
-          date={scheduleFormDate}
+          date={scheduleFormDate ?? todayStr}
+          quick={isQuickScheduleOpen}
+          compact={!editingSchedule && viewMode === 'dashboard'}
+          workAvailable={workAvailable}
           initialSchedule={editingSchedule ?? undefined}
           existingSchedules={schedules}
           copyMode={isCopyingSchedule}
@@ -1522,7 +1602,7 @@ export default function IntegratedPortal() {
           currentMemberId={team.member?.id ?? null}
           recurrenceEditScope={recurrenceScope}
           publishedSchedule={importantSchedules.items.some((entry) => entry.schedule_id === Number(editingSchedule?.id))}
-          onClose={() => { setScheduleFormDate(null); setEditingSchedule(null); setIsCopyingSchedule(false); setRecurrenceScope('this'); }}
+          onClose={() => { setIsQuickScheduleOpen(false); setScheduleFormDate(null); setEditingSchedule(null); setIsCopyingSchedule(false); setRecurrenceScope('this'); }}
           onSubmit={onSaveSchedule}
         />
       )}
@@ -1538,17 +1618,20 @@ export default function IntegratedPortal() {
               {getScheduleCategory(selectedSchedule) === 'leave' ? formatScheduleTitle(selectedSchedule) : selectedSchedule.title}
             </h3>
             <p className="mb-5 text-[15px] font-medium text-(--portal-muted)">{formatScheduleDateRange(selectedSchedule)} · {formatScheduleTime(selectedSchedule)}</p>
+            <ScheduleBrief item={selectedSchedule} publication={currentPublication?.revision}
+              delegate={team.members.find(member => member.id === selectedSchedule.handoff_member_id)?.display_name}
+              onRead={importantSchedules.refresh} onToggle={toggleWork} />
             {(selectedSchedule.owner_name || selectedSchedule.attendee_names?.length || selectedSchedule.location || selectedSchedule.linked_file_ids?.length) ? <div className="mb-5 w-full space-y-3 rounded-xl border border-(--portal-line) bg-(--portal-paper) p-4 text-sm text-slate-800 [overflow-wrap:anywhere]">
               {selectedSchedule.owner_name && <p><span className="mr-2 font-bold text-slate-600">담당자</span>{selectedSchedule.owner_name}</p>}
               {!!selectedSchedule.attendee_names?.length && <p className="break-words"><span className="mr-2 font-bold text-slate-600">참석자</span>{selectedSchedule.attendee_names.join(', ')}</p>}
               {selectedSchedule.location && <p className="break-words"><span className="mr-2 font-bold text-slate-600">장소</span>{selectedSchedule.location}</p>}
-              {!!selectedSchedule.linked_file_ids?.length && <div><p className="mb-2 font-bold text-slate-600">관련 문서</p><ul className="space-y-1">{selectedSchedule.linked_file_ids.map((id: number) => {
-                const file = files.find((candidate) => Number(candidate.id) === Number(id));
-                return <li key={id}>{file ? <button onClick={() => {
-                  const linked = selectedSchedule.linked_file_ids?.map((linkedId: number) => files.find(item => Number(item.id) === Number(linkedId)));
-                  setPreview({ file, group: linked?.filter((entry): entry is DocumentFile => Boolean(entry)) });
-                }} className="min-h-10 w-full break-words rounded-lg border border-blue-200 bg-white px-3 py-2 text-left text-sm font-bold text-blue-700 hover:bg-blue-50">{file.name}</button> : <span className="text-xs text-slate-500">삭제되었거나 접근할 수 없는 문서</span>}</li>;
-              })}</ul></div>}
+              {!!selectedSchedule.linked_file_ids?.length && <div><p className="mb-2 font-bold text-slate-600">관련 문서</p><ul className="space-y-1">
+                {selectedFiles.map(file => <li key={file.id}><button onClick={() => setPreview({ file, group: selectedFiles })}
+                  className="min-h-10 w-full break-words rounded-lg border border-blue-200 bg-white px-3 py-2 text-left text-sm font-bold text-blue-700 hover:bg-blue-50">
+                  {file.document_state === 'final' && <span className="mr-2 text-teal-800">최종본</span>}{file.name}
+                </button></li>)}
+                {selectedFiles.length < selectedSchedule.linked_file_ids.length && <li className="text-xs text-slate-500">삭제되었거나 접근할 수 없는 문서가 있습니다.</li>}
+              </ul></div>}
             </div> : null}
             {isRecurringSchedule(selectedSchedule) && (
               <div className="mb-5 w-full rounded-2xl bg-slate-50 p-3">
@@ -1623,7 +1706,9 @@ export default function IntegratedPortal() {
         canMention={team.available}
         focusedMessageId={focusedMessageId}
         focusedMessageRequestId={focusedMessageRequestId}
-        importantSchedules={importantSchedules}
+        importantSchedules={{ ...importantSchedules, items: importantSchedules.items.map(item => ({
+          ...item, changes: schedules.find(schedule => schedule.id === item.schedule_id)?.last_changes,
+        })) }}
         tabRequest={chatTabRequest}
         onTabChange={setShareRoomTab}
         onOpenSchedule={viewImportantSchedule}

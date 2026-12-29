@@ -1,23 +1,5 @@
-'use client';
-
-import { useCallback, useEffect, useRef, useState } from 'react';
-import { AlertTriangle, CalendarPlus, Clock3, Sparkles, X } from 'lucide-react';
-import type { AbsenceType, NewScheduleInput, ScheduleType } from '@/app/components/schedule-form-modal';
+import type { AbsenceType, NewScheduleInput } from '@/app/components/schedule-form-modal';
 import { inferScheduleTypeFromText } from '@/lib/schedule-classification';
-import { scheduleCategoryStyles } from '@/lib/schedule-category';
-
-interface QuickScheduleInputProps {
-  open: boolean;
-  onClose: () => void;
-  defaultDate: string;
-  onSubmit: (schedule: NewScheduleInput) => void | Promise<void>;
-}
-
-interface ParsedQuickSchedule {
-  original: string;
-  schedule: NewScheduleInput;
-  warnings: string[];
-}
 
 const weekdayIndexes: Record<string, number> = {
   일: 0,
@@ -60,276 +42,69 @@ const isValidDate = (year: number, month: number, day: number) => {
   return date.getFullYear() === year && date.getMonth() === month - 1 && date.getDate() === day;
 };
 
-const normalizeSpaces = (value: string) => value
-  .replace(/\s*[,|]\s*/g, (separator) => separator.trim() === ',' ? ',' : ' ')
-  .replace(/\s+/g, ' ')
-  .replace(/^[\s,·/-]+|[\s,·/-]+$/g, '')
-  .trim();
+const pad = (n: number) => String(n).padStart(2, '0');
 
-export const parseQuickSchedule = (source: string, defaultDate: string): ParsedQuickSchedule => {
+function readClock(token: string, inherited?: string) {
+  const compact = token.replace(/\s+/gu, '');
+  const period = compact.match(/오전|오후/u)?.[0] ?? inherited;
+  const digits = compact.replace(/오전|오후|분/gu, '');
+  const parts = digits.split(/[시:]/u);
+  const packed = parts.length === 1 && digits.length >= 3;
+  let hour = Number(packed ? digits.slice(0, -2) : parts[0]);
+  const minute = Number(packed ? digits.slice(-2) : parts[1] || 0);
+  if (!Number.isInteger(hour) || !Number.isInteger(minute) || minute > 59 || hour > 23 || period && (hour < 1 || hour > 12)) return null;
+  if (period) hour = hour % 12 + (period === '오후' ? 12 : 0);
+  return pad(hour) + ':' + pad(minute);
+}
+
+// Only consume an unambiguous prefix: a project number in the middle of a title stays intact.
+const datePrefix = /^(?:(?:(\d{4})[./-])?(\d{1,2})[./-](\d{1,2})일?|(?:(\d{4})년\s*)?(\d{1,2})월\s*(\d{1,2})일|오늘|내일|모레|(?:(?:이번|다음)\s*주\s*)?[일월화수목금토]요일)(?=$|\s|,)/u;
+const timePrefix = /^((?:오전\s*|오후\s*)?(?:\d{1,2}:\d{1,2}|\d{1,2}\s*시(?:\s*\d{1,2}\s*분?)?|\d{3,4}))(?:\s*(?:~|–|-|부터)\s*((?:오전\s*|오후\s*)?(?:\d{1,2}:\d{1,2}|\d{1,2}\s*시(?:\s*\d{1,2}\s*분?)?|\d{3,4}))\s*(?:까지)?)?(?=$|\s|,)/u;
+
+export function parseQuickSchedule(source: string, defaultDate: string, today = getKstToday()) {
   const original = source.trim();
+  let text = original;
+  let date = defaultDate;
+  let start: string | null = null, end: string | null = null;
   const warnings: string[] = [];
-  const fallbackDate = parseDateKey(defaultDate);
-  const fallbackYear = fallbackDate.getFullYear();
-  let remainder = original;
-  let parsedDate = defaultDate;
-
-  const explicitDateMatch = remainder.match(/(?:(\d{4})\s*[./-]\s*)?(\d{1,2})\s*[./-]\s*(\d{1,2})(?:일)?|(?:(\d{4})\s*년\s*)?(\d{1,2})\s*월\s*(\d{1,2})\s*일?/);
-  if (explicitDateMatch) {
-    const yearText = explicitDateMatch[1] ?? explicitDateMatch[4];
-    const monthText = explicitDateMatch[2] ?? explicitDateMatch[5];
-    const dayText = explicitDateMatch[3] ?? explicitDateMatch[6];
-    const year = yearText ? Number(yearText) : fallbackYear;
-    const month = Number(monthText);
-    const day = Number(dayText);
-    if (isValidDate(year, month, day)) {
-      parsedDate = formatDateKey(new Date(year, month - 1, day));
-      if (!yearText) warnings.push(`연도가 없어 ${fallbackYear}년으로 해석했습니다.`);
-    } else {
-      warnings.push(`'${explicitDateMatch[0]}'은 올바른 날짜가 아니어서 기본 날짜를 사용했습니다.`);
-    }
-    remainder = remainder.replace(explicitDateMatch[0], ' ');
-  } else {
-    const relativeMatch = remainder.match(/오늘|내일|모레/);
-    if (relativeMatch) {
-      const offset = relativeMatch[0] === '오늘' ? 0 : relativeMatch[0] === '내일' ? 1 : 2;
-      parsedDate = formatDateKey(addDays(getKstToday(), offset));
-      remainder = remainder.replace(relativeMatch[0], ' ');
-    } else {
-      const weekdayMatch = remainder.match(/([일월화수목금토])요일/);
-      if (weekdayMatch) {
-        const today = getKstToday();
-        const requestedWeekday = weekdayIndexes[weekdayMatch[1]];
-        const offset = (requestedWeekday - today.getDay() + 7) % 7;
-        parsedDate = formatDateKey(addDays(today, offset));
-        if (offset === 0) warnings.push(`'${weekdayMatch[0]}'을 오늘로 해석했습니다.`);
-        remainder = remainder.replace(weekdayMatch[0], ' ');
-      } else {
-        warnings.push(`날짜 표현을 찾지 못해 기본 날짜 ${defaultDate}을 사용했습니다.`);
-      }
-    }
+  const d = text.match(datePrefix);
+  if (d) {
+    const token = d[0].replace(/\s/gu, '');
+    if (d[2] || d[5]) {
+      const year = Number(d[1] || d[4] || parseDateKey(defaultDate).getFullYear());
+      const month = Number(d[2] || d[5]), day = Number(d[3] || d[6]);
+      if (!isValidDate(year, month, day)) warnings.push('날짜를 확인해 주세요.');
+      else date = formatDateKey(new Date(year, month - 1, day));
+    } else if (token.endsWith('요일')) {
+      const weekday = weekdayIndexes[token.at(-3)!];
+      const delta = (weekday + 6) % 7 - (today.getDay() + 6) % 7;
+      const offset = token.startsWith('다음주') ? delta + 7 : token.startsWith('이번주') ? delta : (delta + 7) % 7;
+      date = formatDateKey(addDays(today, offset));
+    } else date = formatDateKey(addDays(today, ['오늘', '내일', '모레'].indexOf(token)));
+    text = text.slice(d[0].length).replace(/^[,\s]+/u, '');
   }
-
-  let startTime: string | null = null;
-  const timeMatch = remainder.match(/(?:(오전|오후)\s*)?(\d{1,2})(?::(\d{1,2})|\s*시(?:\s*(\d{1,2})\s*분?)?)/);
-  if (timeMatch) {
-    const meridiem = timeMatch[1];
-    let hour = Number(timeMatch[2]);
-    const minute = Number(timeMatch[3] ?? timeMatch[4] ?? 0);
-    const validHour = meridiem ? hour >= 1 && hour <= 12 : hour >= 0 && hour <= 23;
-    if (validHour && minute >= 0 && minute <= 59) {
-      if (meridiem === '오후' && hour < 12) hour += 12;
-      if (meridiem === '오전' && hour === 12) hour = 0;
-      startTime = `${String(hour).padStart(2, '0')}:${String(minute).padStart(2, '0')}`;
-      if (!meridiem && hour >= 1 && hour <= 7) warnings.push(`'${timeMatch[0]}'은 오전·오후가 없어 ${startTime}로 해석했습니다.`);
-    } else {
-      warnings.push(`'${timeMatch[0]}'은 올바른 시간이 아니어서 시간 미정으로 두었습니다.`);
-    }
-    remainder = remainder.replace(timeMatch[0], ' ');
-  } else {
-    warnings.push('시간 표현을 찾지 못해 시간 미정으로 두었습니다.');
+  const m = text.match(timePrefix);
+  // Standalone four-digit years should not become times.
+  const hasTime = Boolean(m && !(/^(?:19|20)\d\d$/u.test(m[1]) && !m[2] && !d));
+  if (m && hasTime) {
+    start = readClock(m[1]);
+    if (m[2]) end = readClock(m[2], /^[0-9]{1,2}\s*시/u.test(m[2]) ? m[1].match(/오전|오후/u)?.[0] : undefined);
+    if (!start || m[2] && !end) warnings.push('시간은 0~23시, 분은 0~59분으로 입력해 주세요.');
+    else if (end && start >= end) warnings.push('종료 시간은 시작 시간보다 늦어야 합니다.');
+    text = text.slice(m[0].length).replace(/^[,\s]+/u, '');
   }
-
-  const scheduleType = inferScheduleTypeFromText(original);
-  let absenceType: AbsenceType = 'annual';
-  remainder = remainder.replace(/(?:^|\s)(?:회의|출장|내부\s*일정|휴가|연차|반차|조퇴|외출|일반|미분류)\s*[)）:：]\s*/u, ' ');
-  if (scheduleType === 'leave') {
-    absenceType = /조퇴/.test(original) ? 'early' : /외출/.test(original) ? 'outing' : 'annual';
-    remainder = remainder.replace(/연차|휴가|반차|조퇴|외출/g, ' ');
-  } else if (scheduleType === 'business_trip') {
-    remainder = remainder.replace(/출장/g, ' ');
-  } else if (scheduleType === 'internal') {
-    remainder = remainder.replace(/내부\s*일정/g, ' ');
-  } else if (scheduleType === 'unclassified') {
-    warnings.push('일정 유형을 확정하지 못해 일반으로 분류했습니다.');
-  }
-
-  const title = normalizeSpaces(remainder) || original;
-  if (title === original && !original) warnings.push('일정 제목을 입력해 주십시오.');
-
-  return {
-    original,
-    warnings,
-    schedule: {
-      title,
-      date: parsedDate,
-      end_date: null,
-      start_time: startTime,
-      end_time: null,
-      is_notice: false,
-      is_urgent: false,
-      is_completed: false,
-      is_todo: false,
-      schedule_type: scheduleType,
-      absence_type: absenceType,
-    },
+  const rawBody = text;
+  const kind = inferScheduleTypeFromText(text);
+  const half = kind === 'leave' && text.match(/(오전|오후)\s*반차/u)?.[1];
+  const part = half === '오전' ? 'am' : half === '오후' ? 'pm' : 'full';
+  const absence: AbsenceType = /조퇴/u.test(text) ? 'early' : /외출/u.test(text) ? 'outing' : 'annual';
+  text = text.replace(/^(?:회의|출장|내부\s*일정|휴가|연차|반차|조퇴|외출|일반|미분류)\s*[)）:：]\s*/u, '');
+  if (kind === 'leave') text = text.replace(/^(?:(?:오전|오후)\s*)?(?:연차|휴가|반차|조퇴|외출)(?:\s+|\s*[)）:：]\s*|$)/u, '');
+  else if (kind === 'internal') text = text.replace(/^내부\s*일정\s+/u, '');
+  else if (kind === 'business_trip') text = text.replace(/^출장\s+/u, '');
+  const schedule: NewScheduleInput = {
+    title: text.trim() || rawBody, date, end_date: null, start_time: start, end_time: end,
+    is_notice: false, is_urgent: false, is_completed: false, is_todo: false, schedule_type: kind, absence_type: absence,
   };
-};
-
-const scheduleTypes: Array<{ value: ScheduleType; label: string }> = [
-  { value: 'unclassified', label: '일반' },
-  { value: 'internal', label: '내부일정' },
-  { value: 'business_trip', label: '출장' },
-  { value: 'meeting', label: '회의' },
-  { value: 'leave', label: '연차·조퇴·외출' },
-];
-
-export default function QuickScheduleInput({ open, onClose, defaultDate, onSubmit }: QuickScheduleInputProps) {
-  const inputRef = useRef<HTMLInputElement>(null);
-  const [source, setSource] = useState('');
-  const [parsed, setParsed] = useState<ParsedQuickSchedule | null>(null);
-  const [error, setError] = useState('');
-  const [isSaving, setIsSaving] = useState(false);
-
-  const close = useCallback(() => {
-    setSource('');
-    setParsed(null);
-    setError('');
-    setIsSaving(false);
-    onClose();
-  }, [onClose]);
-
-  useEffect(() => {
-    if (!open) return;
-    const focusTimer = window.setTimeout(() => inputRef.current?.focus(), 50);
-    const handleKeyDown = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') close();
-    };
-    window.addEventListener('keydown', handleKeyDown);
-    return () => {
-      window.clearTimeout(focusTimer);
-      window.removeEventListener('keydown', handleKeyDown);
-    };
-  }, [close, open]);
-
-  if (!open) return null;
-
-  const analyze = () => {
-    if (!source.trim()) {
-      setError('한 줄 일정을 입력해 주십시오.');
-      return;
-    }
-    setError('');
-    setParsed(parseQuickSchedule(source, defaultDate));
-  };
-
-  const updateSchedule = <K extends keyof NewScheduleInput>(key: K, value: NewScheduleInput[K]) => {
-    setParsed((current) => current ? { ...current, schedule: { ...current.schedule, [key]: value } } : current);
-    setError('');
-  };
-
-  const submit = async () => {
-    if (!parsed) {
-      analyze();
-      return;
-    }
-    if (!parsed.schedule.title.trim()) {
-      setError('일정 제목을 입력해 주십시오.');
-      return;
-    }
-    setIsSaving(true);
-    setError('');
-    try {
-      await onSubmit({ ...parsed.schedule, title: parsed.schedule.title.trim() });
-      close();
-    } catch (submitError) {
-      setError(submitError instanceof Error ? submitError.message : '일정을 등록하지 못했습니다.');
-      setIsSaving(false);
-    }
-  };
-
-  return (
-    <div className="fixed inset-0 z-[260] flex items-end justify-center bg-slate-950/55 p-0 backdrop-blur-sm sm:items-center sm:p-4" onMouseDown={(event) => event.target === event.currentTarget && close()}>
-      <section role="dialog" aria-modal="true" aria-labelledby="quick-schedule-title" className="max-h-[92dvh] w-full overflow-y-auto rounded-t-[28px] bg-white p-5 shadow-2xl sm:max-w-xl sm:rounded-[30px] sm:p-7">
-        <header className="flex items-start justify-between gap-4">
-          <div className="flex items-center gap-3">
-            <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-2xl bg-blue-50 text-blue-600"><Sparkles size={21} /></span>
-            <div>
-              <h2 id="quick-schedule-title" className="text-lg font-black text-slate-900 sm:text-xl">빠른 일정 입력</h2>
-              <p className="mt-1 text-[11px] font-bold text-slate-400">날짜와 시간을 한 줄로 입력하고 확인한 뒤 등록합니다.</p>
-            </div>
-          </div>
-          <button type="button" onClick={close} aria-label="닫기" className="rounded-xl bg-slate-100 p-2 text-slate-500 hover:bg-slate-200"><X size={18} /></button>
-        </header>
-
-        <div className="mt-6">
-          <label htmlFor="quick-schedule-source" className="mb-2 block text-xs font-black text-slate-600">한 줄 일정</label>
-          <div className="flex flex-col gap-2 sm:flex-row">
-            <input
-              ref={inputRef}
-              id="quick-schedule-source"
-              value={source}
-              onChange={(event) => { setSource(event.target.value); setParsed(null); setError(''); }}
-              onKeyDown={(event) => { if (event.key === 'Enter') { event.preventDefault(); analyze(); } }}
-              placeholder="예: 8/12 오후 2시 보건소 출장 룡"
-              className="min-w-0 flex-1 rounded-2xl border-2 border-slate-100 bg-slate-50 px-4 py-3 text-sm font-bold text-slate-900 outline-none focus:border-blue-500 focus:bg-white"
-            />
-            <button type="button" onClick={analyze} className="shrink-0 rounded-2xl bg-slate-900 px-5 py-3 text-xs font-black text-white hover:bg-black">일정 해석</button>
-          </div>
-          <div className="mt-2 flex flex-wrap gap-1.5 text-[10px] font-bold text-slate-400">
-            <span className="rounded-lg bg-slate-100 px-2 py-1">내일 10시 정책결정회의</span>
-            <span className="rounded-lg bg-slate-100 px-2 py-1">금요일 연차 희</span>
-          </div>
-        </div>
-
-        {parsed && (
-          <div className="mt-5 rounded-2xl border border-blue-100 bg-blue-50/30 p-4">
-            <div className="mb-4 flex items-center gap-2 text-xs font-black text-blue-700"><CalendarPlus size={16} /> 해석 결과 확인</div>
-            <div className="grid gap-3 sm:grid-cols-2">
-              <label>
-                <span className="mb-1.5 block text-[10px] font-black text-slate-500">날짜</span>
-                <input type="date" value={parsed.schedule.date} onChange={(event) => updateSchedule('date', event.target.value)} className="w-full rounded-xl border border-slate-200 bg-white px-3 py-2.5 text-sm font-black text-slate-800 outline-none focus:border-blue-500" />
-              </label>
-              <label>
-                <span className="mb-1.5 flex items-center gap-1 text-[10px] font-black text-slate-500"><Clock3 size={12} /> 시작 시간</span>
-                <input type="time" value={parsed.schedule.start_time ?? ''} onChange={(event) => updateSchedule('start_time', event.target.value || null)} className="w-full rounded-xl border border-slate-200 bg-white px-3 py-2.5 text-sm font-black text-slate-800 outline-none focus:border-blue-500" />
-              </label>
-              <label className="sm:col-span-2">
-                <span className="mb-1.5 block text-[10px] font-black text-slate-500">일정 제목</span>
-                <input value={parsed.schedule.title} onChange={(event) => updateSchedule('title', event.target.value)} className="w-full rounded-xl border border-slate-200 bg-white px-3 py-2.5 text-sm font-black text-slate-800 outline-none focus:border-blue-500" />
-              </label>
-              <label className="sm:col-span-2">
-                <span className="mb-1.5 block text-[10px] font-black text-slate-500">일정 유형</span>
-                <select value={parsed.schedule.schedule_type} onChange={(event) => updateSchedule('schedule_type', event.target.value as ScheduleType)} className={`w-full rounded-xl border px-3 py-2.5 text-sm font-black outline-none focus:ring-2 focus:ring-blue-200 ${scheduleCategoryStyles[parsed.schedule.schedule_type === 'unclassified' ? 'general' : parsed.schedule.schedule_type].filter}`}>
-                  {scheduleTypes.map((type) => <option key={type.value} value={type.value} className="bg-white text-slate-900">{type.label}</option>)}
-                </select>
-                {parsed.schedule.schedule_type === 'internal' && <span className="mt-1.5 block text-[10px] font-medium text-blue-700">내부에서 진행하는 협의회·간담회·업무협약식 등</span>}
-              </label>
-              {parsed.schedule.schedule_type === 'leave' && (
-                <div className="sm:col-span-2">
-                  <span className="mb-1.5 block text-[10px] font-black text-slate-500">휴가 구분</span>
-                  <div className="grid grid-cols-3 gap-2">
-                    {([{ value: 'annual', label: '연차' }, { value: 'early', label: '조퇴' }, { value: 'outing', label: '외출' }] as const).map((type) => (
-                      <button key={type.value} type="button" onClick={() => updateSchedule('absence_type', type.value)} className={`rounded-xl border py-2.5 text-[11px] font-black ${parsed.schedule.absence_type === type.value ? scheduleCategoryStyles.leave.filterActive : scheduleCategoryStyles.leave.filter}`}>{type.label}</button>
-                    ))}
-                  </div>
-                </div>
-              )}
-            </div>
-
-            <div className="mt-4 rounded-xl bg-white px-3 py-2.5">
-              <p className="text-[9px] font-black uppercase tracking-wider text-slate-400">입력 원문</p>
-              <p className="mt-1 break-words text-xs font-bold text-slate-600">{parsed.original}</p>
-            </div>
-
-            {parsed.warnings.length > 0 && (
-              <div className="mt-3 rounded-xl border border-amber-200 bg-amber-50 p-3 text-amber-800">
-                <p className="flex items-center gap-1.5 text-[10px] font-black"><AlertTriangle size={13} /> 확인이 필요한 부분</p>
-                <ul className="mt-1.5 space-y-1 pl-4 text-[10px] font-bold leading-relaxed">
-                  {parsed.warnings.map((warning) => <li key={warning} className="list-disc">{warning}</li>)}
-                </ul>
-              </div>
-            )}
-          </div>
-        )}
-
-        {error && <p className="mt-4 rounded-xl bg-red-50 px-4 py-3 text-xs font-bold text-red-600">{error}</p>}
-
-        <div className="mt-6 flex gap-3">
-          <button type="button" onClick={close} className="flex-1 rounded-2xl bg-slate-100 py-3.5 text-sm font-black text-slate-600 hover:bg-slate-200">취소</button>
-          <button type="button" disabled={isSaving} onClick={() => void submit()} className="flex-1 rounded-2xl bg-blue-600 py-3.5 text-sm font-black text-white shadow-lg hover:bg-blue-700 disabled:cursor-wait disabled:opacity-60">{isSaving ? '등록 중...' : parsed ? '확인 후 등록' : '일정 해석'}</button>
-        </div>
-      </section>
-    </div>
-  );
+  return { original, schedule, warnings, hasDate: Boolean(d), hasTime, part, rawBody };
 }

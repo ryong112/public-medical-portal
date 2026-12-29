@@ -1,5 +1,7 @@
 'use client';
 
+import { documentStates } from '@/lib/document-versions';
+
 import { useEffect, useId, useState } from 'react';
 import { ArrowUpRight, CalendarDays, ChevronLeft, ChevronRight, Download, FileText, LoaderCircle, X } from 'lucide-react';
 import { type DocumentFile, formatDocumentSize, getDocumentPreviewKind, useDocumentDialog } from './document-library';
@@ -147,7 +149,7 @@ function PreviewDialog({ file, group, onSelect, onClose, onDownload, relatedSche
         <header className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-slate-200 px-3 py-3 sm:gap-4 sm:px-5">
           <div className="min-w-0 flex-1" aria-live="polite" aria-atomic="true">
             <h2 id={`${id}-title`} className="truncate text-sm font-bold text-slate-900 sm:text-base" title={file.name}>{file.name}</h2>
-            <p className="mt-0.5 truncate text-xs text-slate-500">{file.category || '미분류'} · {formatDocumentSize(file.size)}</p>
+            <p className="mt-0.5 truncate text-xs text-slate-500">{file.document_state && documentStates[file.document_state] + ' · '}{file.version_no && file.version_no > 1 ? 'v' + file.version_no + ' · ' : ''}{file.category || '미분류'} · {formatDocumentSize(file.size)}</p>
           </div>
           {group && group.length > 1 && position !== -1 && (
             <nav aria-label="문서 이동" className="order-3 flex w-full shrink-0 items-center justify-center gap-2 text-xs font-semibold tabular-nums text-slate-600 sm:order-none sm:w-auto">

@@ -9,7 +9,7 @@ globalThis.measureTextWidth = (font, text) => {
 };
 
 let documentFile;
-self.onmessage = async ({ data: { bytes, index, engine } }) => {
+self.onmessage = async ({ data: { bytes, index, engine, extract } }) => {
   try {
     if (bytes) {
       await init({ module_or_path: engine });
@@ -19,6 +19,18 @@ self.onmessage = async ({ data: { bytes, index, engine } }) => {
     const count = documentFile.pageCount();
     if (!count || index < 0 || index >= count) throw new Error('invalid page');
     if (count > 2000) return self.postMessage({ error: 'limit' });
+    if (extract) {
+      const pages = [];
+      let length = 0;
+      for (let i = 0; i < count; i++) {
+        const value = JSON.parse(documentFile.getPageText(i));
+        const text = typeof value === 'string' ? value : '';
+        length += text.length;
+        if (length > 4 * 1024 * 1024) return self.postMessage({ error: 'limit' });
+        pages.push(text);
+      }
+      return self.postMessage({ pages });
+    }
     const svg = documentFile.renderPageSvg(index);
     if (svg.length > 16 * 1024 * 1024) return self.postMessage({ error: 'limit' });
     // The library returns a JSON string. Text extraction is optional for scanned pages.

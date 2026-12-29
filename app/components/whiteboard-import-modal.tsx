@@ -1,5 +1,7 @@
 'use client';
 
+import { canChooseForSchedule } from '@/lib/schedule-roster';
+
 import { photoScheduleNeedsReview } from '@/lib/whiteboard-review';
 
 import { useEffect, useRef, useState } from 'react';
@@ -331,7 +333,8 @@ export default function WhiteboardImportModal({ onClose, initialMonth, existingS
   }, [invalidId]);
 
   const photoExistingSchedules = getPhotoExistingSchedules(existingSchedules, drafts.map((draft) => draft.date));
-  const knownNames = teamMembers.map((member) => member.display_name);
+  const selectable = teamMembers.filter(canChooseForSchedule);
+  const knownNames = selectable.map((member) => member.display_name);
   const normalizeComparableTitle = (value: string) => value.normalize('NFKC').replace(/^(?:회의|출장|내부일정|휴가|연차|조퇴|외출)\s*[)）]\s*/u, '').replace(/\s+/gu, ' ').trim().toLocaleLowerCase('ko-KR');
   const inheritedInactiveLeave = (draft: AnalyzedSchedule, schedules = photoExistingSchedules) => {
     if (draft.schedule_type !== 'leave' || draft.annual_leave_part || getHalfDayPart(draft.title) || draft.suggested_attendee_member_ids?.length) return null;
@@ -518,7 +521,7 @@ export default function WhiteboardImportModal({ onClose, initialMonth, existingS
         const annualPart = isAnnualLeave && (schedule.annual_leave_part === 'am' || schedule.annual_leave_part === 'pm') ? schedule.annual_leave_part : undefined;
         const requestedIds = schedule.schedule_type === 'leave' ? normalizeAttendeeMemberIds(schedule.suggested_attendee_member_ids) : [];
         const suggestedIds = teamMembersAvailable
-          ? requestedIds.filter((id) => teamMembers.some((member) => member.id === id && member.active !== false)) : [];
+          ? requestedIds.filter((id) => selectable.some((member) => member.id === id && member.active !== false)) : [];
         const unavailableBinding = requestedIds.length > suggestedIds.length;
         const observedLabels = Array.isArray(schedule.person_labels) ? schedule.person_labels.filter((name): name is string => typeof name === 'string' && Boolean(name.trim())).map((name) => name.trim()) : [];
         const observedLeaveBody = annualPart || requestedIds.length
@@ -740,7 +743,7 @@ export default function WhiteboardImportModal({ onClose, initialMonth, existingS
     if (overlap) return showIssue(overlap, '같은 팀원의 기존 휴가와 기간이 겹칩니다. 시작 날짜와 종료 날짜를 확인해 주세요.');
     const actionable = selected.filter((draft) => comparisonOf(draft).status !== 'duplicate');
     const inactive = teamMembersAvailable && actionable.find((draft) => comparisonOf(draft).status === 'new'
-      && draft.attendee_member_ids.some((id) => !teamMembers.some((member) => member.id === id && member.active !== false)));
+      && draft.attendee_member_ids.some((id) => !selectable.some((member) => member.id === id && member.active !== false)));
     if (inactive) return showIssue(inactive, '새 일정에는 현재 명부의 팀원만 선택할 수 있습니다. ‘기존 참석자 · 목록에 없음’ 선택을 해제한 뒤 다시 반영해 주세요.');
     const issue = getWhiteboardImportIssue(actionable.map((draft) => {
       const { matched, status } = comparisonOf(draft);
@@ -1033,12 +1036,12 @@ export default function WhiteboardImportModal({ onClose, initialMonth, existingS
                       <legend className="sr-only">참석 팀원 선택</legend>
                       <div className="flex min-w-0 flex-wrap items-center gap-1.5">
                         <span className="mr-1 text-xs font-bold text-slate-600">참석 팀원</span>
-                        {teamMembers.map((member) => <label key={member.id} title={`@${member.handle}`} className={`inline-flex min-h-9 max-w-full cursor-pointer items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-xs transition-colors ${draft.attendee_member_ids.includes(member.id) ? 'border-blue-400 bg-blue-100 text-blue-900' : 'border-slate-200 bg-white text-slate-700'} ${!teamMembersAvailable || teamMembersLoading ? 'cursor-not-allowed opacity-60' : 'hover:border-blue-300'}`}>
+                        {selectable.map((member) => <label key={member.id} title={`@${member.handle}`} className={`inline-flex min-h-9 max-w-full cursor-pointer items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-xs transition-colors ${draft.attendee_member_ids.includes(member.id) ? 'border-blue-400 bg-blue-100 text-blue-900' : 'border-slate-200 bg-white text-slate-700'} ${!teamMembersAvailable || teamMembersLoading ? 'cursor-not-allowed opacity-60' : 'hover:border-blue-300'}`}>
                           <input type="checkbox" checked={draft.attendee_member_ids.includes(member.id)} disabled={member.active === false && !draft.attendee_member_ids.includes(member.id)} onChange={(event) => updateDraft(draft.id, 'attendee_member_ids', event.target.checked ? [...draft.attendee_member_ids, member.id] : draft.attendee_member_ids.filter((id) => id !== member.id))} className="h-3.5 w-3.5 shrink-0 accent-blue-600" />
                           <span className="min-w-0 break-words font-semibold">{member.display_name}{teamMembers.some((other) => other.id !== member.id && other.display_name === member.display_name) && <span className="ml-1 text-xs font-normal text-slate-600"> @{member.handle}</span>}</span>
                         </label>)}
-                        {draft.attendee_member_ids.filter((id) => !teamMembers.some((member) => member.id === id)).map((id) => <label key={id} className="inline-flex min-h-9 max-w-full cursor-pointer items-center gap-1.5 rounded-lg border border-amber-200 bg-amber-50 px-2.5 py-1.5 text-xs text-amber-900"><input type="checkbox" checked onChange={() => updateDraft(draft.id, 'attendee_member_ids', draft.attendee_member_ids.filter((value) => value !== id))} className="h-3.5 w-3.5 accent-amber-700" /><span>기존 참석자 <span className="text-xs font-normal">목록에 없음</span></span></label>)}
-                        {!teamMembers.length && !teamMembersLoading && !teamMembersError && <span className="text-xs text-slate-600">{teamMembersAvailable ? '등록된 팀원이 없습니다.' : '팀원 선택 기능 준비 중'}</span>}
+                        {draft.attendee_member_ids.filter((id) => !selectable.some((member) => member.id === id)).map((id) => <label key={id} className="inline-flex min-h-9 max-w-full cursor-pointer items-center gap-1.5 rounded-lg border border-amber-200 bg-amber-50 px-2.5 py-1.5 text-xs text-amber-900"><input type="checkbox" checked onChange={() => updateDraft(draft.id, 'attendee_member_ids', draft.attendee_member_ids.filter((value) => value !== id))} className="h-3.5 w-3.5 accent-amber-700" /><span>기존 참석자 <span className="text-xs font-normal">목록에 없음</span></span></label>)}
+                        {!selectable.length && !teamMembersLoading && !teamMembersError && <span className="text-xs text-slate-600">{teamMembersAvailable ? '등록된 팀원이 없습니다.' : '팀원 선택 기능 준비 중'}</span>}
                       </div>
                       {(teamMembersLoading || teamMembersError) && <p role={teamMembersError ? 'alert' : 'status'} className={`mt-2 text-xs ${teamMembersError ? 'text-amber-800' : 'text-slate-600'}`}>{teamMembersError || '팀원 목록을 불러오는 중입니다.'}</p>}
                     </fieldset>

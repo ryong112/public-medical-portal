@@ -18,7 +18,7 @@ function visibleText(shapes, lines = []) {
   return lines;
 }
 
-self.onmessage = ({ data: { bytes, index, query } }) => {
+self.onmessage = ({ data: { bytes, index, query, extract } }) => {
   try {
     if (bytes) {
       deck = parsePpt(bytes, { limits: {
@@ -27,6 +27,7 @@ self.onmessage = ({ data: { bytes, index, query } }) => {
       } });
       slideText = deck.slides.map(slide => visibleText(slide.shapes).join('\n'));
     }
+    if (extract) return self.postMessage({ pages: slideText });
     if (typeof query === 'string') {
       const term = query.trim().normalize().toLowerCase();
       const matches = [];
