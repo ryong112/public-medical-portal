@@ -222,6 +222,7 @@ export default function IntegratedPortal() {
   const [isCommandPaletteOpen, setIsCommandPaletteOpen] = useState(false);
   const [isActivityHistoryOpen, setIsActivityHistoryOpen] = useState(false);
   const [windowsOpen, setWindowsOpen] = useState(false);
+  const [notesOpen, setNotesOpen] = useState(false);
   const importantSchedules = useImportantSchedules(isAuthenticated ? myId : null, true, team.member?.id);
   const [isAbsenceBoardOpen, setIsAbsenceBoardOpen] = useState(false);
   const [isQuickScheduleOpen, setIsQuickScheduleOpen] = useState(false);
@@ -277,6 +278,7 @@ export default function IntegratedPortal() {
         setIsDeviceManagerOpen(false);
         setIsActivityHistoryOpen(false);
         setWindowsOpen(false);
+        setNotesOpen(false);
         setPreview(null);
         setIsYearlyCleanupOpen(false);
         return;
@@ -1222,6 +1224,7 @@ export default function IntegratedPortal() {
     onMarkAllRead={() => team.markRead(null)}
     onSelect={(notification) => void openTeamNotification(notification)}
     onRetry={() => void team.refreshNotifications()}
+    onReleaseNotes={() => setNotesOpen(true)}
   /> : undefined;
 
   if (!isMounted) return null;
@@ -1505,8 +1508,8 @@ export default function IntegratedPortal() {
         />
       )}
 
-      {myId && <WindowsDocuments key={myId} userId={myId} open={windowsOpen}
-        onClose={() => setWindowsOpen(false)} />}
+      {myId && <WindowsDocuments key={myId} userId={myId} open={windowsOpen} notesOpen={notesOpen}
+        onClose={() => { setWindowsOpen(false); setNotesOpen(false); }} />}
 
       <MonthlyAbsenceBoard
         members={team.members}

@@ -24,7 +24,7 @@ const photoRow = (part, label, date, extra = {}) => ({ title: `${part === 'am' ?
   await context.route('**/*', async (route) => {
     const request = route.request(), url = new URL(request.url());
     const reply = (body, status = 200) => route.fulfill({ status, contentType: 'application/json', body: JSON.stringify(body) });
-    if (url.pathname.endsWith('/rpc/windows_status') && route.request().method() === 'GET') return reply({ connected: true, pending: false, push: false });
+    if (url.pathname.endsWith('/rpc/portal_release_status') && route.request().method() === 'GET') return reply({ last_release: 2026122901, connected: true, pending: false, push: false });
     if (url.pathname.startsWith('/auth/v1/')) return reply({ access_token: token, refresh_token: 'local-refresh', token_type: 'bearer', expires_in: 3600, expires_at: 2100000000, user: { id: userId, aud: 'authenticated', role: 'authenticated', is_anonymous: true, created_at: '2026-12-01T00:00:00Z' } });
     if (url.pathname.includes('/functions/v1/analyze-whiteboard')) return reply(analysis);
     if (url.pathname.startsWith('/rest/v1/rpc/')) {

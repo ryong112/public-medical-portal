@@ -15,6 +15,20 @@ const compile = (file,context={}) => {
   return exports;
 };
 const win = compile('lib/windows-documents.ts');
+const release = compile('lib/portal-release.ts',{URLSearchParams});
+test('one note per member and version, with safe deep links and local fallback',()=>{
+  const {portalRelease,releaseSeen,releaseEligible,releaseKey}=release;
+  assert.notEqual(releaseKey('a'),releaseKey('b'));
+  assert.equal(releaseSeen(0,null),false);
+  assert.equal(releaseSeen(portalRelease.id,null),true);
+  assert.equal(releaseSeen(portalRelease.id+1,null),true);
+  assert.equal(releaseSeen(0,String(portalRelease.id)),true);
+  assert.equal(releaseSeen(portalRelease.id-1,String(portalRelease.id-1)),false);
+  assert.equal(releaseEligible('?view=calendar',''),true);
+  assert.equal(releaseEligible('?view=files&document=331',''),false);
+  assert.equal(releaseEligible('','#windows-pair=123'),false);
+  assert.equal(releaseEligible('?schedule=31',''),false);
+});
 const status = { connected:false,pending:false,push:false };
 test('a desktop Windows user sees one choice, never a surprise prompt after subscribing or pairing',()=>{
   assert.ok(win.desktopWindows('Windows NT 10.0; Win64; x64','Win32'));

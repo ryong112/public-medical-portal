@@ -2,7 +2,7 @@
 
 import { useEffect, useId, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { Bell, CalendarDays, Check, CheckCheck, LoaderCircle, MessageCircle, RefreshCw, X } from 'lucide-react';
+import { Bell, CalendarDays, Check, CheckCheck, LoaderCircle, MessageCircle, RefreshCw, Sparkles, ChevronRight, X } from 'lucide-react';
 
 export interface PortalNotification {
   id: string;
@@ -28,6 +28,7 @@ export interface PortalNotificationsProps {
   onMarkAllRead?: () => void | Promise<void>;
   onSelect: (notification: PortalNotification) => void;
   onRetry?: () => void;
+  onReleaseNotes?: () => void;
   className?: string;
 }
 
@@ -51,6 +52,7 @@ export default function PortalNotifications({
   onMarkAllRead,
   onSelect,
   onRetry,
+  onReleaseNotes,
   className = '',
 }: PortalNotificationsProps) {
   const id = useId();
@@ -189,6 +191,10 @@ export default function PortalNotifications({
         </>}
       </div>
       {!unavailable && count > 0 && onMarkAllRead && <div className="shrink-0 border-t border-slate-100 px-3 py-2"><button type="button" disabled={loading || pending.length > 0 || busyIds.length > 0} onClick={() => void markAllRead()} className={`flex min-h-9 w-full items-center justify-center gap-1.5 rounded-lg text-xs font-semibold text-slate-600 hover:bg-slate-100 disabled:cursor-wait disabled:opacity-40 ${focusClass}`}><CheckCheck size={14} aria-hidden="true" />모두 읽음으로 표시</button></div>}
+      {onReleaseNotes && <button type="button" onClick={() => { changeOpen(false, true); onReleaseNotes(); }}
+        className="flex min-h-11 shrink-0 items-center gap-2 border-t border-slate-200 bg-slate-50 px-4 text-xs font-bold text-teal-800 hover:bg-teal-50 focus-visible:outline-2 focus-visible:-outline-offset-4 focus-visible:outline-teal-700">
+        <Sparkles size={15} aria-hidden="true"/>문서함 패치노트<ChevronRight className="ml-auto" size={15} aria-hidden="true"/>
+      </button>}
     </div>, document.body)}
   </div>;
 }

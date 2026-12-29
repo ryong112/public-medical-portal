@@ -3,17 +3,22 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { BellRing, Check, CircleCheck, Download, FolderUp, LoaderCircle, MonitorDown, ShieldCheck, X } from 'lucide-react';
 import { supabase } from '@/lib/supabase';
+import PortalReleaseNotes from './portal-release-notes';
+import { portalRelease, releaseEligible, releaseKey, releaseSeen } from '@/lib/portal-release';
 import { canUsePush, currentSubscription, disableDocumentPush, enableDocumentPush, removeBrowserSubscription } from '@/lib/document-push';
 import { desktopWindows, pairingId, readWindowsStatus, saveInstaller, showWindowsInvite, WINDOWS_DOWNLOAD, type WindowsStatus } from '@/lib/windows-documents';
 
-type Props = { userId: string; open: boolean; onClose: () => void };
+type Props = { userId: string; open: boolean; notesOpen: boolean; onClose: () => void };
 const action = 'inline-flex min-h-11 items-center justify-center gap-2 rounded-xl px-4 py-2 text-sm font-bold transition-colors disabled:opacity-60';
 const primary = action + ' bg-teal-700 text-white hover:bg-teal-800';
 const quiet = action + ' bg-slate-100 text-slate-700 hover:bg-slate-200';
 
-export default function WindowsDocuments({ userId, open, onClose }: Props) {
+export default function WindowsDocuments({ userId, open, notesOpen, onClose }: Props) {
   const storageKey = 'portal-windows-invite:' + userId;
   const dialog = useRef<HTMLDialogElement>(null);
+  const [notes, setNotes] = useState(false);
+  const [offer, setOffer] = useState(false);
+  const readKey = releaseKey(userId);
   const [automatic, setAutomatic] = useState(false);
   const [status, setStatus] = useState<WindowsStatus | null>(null);
   const [request, setRequest] = useState<string | null>(null);
@@ -27,7 +32,7 @@ export default function WindowsDocuments({ userId, open, onClose }: Props) {
   const [installer, setInstaller] = useState(false);
   const [disconnecting, setDisconnecting] = useState(false);
   const [nowLinked, setNowLinked] = useState(false);
-  const visible = open || automatic;
+  const visible = open || automatic || notes;
   const sequence = useRef(0);
   const remind = useCallback((value: string) => {
     try {
@@ -36,63 +41,116 @@ export default function WindowsDocuments({ userId, open, onClose }: Props) {
     } catch { /* Optional local preference. */ }
   }, [storageKey]);
 
-  const refresh = useCallback(async (pair: string | null, mode: 'invite' | 'manual' | 'monitor') => {
+  const markRead = useCallback(() => {
+    const version = String(portalRelease.id);
+    try {
+      localStorage.setItem(readKey, version);
+      localStorage.setItem(readKey + ':pending', version);
+    } catch { /* Server state still applies. */ }
+    void supabase.rpc('dismiss_portal_release', { p_release: portalRelease.id }).then(({ error, data }) => {
+      try {
+        if (!error && data === true) localStorage.removeItem(readKey + ':pending');
+        else localStorage.setItem(readKey + ':pending', version);
+      } catch { /* Optional retry marker. */ }
+    });
+  }, [readKey]);
+
+  const refresh = useCallback(async (pair: string | null, mode: 'release' | 'manual' | 'monitor') => {
     const ticket = ++sequence.current;
     if (mode === 'manual') { setChecking(true); setError(''); }
     try {
-      const { data, error } = pair
-        ? await supabase.rpc('windows_status', { p_request: pair })
+      const { data, error } = mode === 'release'
+        ? await supabase.rpc('portal_release_status', {}, { get: true })
+        : pair ? await supabase.rpc('windows_status', { p_request: pair })
         : await supabase.rpc('windows_status', {}, { get: true });
       if (ticket !== sequence.current) return;
       const info = readWindowsStatus(data);
       if (!info || error) throw new Error();
       setStatus(info);
+      if (mode === 'release') {
+        const version = data.last_release;
+        if (typeof version !== 'number' || !Number.isSafeInteger(version) || version < 0) return;
+        let local = null, pending = null, preference = null;
+        try {
+          local = localStorage.getItem(readKey);
+          pending = localStorage.getItem(readKey + ':pending');
+          preference = localStorage.getItem(storageKey);
+        } catch { /* A server read is sufficient in private browsing mode. */ }
+        if (pending === String(portalRelease.id)) {
+          if (version < portalRelease.id) markRead();
+          else try { localStorage.removeItem(readKey + ':pending'); } catch { /* Server already has the read. */ }
+        }
+        if (!notesOpen && releaseSeen(version, local)) return;
+        if (!notesOpen && (document.hidden || !releaseEligible(location.search, location.hash)
+          || document.querySelector('dialog[open], [role="dialog"][aria-modal="true"]')
+          || document.activeElement?.matches('input,textarea,select,[contenteditable=true]'))) return;
+        setOffer(notesOpen ? !info.connected && !info.pending && !info.push : showWindowsInvite(info, preference, Date.now()));
+        setNotes(true);
+        return;
+      }
       if (info.connected) {
         if (mode === 'monitor') {
           setNowLinked(true);
           if (canUsePush()) void removeBrowserSubscription().catch(() => undefined);
         }
-        if (mode === 'invite') setAutomatic(false);
         return;
       }
       if (info.push && !pair && mode === 'manual') {
         const exists = await currentSubscription().catch(() => null);
         if (ticket === sequence.current) setRepair(!exists);
       }
-      if (mode === 'invite' && info.push) setAutomatic(false);
-      if (mode === 'invite' && !document.hidden && !document.querySelector('dialog[open], [role="dialog"][aria-modal="true"]')) {
-        let preference = null;
-        try { preference = localStorage.getItem(storageKey); } catch { return; }
-        if (showWindowsInvite(info, preference, Date.now())) setAutomatic(true);
-      }
     } catch {
+      if (mode === 'release' && notesOpen && ticket === sequence.current) { setOffer(false); setNotes(true); }
       if (ticket === sequence.current && mode === 'manual') setError('연결 상태를 확인할 수 없습니다. 잠시 후 다시 시도해 주세요.');
     } finally {
       if (mode === 'manual' && ticket === sequence.current) setChecking(false);
     }
-  }, [storageKey]);
+  }, [storageKey, readKey, notesOpen, markRead]);
 
   useEffect(() => {
     const windows = desktopWindows(navigator.userAgent, navigator.platform);
     const invalidate = () => { ++sequence.current; };
+    const onRead = (event: StorageEvent) => {
+      if (event.key === readKey && Number(event.newValue) >= portalRelease.id && !notesOpen) setNotes(false);
+    };
     const init = () => {
       setSupported(windows);
       setPushAvailable(windows && canUsePush());
       const id = pairingId(location.hash);
       if (id) {
+        setNotes(false);
         setRequest(id);
         setAutomatic(true);
         setStatus(null);
         window.history.replaceState(window.history.state, '', location.pathname + location.search);
         if (windows) void refresh(id, 'manual');
-      } else if (windows && !location.hash && !open && !new URLSearchParams(location.search).has('document')) {
-        void refresh(null, 'invite');
+      } else if (!open && (notesOpen || releaseEligible(location.search, location.hash))) {
+        let seen = false;
+        try {
+          seen = releaseSeen(0, localStorage.getItem(readKey)) && !localStorage.getItem(readKey + ':pending');
+        } catch { /* Fall back to server. */ }
+        if (notesOpen || (!seen && !document.hidden)) void refresh(null, 'release');
       }
     };
-    const timer = window.setTimeout(init, 0);
+    // Background tabs and direct document links should never interrupt ongoing work.
+    const deferred = document.hidden && !open && !notesOpen && releaseEligible(location.search, location.hash);
+    const timer = deferred ? null : window.setTimeout(init, 0);
+    const firstVisible = () => {
+      if (document.hidden) return;
+      document.removeEventListener('visibilitychange', firstVisible);
+      init();
+    };
+    if (deferred) document.addEventListener('visibilitychange', firstVisible);
     window.addEventListener('hashchange', init);
-    return () => { window.clearTimeout(timer); window.removeEventListener('hashchange', init); invalidate(); };
-  }, [refresh, open]);
+    window.addEventListener('storage', onRead);
+    return () => {
+      if (timer !== null) window.clearTimeout(timer);
+      document.removeEventListener('visibilitychange', firstVisible);
+      window.removeEventListener('hashchange', init);
+      window.removeEventListener('storage', onRead);
+      invalidate();
+    };
+  }, [refresh, open, notesOpen, readKey]);
 
   useEffect(() => {
     if (!visible) return;
@@ -108,7 +166,7 @@ export default function WindowsDocuments({ userId, open, onClose }: Props) {
   }, [visible, open, supported, request, refresh]);
 
   useEffect(() => {
-    if (!visible || busy || status?.connected || !(digest || status?.pending) || (request && status?.challenge)) return;
+    if (!visible || notes || busy || status?.connected || !(digest || status?.pending) || (request && status?.challenge)) return;
     const watch = () => { if (!document.hidden) void refresh(null, 'monitor'); };
     const timer = window.setInterval(watch, 3500);
     const deadline = window.setTimeout(() => window.clearInterval(timer), 310000);
@@ -116,10 +174,11 @@ export default function WindowsDocuments({ userId, open, onClose }: Props) {
     return () => {
       window.clearTimeout(deadline); window.clearInterval(timer); window.removeEventListener('focus', watch);
     };
-  }, [visible, status?.connected, status?.pending, status?.challenge, refresh, digest, busy, request]);
+  }, [visible, notes, status?.connected, status?.pending, status?.challenge, refresh, digest, busy, request]);
 
   const close = (never = false) => {
     if (busy) return;
+    if (notes) { markRead(); setNotes(false); }
     if (never) remind('never');
     else if ((automatic || open) && !request && !status?.connected && !status?.push) remind(String(Date.now() + 7 * 86400000));
     ++sequence.current;
@@ -132,7 +191,10 @@ export default function WindowsDocuments({ userId, open, onClose }: Props) {
     setBusy(true); setChecking(false); setError('');
     try {
       if (command === 'enable' || command === 'disable') {
-        if (command === 'enable') await enableDocumentPush();
+        if (command === 'enable') {
+          await enableDocumentPush();
+          if (notes) { markRead(); setAutomatic(true); setNotes(false); }
+        }
         else { await disableDocumentPush(); remind('never'); }
         setStatus({ connected: false, pending: false, challenge: null, push: command === 'enable' });
         setRepair(false);
@@ -166,6 +228,16 @@ export default function WindowsDocuments({ userId, open, onClose }: Props) {
     } finally { setBusy(false); }
   };
   if (!visible) return null;
+  if (notes) return <dialog ref={dialog} aria-labelledby="portal-release-title" data-windows-documents
+    className="fixed inset-0 m-auto w-[min(538px,calc(100vw-24px))] max-w-none overflow-hidden rounded-3xl bg-white shadow-2xl backdrop:bg-slate-950/45"
+    onCancel={e => { e.preventDefault(); close(); }}>
+    <PortalReleaseNotes onClose={() => close()} busy={busy} error={error}
+      subscribed={!!status?.push} connected={!!status?.connected}
+      onEnable={supported && offer && pushAvailable ? () => void save('enable') : undefined}
+      onInstall={supported && status && !status.connected && !status.pending ? () => {
+        markRead(); setAutomatic(true); setNotes(false); setInstaller(true); setError('');
+      } : undefined} />
+  </dialog>;
   const ready = supported && !!status && !request && !status.connected && !status.pending && !digest;
   const install = ready && (installer || (!pushAvailable && !status.push));
   const intro = ready && !install && !status.push;

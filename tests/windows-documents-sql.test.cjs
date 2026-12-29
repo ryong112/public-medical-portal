@@ -31,5 +31,8 @@ test('Windows linking, protected uploads, notification delivery and access revoc
     await db.exec(push);
     await db.exec(read('tests/windows_documents'));
     await db.exec(read('tests/document_push'));
+    await db.exec(read('migrations/20261229041500_portal_release_notes'));
+    await db.exec(read('migrations/20261229041500_portal_release_notes'));
+    await db.exec(read('tests/portal_release_notes'));
   } finally { await db.close(); }
 });

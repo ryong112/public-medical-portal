@@ -21,7 +21,7 @@ const screenshot = async (dialog,name) => {
   try {
     const fixture = async (options = {}) => {
       const ctx = await browser.newContext({ viewport: { width: 1440, height: 830 }, acceptDownloads:true, serviceWorkers: 'block' });
-      const state = { push: false, pending: false, connected:false, confirmed:0, downloads:0, reads:0, invited:0, unlinked:0, denied:false, ...options };
+      const state = { last_release: 0, dismissals:0, push: false, pending: false, connected:false, confirmed:0, downloads:0, reads:0, invited:0, unlinked:0, denied:false, ...options };
       await ctx.routeWebSocket('**/*', socket => socket.close());
       await ctx.route('**/*', async route => {
         const req = route.request(), url = new URL(req.url()), rpc = url.pathname.split('/').at(-1);
@@ -40,6 +40,19 @@ const screenshot = async (dialog,name) => {
           if (rpc === 'get_device_access_status') return reply({ status: state.unapproved ? 'pending' : 'approved', user_id:user, is_admin:false });
           if (rpc === 'get_my_team_member') return reply(null);
           if (rpc === 'team_responsibility_available') return reply(true);
+          if (rpc === 'portal_release_status') {
+            assert.equal(req.method(),'GET');
+            state.invited++;
+            return reply({ last_release:state.last_release, connected:state.connected, pending:state.pending,push:state.push,challenge:null });
+          }
+          if (rpc === 'dismiss_portal_release') {
+            assert.equal(req.method(),'POST');
+            assert.deepEqual(req.postDataJSON(),{ p_release:2026122901 });
+            state.dismissals++;
+            if (state.offline) return route.fulfill({ status:503,json:{message:'test network interruption'} });
+            state.last_release=2026122901;
+            return reply(true);
+          }
           if (rpc === 'windows_status') {
             state.invited++;
             const challenge = req.method() === 'POST' && req.postDataJSON()?.p_request === request ? 'AB1234' : null;
@@ -117,7 +130,8 @@ const screenshot = async (dialog,name) => {
     {
       const {ctx,state,modal,page,click,header,home} = await fixture();
       await home();
-      await modal.getByText('새 자료를 알림으로 받을까요?').waitFor();
+      await modal.getByText('새 자료를 더 빨리 확인하세요').waitFor();
+      assert.equal(await modal.getByText('전광판 운영 종료').count(),1);
       assert.equal(await page.evaluate(()=>window.__permissions),0);
       await screenshot(modal,'invite');
       await click('알림 켜기');
@@ -160,7 +174,7 @@ const screenshot = async (dialog,name) => {
       await home(); await click('알림 켜기');
       await modal.getByText(/알림이 차단/).waitFor();
       assert.equal(state.push,false);
-      await click('탐색기 우클릭 업로드 설치');
+      await click('우클릭 업로드 설치 안내');
       await click('설치 파일 받기');
       await modal.getByRole('alert').waitFor();
       assert.equal(state.downloads,1);
@@ -171,14 +185,64 @@ const screenshot = async (dialog,name) => {
       assert.equal(await page.evaluate(()=>window.__permissions),0);
       await ctx.close();
     }
-    for (const opts of [{mobile:true},{unapproved:true},{pending:true},{connected:true},{push:true}]) {
+    for (const opts of [{unapproved:true},{pending:true},{connected:true},{push:true},{mobile:true}]) {
+      opts.last_release=2026122901;
       const {ctx,state,modal,page} = await fixture(opts);
       await page.goto(origin);
       if (!opts.unapproved) await page.locator('[data-dashboard-root]').waitFor();
       await page.waitForTimeout(500);
       assert.equal(await modal.count(),0,JSON.stringify(opts));
-      if (opts.mobile || opts.unapproved) assert.equal(state.invited,0);
+      if (opts.unapproved) assert.equal(state.invited,0);
       assert.equal(state.downloads,0);
+      await ctx.close();
+    }
+    {
+      const {ctx,state,page,modal,home,click}=await fixture();
+      await home();
+      await modal.getByText('최근 바뀐 일정·문서 기능').click();
+      await modal.getByText('회의 자료와 대행 업무').waitFor();
+      await screenshot(modal,'notes-open');
+      await click('확인했어요');
+      await page.waitForTimeout(150);
+      assert.equal(state.dismissals,1);
+      await home();
+      assert.equal(await modal.count(),0);
+      assert.equal(state.invited,1);
+      await page.getByRole('button',{name:/^개인 알림/}).click();
+      await page.getByRole('button',{name:'문서함 패치노트'}).click();
+      await modal.getByText('새 자료를 더 빨리 확인하세요').waitFor();
+      await page.keyboard.press('Escape');
+      await modal.waitFor({state:'detached'});
+      await home();
+      assert.equal(await modal.count(),0);
+      assert.equal(state.downloads,0);
+      await ctx.close();
+    }
+    {
+      const {ctx,page,state,modal,home,click} = await fixture({mobile:true,offline:true});
+      await page.setViewportSize({width:390,height:844});
+      await home();
+      await modal.waitFor();
+      assert.equal(await modal.getByRole('button',{name:'알림 켜기'}).count(),0);
+      await screenshot(modal,'notes-mobile');
+      await page.setViewportSize({width:320,height:568});
+      await screenshot(modal,'notes-small');
+      assert.ok(await modal.evaluate(d=>d.scrollWidth<=d.clientWidth+1));
+      await click('패치노트 닫기');
+      await page.waitForTimeout(130);
+      state.offline=false;
+      await home();
+      assert.equal(await modal.count(),0);
+      assert.equal(state.last_release,2026122901);
+      await ctx.close();
+    }
+    {
+      const {ctx,modal,home,click}=await fixture({connected:true});
+      await home();
+      await modal.getByText('연결됨').waitFor();
+      assert.equal(await modal.getByRole('button',{name:'알림 켜기'}).count(),0);
+      assert.equal(await modal.getByText('우클릭 업로드 설치 안내').count(),0);
+      await click('확인했어요');
       await ctx.close();
     }
     {
