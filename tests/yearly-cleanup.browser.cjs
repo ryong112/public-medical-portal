@@ -31,6 +31,7 @@ const rows = { files, categories, document_versions: versions };
 const writes = [], errors = [];
 let failZip = true;
 let storageFailure = false;
+let projectOrigin;
 const dates = ['gte.2026-01-01T00:00:00+09:00', 'lt.2027-01-01T00:00:00+09:00'];
 
 (async () => {
@@ -46,7 +47,10 @@ const dates = ['gte.2026-01-01T00:00:00+09:00', 'lt.2027-01-01T00:00:00+09:00'];
         access_token: token, token_type: 'bearer', refresh_token: 'local-fixture', expires_in: 3600, expires_at: 2100000000,
         user: { id: userId, aud: 'authenticated', role: 'authenticated', is_anonymous: true, created_at: '2026-11-01T00:00:00Z' },
       });
-      if (pathname.endsWith('/get_device_access_status')) return reply({ status: 'approved', user_id: userId, is_admin: true });
+      if (pathname.endsWith('/get_device_access_status')) {
+        projectOrigin = url.origin;
+        return reply({ status: 'approved', user_id: userId, is_admin: true });
+      }
       if (pathname.endsWith('/portal_release_status')) return reply({ last_release: 2026122901, connected: true, pending: false, push: false });
       if (pathname.endsWith('/get_my_team_member')) return reply(null);
       if (pathname.startsWith('/rest/v1/rpc/')) return reply([]);
@@ -113,7 +117,9 @@ const dates = ['gte.2026-01-01T00:00:00+09:00', 'lt.2027-01-01T00:00:00+09:00'];
       await modal.waitFor();
     };
     const zip = async (button, filename, expected) => {
-      const [file] = await Promise.all([page.waitForEvent('download'), button.click()]);
+      const [file] = await Promise.all([page.waitForEvent('download'), button.click()]).catch(async err => {
+        throw new Error((await modal.getByRole('alert').allTextContents()).join(' ') || err.message, { cause: err });
+      });
       assert.equal(file.suggestedFilename(), filename);
       const data = await JSZip.loadAsync(await readFile(await file.path()), { checkCRC32: true });
       const entries = await Promise.all(Object.values(data.files).map(async entry => [entry.name, await entry.async('string')]));
@@ -127,6 +133,84 @@ const dates = ['gte.2026-01-01T00:00:00+09:00', 'lt.2027-01-01T00:00:00+09:00'];
     const contents = { '안건-1.hwp': 'file-1', '이전본_1_v1_초안.hwp': 'previous-1', '안건-2.hwp': 'file-2' };
     const input = modal.getByRole('textbox');
     const execute = btn('2026년 문서 정리 실행');
+    // A former team category predating the rename RPC, plus five working copies
+    // uploaded after the annual job. Fetch these legacy links via authenticated Storage.
+    const oldName = '26년도 팀회의(정책결정 주 월요일 10시)';
+    assert.ok(projectOrigin);
+    const initialFiles = files.splice(0);
+    const initialVersions = versions.splice(0);
+    const copies = [0, 2, 3, 4, 5].map(index => doc(20 + index, categories[index].name));
+    const oldKeys = Array.from({ length: 15 }, (_, i) => 'old-' + (101 + i) + '.hwp');
+    const oldFiles = oldKeys.map((key, i) => ({
+      ...doc(101 + i, oldName, '2026-07-24T08:41:00Z', 1, key),
+      url: projectOrigin + '/storage/v1/object/public/files/' + key,
+    }));
+    copies[0].name = oldFiles[0].name;
+    files.push(...copies, ...oldFiles);
+    const liveKeys = copies.map(file => file.url.slice('storage://files/'.length));
+    for (const key of [...oldKeys, ...liveKeys]) objects.add(key);
+    await page.reload();
+    await page.locator('[data-dashboard-root]').waitFor();
+    await open();
+    const oldTab = btn('2026년 이전 분류 자료');
+    const currentTab = btn('2026년 현재 분류');
+    const oldExecute = btn('이전 분류 15건 정리');
+    await modal.getByRole('heading', { name: oldName }).waitFor();
+    assert.equal(await oldTab.getAttribute('aria-pressed'), 'true');
+    assert.equal(await modal.getByRole('article').count(), 1);
+    assert.ok(await input.isDisabled());
+    await screenshot('yearly-detached');
+    await modal.locator('summary').click();
+    assert.equal(await modal.getByRole('listitem').count(), 15);
+    await page.setViewportSize({ width: 390, height: 844 });
+    await screenshot('yearly-detached-mobile');
+    assert.ok(await modal.evaluate(el => [...el.querySelectorAll('article, [role=group]'), el].every(e => e.scrollWidth <= e.clientWidth)));
+    await page.setViewportSize({ width: 1440, height: 936 });
+    await modal.locator('summary').click();
+    const oldZip = oldName + '_전체문서.zip';
+    const oldEntries = Object.fromEntries(oldFiles.map((file, i) => [file.name, oldKeys[i]]));
+    await zip(btn('ZIP 다운로드'), oldZip, oldEntries);
+    await input.fill('2026년 문서 정리');
+    assert.ok(await oldExecute.isDisabled());
+    await input.fill('2026년 이전 분류 정리');
+    assert.ok(await oldExecute.isEnabled());
+    await currentTab.click();
+    await modal.getByRole('heading', { name: group }).waitFor();
+    assert.equal(await modal.getByRole('article').count(), 1);
+    assert.ok(await input.isDisabled() && await execute.isDisabled());
+    await oldTab.click();
+    assert.equal(await input.inputValue(), '');
+    await input.fill('2026년 이전 분류 정리');
+    // Concurrent restoration of the exact old folder invalidates the job.
+    categories.push({ name: oldName, id: 99, order_index: 99 });
+    await oldExecute.click();
+    await modal.getByText(/내용이 바뀌었습니다/).waitFor();
+    assert.deepEqual(writes, []);
+    assert.ok(await input.isDisabled());
+    await btn('닫기').click();
+    categories.pop();
+    await page.reload();
+    await page.locator('[data-dashboard-root]').waitFor();
+    await open();
+    await zip(btn('ZIP 다운로드'), oldZip, oldEntries);
+    await input.fill('2026년 이전 분류 정리');
+    assert.deepEqual(writes, []);
+    await oldExecute.click();
+    await modal.waitFor({ state: 'detached' });
+    assert.deepEqual(writes, [['records', oldFiles.map(file => file.id), []], ['objects', oldKeys]]);
+    assert.deepEqual(files, copies);
+    assert.ok(liveKeys.every(key => objects.has(key)) && oldKeys.every(key => !objects.has(key)));
+    assert.equal(categories[0].name, '27년 팀회의');
+    await open();
+    assert.equal(await oldTab.count(), 0);
+    assert.ok(await input.isDisabled() && await execute.isDisabled());
+    await btn('닫기').click();
+    files.splice(0, files.length, ...initialFiles);
+    versions.push(...initialVersions);
+    writes.length = 0;
+    await page.reload();
+    await page.locator('[data-dashboard-root]').waitFor();
+
     await open();
     await modal.getByRole('heading', { name: group }).waitFor();
     assert.equal(await modal.getByRole('article').count(), 1);
@@ -232,6 +316,6 @@ const dates = ['gte.2026-01-01T00:00:00+09:00', 'lt.2027-01-01T00:00:00+09:00'];
     assert.ok(await execute.isDisabled());
     await zip(btn('다시 다운로드'), groupZip, { '안건-15.hwp': 'new-15', '이전본_15_v1_안건-15.hwp': 'file-15' });
     assert.deepEqual(errors, []);
-    console.log('OK yearly cleanup ZIP contents, failed download, concurrent change, admin confirmation, deletion, shared paths and rollover.');
+    console.log('OK 15 legacy files, five retained copies, restored category, ZIP contents, failed download, concurrent change, admin confirmation, deletion, shared paths and rollover.');
   } finally { await browser.close(); }
 })().catch(error => { console.error(error); process.exitCode = 1; });

@@ -140,6 +140,52 @@ test('operating group follows monthly meetings and explicitly dated folders keep
   assert.equal(dated.registrationYear, undefined);
 });
 
+test('a detached team label stays available after rollover while all five live reuploads stay separate', () => {
+  const old = '26년도 팀회의(정책결정 주 월요일 10시)';
+  const recurring = '공공어린이재활운영단(2주에 한 번)';
+  const categories = ['27년 팀회의', '27년 팀회의록', '27년 정책결정회의', '27년 확대간부회의', '27년 월례회의', recurring]
+    .map((name, id) => ({ name, id }));
+  const oldFiles = Array.from({ length: 15 }, (_, id) => ({ ...fixture('안건.hwp', id), category: old }));
+  const live = categories.filter(c => c.id !== 1).map(c =>
+    ({ ...fixture('안건.hwp', 100 + c.id), category: c.name, created_at: '2026-12-30T02:30:00Z' }));
+  const files = [...live, ...oldFiles];
+  for (const year of [2026, 2027]) {
+    const targets = cleanup.yearlyCleanupTargets(categories, files, year);
+    const previous = targets.filter(t => t.detachedYear !== undefined);
+    assert.equal(previous.length, 1);
+    const [team] = previous;
+    assert.equal(team.category.name, old);
+    assert.equal(team.kind, 'team');
+    assert.equal(team.detachedYear, 2026);
+    assert.equal(team.registrationYear, undefined);
+    assert.equal(team.nextCategoryName, null);
+    assert.deepEqual(Array.from(team.files), oldFiles);
+    assert.ok(targets.filter(t => t.detachedYear === undefined).every(t => t.files.every(f => live.includes(f))));
+  }
+  const restored = cleanup.yearlyCleanupTargets([...categories, { id: 60, name: old }], files, 2026);
+  assert.ok(!restored.some(t => t.detachedYear !== undefined));
+  assert.equal(restored.find(t => t.category.id === 60).nextCategoryName, '27년도 팀회의(정책결정 주 월요일 10시)');
+});
+
+test('only known orphan labels qualify, grouped by exact name and year without guessing from filenames', () => {
+  const names = ['26년도 팀회의', '2026년 팀회의', '26년 팀회의록', '2026 정책결정회의', '26년 확대간부회의',
+    '2026_월례회의', '26년 공공어린이재활운영단(2주에 한 번)', '2025년 팀회의'];
+  const reject = ['팀회의', '26년 팀회의 공유자료', '26년 팀회의(공유)', '26년 타팀회의', '26년 월례회의록',
+    '제26회 팀회의', '27년 팀회의', '공공어린이재활운영단(공유)', '공유 자료', null, '전체', '2026년 팀회의(별첨)'];
+  const files = [...names, ...reject].map((category, id) => ({ ...fixture('26년도 팀회의.pdf', id), category }));
+  const targets = cleanup.yearlyCleanupTargets([], files, 2026);
+  assert.deepEqual(Array.from(targets, t => t.category.name).sort(), names.sort());
+  assert.equal(new Set(targets.map(t => t.category.id)).size, names.length);
+  assert.ok(targets.every(t => t.nextCategoryName === null && t.files.length === 1));
+  assert.equal(targets.filter(t => t.detachedYear === 2025).length, 1);
+  const group = '공공어린이재활운영단';
+  const children = ['2025-12-31T14:59:59Z', '2025-12-31T15:00:00Z', '2026-12-31T15:00:00Z', null]
+    .map((created_at, id) => ({ ...fixture('운영단.hwp', id), category: group, created_at }));
+  const groups = cleanup.yearlyCleanupTargets([], children, 2026);
+  assert.deepEqual(Array.from(groups, t => [t.detachedYear, t.registrationYear, ...t.files.map(f => f.id)]),
+    [[2025, 2025, 0], [2026, 2026, 1]]);
+});
+
 test('yearly cleanup keeps folders separate, ignores meeting numbers, and disables actions when data is unavailable', () => {
   const React = require('react');
   const { renderToStaticMarkup } = require('react-dom/server');
