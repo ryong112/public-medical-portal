@@ -13,6 +13,10 @@ const compiled = ts.transpileModule(source, { compilerOptions: {
 } }).outputText;
 const helpers = {};
 vm.runInNewContext(compiled, { exports: helpers, require, AbortController, Error });
+const cleanup = {};
+vm.runInNewContext(ts.transpileModule(readFileSync(path.join(__dirname, '..', 'lib', 'yearly-document-cleanup.ts'), 'utf8'), {
+  compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2020 },
+}).outputText, { exports: cleanup });
 const { createDocumentArchive, documentSnapshot } = helpers;
 const fixture = (name, index) => ({ name, id: index, url: 'file-' + index, category: '26년 팀회의', size: 123 });
 
@@ -22,7 +26,8 @@ test('a backup remains valid after sorting, and changes when any backed up field
   assert.equal(documentSnapshot([...files].reverse()), version);
   assert.notEqual(documentSnapshot([...files, files[0]]), version);
   assert.notEqual(documentSnapshot(files.slice(1)), version);
-  for (const change of [{ id: 2 }, { name: '회의1.pdf' }, { url: 'replacement' }, { category: '25년 팀회의' }, { size: 0 }]) {
+  for (const change of [{ id: 2 }, { name: '회의1.pdf' }, { url: 'replacement' }, { category: '25년 팀회의' }, { size: 0 },
+    { version_no: 2 }, { created_at: '2026-12-31T15:00:00Z' }]) {
     assert.notEqual(documentSnapshot([{ ...files[0], ...change }, files[1]]), version);
   }
 });
@@ -101,6 +106,40 @@ test('rejects empty batches and archives exceeding ZIP limits before reading fil
   })), /나누어/);
 });
 
+test('the recurring operating group is included even when other meetings have rolled over, with Seoul year boundaries', () => {
+  const name = '공공어린이재활운영단(2주에 한 번)';
+  const categories = [name, '27년 팀회의', '25년 공공어린이재활운영단', '공공어린이재활운영단(공유)', '공공어린이재활운영단 자료', '팀회의']
+    .map((name, id) => ({ name, id }));
+  const files = ['2025-12-31T14:59:59Z', '2025-12-31T15:00:00Z', '2026-12-31T14:59:59.999999Z',
+    '2026-12-31T15:00:00Z', null, 'not a date'].map((created_at, i) => ({ ...fixture('보고.hwp', i), category: name, created_at }));
+  files.push({ ...files[1], id: 55, category: '공공어린이재활운영단(공유)' });
+  const targets = cleanup.yearlyCleanupTargets(categories, files, 2026);
+  assert.equal(targets.length, 1);
+  const [one] = targets;
+  assert.equal(one.category, categories[0]);
+  assert.equal(one.nextCategoryName, null);
+  assert.equal(one.registrationYear, 2026);
+  assert.equal(one.excluded, 4);
+  assert.deepEqual(one.files.map(file => file.id), [1, 2]);
+  const next = cleanup.yearlyCleanupTargets(categories, files, 2027);
+  assert.deepEqual(next.at(-1).files.map(file => file.id), [3]);
+});
+
+test('operating group follows monthly meetings and explicitly dated folders keep the existing rollover rule', () => {
+  const names = ['공공어린이재활운영단', '26년 월례회의', '26년 확대간부회의', '26년 정책결정회의', '26년 팀회의록', '26년 팀회의'];
+  const targets = cleanup.yearlyCleanupTargets(names.map((name, id) => ({ name, id })), [], 2026);
+  assert.deepEqual(targets.map(target => target.kind), ['team', 'minutes', 'policy', 'executives', 'monthly', 'children']);
+  for (const name of ['공공 어린이 재활 운영단 (2주에 한 번)', '공공어린이재활운영단（2주에한번）']) {
+    const [target] = cleanup.yearlyCleanupTargets([{ name, id: 1 }], [], 2026);
+    assert.equal(target.nextCategoryName, null);
+  }
+  const folder = { id: 2, name: '2026년도 공공어린이재활운영단(2주에 한 번)' };
+  const [dated] = cleanup.yearlyCleanupTargets([folder], [{ ...fixture('기록.hwp', 0), category: folder.name }], 2026);
+  assert.equal(dated.files.length, 1);
+  assert.equal(dated.nextCategoryName, '2027년도 공공어린이재활운영단(2주에 한 번)');
+  assert.equal(dated.registrationYear, undefined);
+});
+
 test('yearly cleanup keeps folders separate, ignores meeting numbers, and disables actions when data is unavailable', () => {
   const React = require('react');
   const { renderToStaticMarkup } = require('react-dom/server');
@@ -111,6 +150,7 @@ test('yearly cleanup keeps folders separate, ignores meeting numbers, and disabl
   const modal = {};
   vm.runInNewContext(transpiled, { exports: modal, require: (name) => {
     if (name === '@/lib/document-archive') return helpers;
+    if (name === '@/lib/yearly-document-cleanup') return cleanup;
     if (name === './document-library') return { useDocumentDialog: () => null };
     return require(name);
   } });

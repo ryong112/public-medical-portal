@@ -18,7 +18,8 @@ import MonthlyAbsenceBoard from '@/app/components/monthly-absence-board';
 import ScheduleBrief from '@/app/components/schedule-brief';
 import { linkedDocuments } from '@/lib/schedule-assist';
 import type { DashboardSchedule } from '@/lib/dashboard-schedules';
-import YearlyDocumentCleanupModal, { type YearlyCleanupCategory, type YearlyCleanupFile, type YearlyDocumentCleanupTarget } from '@/app/components/yearly-document-cleanup-modal';
+import YearlyDocumentCleanupModal from '@/app/components/yearly-document-cleanup-modal';
+import { categoryDocumentsForYear, type YearlyCleanupCategory, type YearlyCleanupFile, type YearlyDocumentCleanupTarget } from '@/lib/yearly-document-cleanup';
 import { attachRecurrenceMetadata, createRecurrenceGroupId, isRecurringSchedule, type RecurrenceOccurrenceFields, type RecurrenceScope } from '@/lib/schedule-recurrence';
 import { getScheduleCategory, scheduleCategoryStyles } from '@/lib/schedule-category';
 import { findDuplicateSchedules, getSchedulePeople, scheduleMatchesPerson, type WorkflowSchedule } from '@/lib/schedule-workflow';
@@ -93,55 +94,93 @@ const readCategories = (signal?: AbortSignal) => readPortalPages<DocumentCategor
 
 function verifyFolder(
   files: DocumentFile[], categories: DocumentCategory[], category: YearlyCleanupCategory, expected: YearlyCleanupFile[],
+  registrationYear?: number,
 ) {
   const matching = categories.filter((item) => item.name === category.name);
   if (category.name === '전체' || matching.length !== 1 || matching[0].id !== category.id
-    || documentSnapshot(folderDocuments(files, category.name)) !== documentSnapshot(expected)) {
+    || documentSnapshot(categoryDocumentsForYear(files, category.name, registrationYear)) !== documentSnapshot(expected)) {
     throw new Error(`‘${category.name}’의 내용이 바뀌었습니다. 새 목록을 확인한 뒤 다시 시도해 주세요.`);
   }
   if (expected.some((file) => !getDocumentStoragePath(file.url))) throw new Error('저장 위치를 확인할 수 없는 문서가 있습니다. 목록을 확인해 주세요.');
 }
 
-async function removeUnreferencedStorage(paths: string[], files: DocumentFile[]) {
+async function removeUnreferencedStorage(paths: string[], files: DocumentFile[], verifyRemoval = false) {
   const remaining = new Set(files.map((file) => getDocumentStoragePath(file.url)));
   if (files.some(file => (file.version_no ?? 1) > 1)) {
     for (const version of await readVersions()) remaining.add(getDocumentStoragePath(version.url));
   }
   const removable = [...new Set(paths)].filter((path) => !remaining.has(path));
+  const bucket = supabase.storage.from('files');
   for (let offset = 0; offset < removable.length; offset += 100) {
-    const { error } = await supabase.storage.from('files').remove(removable.slice(offset, offset + 100));
+    const batch = removable.slice(offset, offset + 100);
+    const { data, error } = await bucket.remove(batch);
     if (error) throw new Error('목록에서 삭제했지만 일부 파일의 저장 공간을 정리하지 못했습니다.');
+    if (verifyRemoval) {
+      // A successful response may omit keys (e.g. a retry after a lost response).
+      const removed = new Set(data.map(object => object.name));
+      for (const path of batch) {
+        if (removed.has(path)) continue;
+        const check = await bucket.exists(path);
+        if (check.data || (check.error && ![400, 404].includes(check.error.status ?? 0))) {
+          throw new Error('저장 파일 삭제를 확인하지 못했습니다.');
+        }
+      }
+    }
   }
 }
 
 async function removeFolderDocuments(
   files: DocumentFile[], categories: DocumentCategory[], category: YearlyCleanupCategory, expected: YearlyCleanupFile[],
+  cleanup?: { registrationYear?: number; onStorageFailure: (paths: string[]) => void },
 ) {
-  verifyFolder(files, categories, category, expected);
+  const registrationYear = cleanup?.registrationYear;
+  verifyFolder(files, categories, category, expected, registrationYear);
   const previous = await archiveVersions(expected);
-  const paths = [...expected, ...previous].map(file => getDocumentStoragePath(file.url));
-  if (paths.includes(null)) throw new Error('문서 저장 위치를 확인할 수 없어 정리를 중단했습니다.');
+  const objects = [...expected.map(file => ({ owner: file.id, url: file.url })),
+    ...previous.map(file => ({ owner: file.file_id, url: file.url }))].map(({ owner, url }) => {
+    const key = getDocumentStoragePath(url);
+    if (!key) throw new Error('문서 저장 위치를 확인할 수 없어 정리를 중단했습니다.');
+    return { owner: String(owner), key };
+  });
   const groups = new Map<number | undefined, (number|string)[]>();
   for (const file of expected) {
     const group = groups.get(file.version_no) ?? [];
     group.push(file.id);
     groups.set(file.version_no, group);
   }
-  for (const [version, group] of groups) {
+  // An earlier batch may already have committed when a later version check fails.
+  // Reconcile those files with Storage before reporting the interrupted cleanup.
+  const deleted = new Set<string>();
+  batches: for (const [version, group] of groups) {
     for (let offset = 0; offset < group.length; offset += 100) {
       const ids = group.slice(offset, offset + 100);
       let query = supabase.from('files').delete().in('id', ids).eq('category', category.name);
       if (version !== undefined) query = query.eq('version_no', version);
+      if (registrationYear !== undefined) {
+        query = query.gte('created_at', `${registrationYear}-01-01T00:00:00+09:00`)
+          .lt('created_at', `${registrationYear + 1}-01-01T00:00:00+09:00`);
+      }
       const { data, error } = await query.select('id');
-      if (error || data?.length !== ids.length) throw new Error(`‘${category.name}’의 문서 정리를 중단했습니다. 목록을 다시 확인해 주세요.`);
+      if (error || !data) break batches;
+      for (const row of data) deleted.add(String(row.id));
+      if (data.length !== ids.length) break batches;
     }
   }
-  const remaining = await readFiles();
+  const incomplete = deleted.size !== expected.length;
+  const keys = objects.filter(object => deleted.has(object.owner)).map(object => object.key);
+  let remaining: DocumentFile[];
+  try {
+    remaining = await readFiles();
+    if (keys.length) await removeUnreferencedStorage(keys, remaining, !!cleanup);
+  } catch (error) {
+    if (!cleanup || !keys.length) throw error;
+    cleanup.onStorageFailure(keys);
+    throw new Error('저장 파일 정리를 완료하지 못했습니다. 연결을 확인해 주세요.');
+  }
   const targetIds = new Set(expected.map((file) => file.id));
-  if (remaining.some((file) => file.category === category.name || targetIds.has(file.id))) {
+  if (incomplete || remaining.some(file => targetIds.has(file.id)) || categoryDocumentsForYear(remaining, category.name, registrationYear).length) {
     throw new Error('분류에 남은 문서 또는 변경된 문서가 있어 정리를 중단했습니다.');
   }
-  if (paths.length) await removeUnreferencedStorage(paths.filter((path): path is string => path !== null), remaining);
 }
 
 function createPortalUploadRunner() {
@@ -227,6 +266,7 @@ export default function IntegratedPortal() {
   const [isAbsenceBoardOpen, setIsAbsenceBoardOpen] = useState(false);
   const [isQuickScheduleOpen, setIsQuickScheduleOpen] = useState(false);
   const [isYearlyCleanupOpen, setIsYearlyCleanupOpen] = useState(false);
+  const [pendingStorage, setPendingStorage] = useState<{ userId: string; paths: string[] } | null>(null);
   const [isActivityHistoryLoading, setIsActivityHistoryLoading] = useState(false);
   const [activityLogs, setActivityLogs] = useState<ActivityLogRow[]>([]);
   const [recurrenceScope, setRecurrenceScope] = useState<RecurrenceScope>('this');
@@ -793,15 +833,16 @@ export default function IntegratedPortal() {
       await team.markRead([notification.id]);
     } catch (failure) { alert(failure instanceof Error ? failure.message : '알림 내용을 열지 못했습니다.'); }
   };
-  const downloadCleanupCategoryZip = async (category: YearlyCleanupCategory, targetFiles: YearlyCleanupFile[], signal?: AbortSignal) => {
+  const downloadCleanupCategoryZip = async ({ category, files: targetFiles, registrationYear }: YearlyDocumentCleanupTarget, signal?: AbortSignal) => {
     const previous = await archiveVersions(targetFiles, signal);
     const blob = await createDocumentArchive([...targetFiles, ...previous], downloadDocumentBlob, { signal });
     signal?.throwIfAborted();
-    saveDocumentBlob(blob, `${category.name}_전체문서.zip`);
+    const prefix = registrationYear === undefined ? '' : `${registrationYear}년_`;
+    saveDocumentBlob(blob, `${prefix}${category.name}_전체문서.zip`);
   };
 
   const executeYearlyDocumentCleanup = async (targets: YearlyDocumentCleanupTarget[]) => {
-    if (!isDeviceAdmin) throw new Error('관리자 기기에서만 연도 문서를 정리할 수 있습니다.');
+    if (!isDeviceAdmin || !myId) throw new Error('관리자 기기에서만 연도 문서를 정리할 수 있습니다.');
     if (documentsLoading || documentError || uploadItems.length || [...pendingDeleteKeysRef.current].some((key) => /^(category|file):/.test(key))) {
       throw new Error('문서 작업이 끝나면 목록을 확인한 후 다시 시도해 주세요.');
     }
@@ -809,7 +850,8 @@ export default function IntegratedPortal() {
       const [currentFiles, currentCategories] = await Promise.all([readFiles(), readCategories()]);
       const nextNames = new Set<string>();
       for (const target of targets) {
-        verifyFolder(currentFiles, currentCategories, target.category, target.files);
+        verifyFolder(currentFiles, currentCategories, target.category, target.files, target.registrationYear);
+        if (target.nextCategoryName === null) continue;
         const name = validateCategoryName(target.nextCategoryName, currentCategories).toLocaleLowerCase('ko-KR');
         if (nextNames.has(name)) throw new Error('정리 후 분류 이름이 중복됩니다.');
         nextNames.add(name);
@@ -819,8 +861,12 @@ export default function IntegratedPortal() {
         const [latestFiles, latestCategories] = index === 0
           ? [currentFiles, currentCategories] as const
           : await Promise.all([readFiles(), readCategories()]);
-        validateCategoryName(target.nextCategoryName, latestCategories);
-        await removeFolderDocuments(latestFiles, latestCategories, target.category, target.files);
+        if (target.nextCategoryName !== null) validateCategoryName(target.nextCategoryName, latestCategories);
+        await removeFolderDocuments(latestFiles, latestCategories, target.category, target.files, {
+          registrationYear: target.registrationYear,
+          onStorageFailure: paths => setPendingStorage({ userId: myId, paths }),
+        });
+        if (target.nextCategoryName === null) continue;
         const { data, error } = await supabase.from('categories').update({ name: target.nextCategoryName })
           .eq('id', target.category.id).eq('name', target.category.name).select('id');
         if (error || !data?.length) throw new Error(`${target.category.name} 분류를 다음 연도로 변경하지 못했습니다.`);
@@ -1528,6 +1574,11 @@ export default function IntegratedPortal() {
         currentYear={Number(todayStr.slice(0, 4))}
         onDownloadCategoryZip={downloadCleanupCategoryZip}
         onExecuteCleanup={executeYearlyDocumentCleanup}
+        onRetryStorage={isDeviceAdmin && pendingStorage && pendingStorage.userId === myId ? async () => {
+          await removeUnreferencedStorage(pendingStorage.paths, await readFiles(), true);
+          setPendingStorage(null);
+          await refreshDocuments();
+        } : undefined}
         onRefresh={refreshDocuments}
         unavailableReason={documentError || (documentsLoading ? '문서 목록을 확인하고 있습니다.' : uploadItems.length ? '업로드 대기 또는 실패 항목을 먼저 정리해 주세요.' : '')}
       />

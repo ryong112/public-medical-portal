@@ -9,12 +9,14 @@ interface SnapshotFile {
   url: unknown;
   size?: number | null;
   category?: string | null;
+  version_no?: number;
+  created_at?: string | null;
 }
 
 /** Ignore list order, but retain duplicates and every field relevant to a backup. */
 export function documentSnapshot(files: readonly SnapshotFile[]): string {
-  return JSON.stringify(files.map(({ id, name, url, size, category }) =>
-    JSON.stringify([id, name, url, size, category])).sort());
+  return JSON.stringify(files.map(({ id, name, url, size, category, version_no, created_at }) =>
+    JSON.stringify([id, name, url, size, category, version_no, created_at])).sort());
 }
 
 function archiveNames(files: readonly ArchiveFile[]) {

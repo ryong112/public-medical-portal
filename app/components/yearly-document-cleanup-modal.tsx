@@ -3,29 +3,11 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { AlertTriangle, Check, Download, FolderArchive, LoaderCircle, RefreshCw, Trash2, X } from 'lucide-react';
 import { documentSnapshot } from '@/lib/document-archive';
+import {
+  meetingLabels, yearlyCleanupTargets,
+  type YearlyCleanupCategory, type YearlyCleanupFile, type YearlyDocumentCleanupTarget,
+} from '@/lib/yearly-document-cleanup';
 import { useDocumentDialog } from './document-library';
-
-export interface YearlyCleanupCategory {
-  id: number | string;
-  name: string;
-  [key: string]: unknown;
-}
-
-export interface YearlyCleanupFile {
-  version_no?: number;
-  id: number | string;
-  name: string;
-  url: string;
-  category?: string | null;
-  size?: number | null;
-  [key: string]: unknown;
-}
-
-export interface YearlyDocumentCleanupTarget {
-  category: YearlyCleanupCategory;
-  files: YearlyCleanupFile[];
-  nextCategoryName: string;
-}
 
 interface YearlyDocumentCleanupModalProps {
   open: boolean;
@@ -33,42 +15,14 @@ interface YearlyDocumentCleanupModalProps {
   categories: YearlyCleanupCategory[];
   files: YearlyCleanupFile[];
   currentYear: number;
-  onDownloadCategoryZip: (category: YearlyCleanupCategory, files: YearlyCleanupFile[], signal?: AbortSignal) => Promise<void>;
+  onDownloadCategoryZip: (target: YearlyDocumentCleanupTarget, signal?: AbortSignal) => Promise<void>;
   onExecuteCleanup: (targets: YearlyDocumentCleanupTarget[]) => Promise<void>;
+  onRetryStorage?: () => Promise<void>;
   onRefresh?: () => void | Promise<void>;
   unavailableReason?: string;
 }
 
 type DownloadStatus = { snapshot: string; state: 'loading' | 'done' | 'error' };
-
-const meetingLabels = {
-  team: '팀회의',
-  minutes: '팀회의록',
-  policy: '정책결정회의',
-  executives: '확대간부회의',
-  monthly: '월례회의',
-} as const;
-
-// A meeting number or day of the month (제26회, 26일) is not a year label.
-const getNextCategoryName = (name: string, currentYear: number) => {
-  const match = /(?:^|[^0-9])([0-9]{4}|[0-9]{2})(?=\s*년)/u.exec(name)
-    ?? /(?:^|[\s_-])([0-9]{4}|[0-9]{2})(?!\s*(?:일|회|차|월))(?=$|[\s_-])/u.exec(name);
-  if (!match) return null;
-  const year = match[1];
-  if ((year.length === 2 ? 2000 + Number(year) : Number(year)) !== currentYear) return null;
-  const next = String(currentYear + 1).slice(-year.length);
-  const offset = match.index + match[0].length - year.length;
-  return name.slice(0, offset) + next + name.slice(offset + year.length);
-};
-
-const getMeetingKind = (name: string): keyof typeof meetingLabels | null => {
-  if (name.includes('팀회의록')) return 'minutes';
-  if (name.includes('정책결정회의')) return 'policy';
-  if (name.includes('확대간부회의')) return 'executives';
-  if (name.includes('월례회의')) return 'monthly';
-  if (name.includes('팀회의')) return 'team';
-  return null;
-};
 
 const formatTotalSize = (files: YearlyCleanupFile[]) => {
   if (files.some((file) => file.size == null || !Number.isFinite(file.size) || file.size < 0)) return '크기 미상';
@@ -90,6 +44,7 @@ function CleanupDialog({
   currentYear,
   onDownloadCategoryZip,
   onExecuteCleanup,
+  onRetryStorage,
   onRefresh,
   unavailableReason,
 }: Omit<YearlyDocumentCleanupModalProps, 'open'>) {
@@ -102,36 +57,23 @@ function CleanupDialog({
   useEffect(() => () => activeDownload.current?.abort(), []);
   const dialog = useDocumentDialog(onClose, isExecuting);
 
-  const targets = useMemo<YearlyDocumentCleanupTarget[]>(() => categories
-    .flatMap((category) => {
-      const nextCategoryName = getNextCategoryName(category.name, currentYear);
-      if (!nextCategoryName || !getMeetingKind(category.name)) return [];
-      // Folder names that differ only by year or a suffix may contain independent records.
-      const categoryFiles = files.filter((file) => file.category === category.name);
-      return [{ category, files: categoryFiles, nextCategoryName }];
-    })
-    .sort((left, right) => {
-      const order: Record<keyof typeof meetingLabels, number> = { team: 0, minutes: 1, policy: 2, executives: 3, monthly: 4 };
-      const leftKind = getMeetingKind(left.category.name) ?? 'team';
-      const rightKind = getMeetingKind(right.category.name) ?? 'team';
-      return order[leftKind] - order[rightKind] || left.category.name.localeCompare(right.category.name, 'ko-KR');
-    }), [categories, currentYear, files]);
-
-  const snapshots = useMemo(() => new Map(targets.map(({ category, files }) =>
-    [category.id, JSON.stringify([category.name, documentSnapshot(files)])])), [targets]);
+  const targets = useMemo(() => yearlyCleanupTargets(categories, files, currentYear), [categories, currentYear, files]);
+  const renaming = targets.some(target => target.nextCategoryName !== null);
+  const snapshots = useMemo(() => new Map(targets.map(({ category, files, registrationYear }) =>
+    [category.id, JSON.stringify([category.name, registrationYear, documentSnapshot(files)])])), [targets]);
   const snapshot = useMemo(() => JSON.stringify(Array.from(snapshots)), [snapshots]);
   const allFiles = useMemo(() => targets.flatMap((target) => target.files), [targets]);
   const requiredConfirmation = `${currentYear}년 문서 정리`;
   const downloading = Object.values(downloadStatuses).some((status) => status.state === 'loading');
   const duplicateNames = new Set(targets.map((target) => target.category.name)).size !== targets.length;
   const blockedReason = unavailableReason || (duplicateNames ? '같은 이름의 회의 분류가 여러 개 있습니다. 분류 이름을 먼저 확인해 주세요.' : '');
-  const blocked = !!blockedReason || isRefreshing || isExecuting || downloading;
+  const blocked = !!blockedReason || isRefreshing || isExecuting || downloading || !!onRetryStorage;
   const statusOf = ({ category }: YearlyDocumentCleanupTarget) => {
     const status = downloadStatuses[String(category.id)];
     if (!status) return 'idle';
     return status.snapshot === snapshots.get(category.id) ? status.state : 'changed';
   };
-  const allDownloadsComplete = targets.length > 0 && targets.every((target) => target.files.length === 0 || statusOf(target) === 'done');
+  const allDownloadsComplete = (renaming || allFiles.length > 0) && targets.every((target) => target.files.length === 0 || statusOf(target) === 'done');
   const confirmationText = confirmation?.snapshot === snapshot ? confirmation.text : '';
   const canExecute = !blocked && allDownloadsComplete && confirmationText.trim() === requiredConfirmation;
 
@@ -148,7 +90,7 @@ function CleanupDialog({
     setConfirmation(null);
     setError('');
     try {
-      await onDownloadCategoryZip(target.category, target.files, controller.signal);
+      await onDownloadCategoryZip(target, controller.signal);
       if (!controller.signal.aborted) mark('done');
     } catch (downloadError) {
       if (controller.signal.aborted) return;
@@ -173,6 +115,19 @@ function CleanupDialog({
     }
   };
 
+  const retryStorage = async () => {
+    if (!onRetryStorage || isExecuting || isRefreshing || downloading) return;
+    setIsExecuting(true);
+    setError('');
+    try {
+      await onRetryStorage();
+    } catch {
+      setError('저장 파일을 정리하지 못했습니다. 연결을 확인하고 다시 시도해 주세요.');
+    } finally {
+      setIsExecuting(false);
+    }
+  };
+
   const executeCleanup = async () => {
     if (!canExecute) return;
     setIsExecuting(true);
@@ -193,7 +148,7 @@ function CleanupDialog({
         <header className="flex shrink-0 items-center justify-between border-b border-slate-100 px-5 py-4 md:px-7 md:py-5">
           <div className="flex min-w-0 items-center gap-3">
             <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-2xl bg-amber-50 text-amber-600"><FolderArchive size={21} /></div>
-            <div className="min-w-0"><h2 className="text-base font-black text-slate-900 md:text-xl">{currentYear}년 회의 문서 정리</h2><p className="mt-0.5 hidden text-xs font-semibold text-slate-600 sm:block">회의 문서를 백업하고 분류를 다음 연도로 전환합니다.</p></div>
+            <div className="min-w-0"><h2 className="text-base font-black text-slate-900 md:text-xl">{currentYear}년 회의 문서 정리</h2><p className="mt-0.5 hidden text-xs font-semibold text-slate-600 sm:block">분류별로 ZIP을 받은 뒤 백업한 문서를 정리합니다.</p></div>
           </div>
           <div className="flex gap-2">
             {onRefresh && <button disabled={isRefreshing || isExecuting || downloading} onClick={() => void refresh()} aria-label="새로고침" className="rounded-xl bg-slate-100 p-2 text-slate-600 hover:bg-slate-200 disabled:opacity-50"><RefreshCw size={17} className={isRefreshing ? 'animate-spin' : ''} /></button>}
@@ -210,7 +165,8 @@ function CleanupDialog({
           </div>
 
           <div className="mt-4 rounded-2xl border border-blue-100 bg-blue-50/60 p-4 text-sm font-medium leading-relaxed text-blue-900">
-            정리를 실행하면 아래 분류에 있는 <strong>문서와 등록 기록이 모두 삭제</strong>됩니다. 분류의 위치와 고유 ID는 유지되고 이름만 {currentYear + 1}년으로 바뀝니다.
+            정리를 실행하면 <strong>백업 대상 문서와 이전 버전이 Supabase 저장소와 문서 목록에서 삭제</strong>됩니다. 다른 문서에서도 쓰는 파일은 보존합니다.
+            {renaming && <> 연도가 적힌 분류는 이름만 {currentYear + 1}년으로 바뀝니다.</>}
           </div>
 
           <div className="mt-4 space-y-3">
@@ -218,14 +174,16 @@ function CleanupDialog({
             {targets.map((target) => {
               const key = String(target.category.id);
               const status = statusOf(target);
-              const kind = getMeetingKind(target.category.name);
               return (
                 <article key={key} className="rounded-2xl border border-slate-200 p-4 md:p-5">
                   <div className="flex flex-col gap-4 sm:flex-row sm:items-center">
                     <div className="min-w-0 flex-1">
-                      <div className="flex flex-wrap items-center gap-2"><span className="rounded-lg bg-slate-100 px-2 py-1 text-xs font-bold text-slate-600">{kind ? meetingLabels[kind] : '회의'}</span><h3 className="break-all text-sm font-black text-slate-800">{target.category.name}</h3></div>
+                      <div className="flex flex-wrap items-center gap-2"><span className="rounded-lg bg-slate-100 px-2 py-1 text-xs font-bold text-slate-600">{meetingLabels[target.kind]}</span><h3 className="break-all text-sm font-black text-slate-800">{target.category.name}</h3></div>
                       <p className="mt-2 text-xs font-medium text-slate-600">문서 {target.files.length}건 · {formatTotalSize(target.files)}</p>
-                      <p className="mt-1 break-all text-xs font-bold text-blue-700">정리 후 {target.nextCategoryName}</p>
+                      <p className="mt-1 break-words text-xs font-bold text-blue-700">
+                        {target.nextCategoryName ? `정리 후 ${target.nextCategoryName}` : `${currentYear}년 등록 문서만 정리 · 분류명 유지`}
+                      </p>
+                      {target.excluded > 0 && <p className="mt-1 text-xs font-medium text-slate-600">다른 연도 또는 등록일 미확인 문서 {target.excluded}건은 남겨 둡니다.</p>}
                       {status === 'changed' && target.files.length > 0 && <p role="status" className="mt-2 text-sm font-bold text-amber-800">문서가 변경됐습니다. ZIP을 다시 받아 주세요.</p>}
                     </div>
                     {target.files.length === 0 ? (
@@ -242,20 +200,26 @@ function CleanupDialog({
             })}
           </div>
 
-          <div className="mt-5 rounded-2xl border border-red-100 bg-red-50/60 p-4 md:p-5">
+          {onRetryStorage ? <div role="alert" className="mt-5 rounded-2xl border border-amber-200 bg-amber-50 p-4 text-sm text-amber-950">
+            <h3 className="font-bold">저장 파일 정리가 남아 있습니다</h3>
+            <p className="mt-1 leading-relaxed">페이지를 새로 열기 전에 아래 버튼을 눌러 주세요. 등록 기록이 삭제된 문서의 저장 파일만 다시 확인합니다. 남은 분류는 별도로 정리해 주세요.</p>
+            <button disabled={isExecuting || isRefreshing} onClick={() => void retryStorage()} className="mt-3 rounded-xl bg-slate-900 px-4 py-3 font-bold text-white disabled:opacity-60">
+              {isExecuting ? '확인 중…' : '저장 파일만 다시 정리'}
+            </button>
+          </div> : <div className="mt-5 rounded-2xl border border-red-100 bg-red-50/60 p-4 md:p-5">
             <div className="flex items-start gap-3"><AlertTriangle size={18} className="mt-0.5 shrink-0 text-red-700" /><div><h3 className="text-sm font-black text-red-800">실행 전 확인</h3><p className="mt-1 text-sm font-medium leading-relaxed text-red-800">ZIP에는 이전 버전도 포함됩니다. 내려받은 ZIP을 직접 열어 문서가 모두 저장됐는지 확인한 뒤 아래 문구를 입력해 주세요. 삭제한 문서는 이 화면에서 복원할 수 없습니다.</p></div></div>
             <label className="mt-4 block">
               <span className="mb-2 block text-sm font-bold text-slate-800">확인 문구 · {requiredConfirmation}</span>
-              <input value={confirmationText} onChange={(event) => setConfirmation({ snapshot, text: event.target.value })} disabled={!allDownloadsComplete || blocked} placeholder={allDownloadsComplete ? requiredConfirmation : '먼저 ZIP을 모두 받아 주세요.'} className="w-full rounded-xl border border-red-200 bg-white px-4 py-3 text-sm font-bold text-slate-800 outline-none placeholder:text-sm placeholder:font-medium placeholder:text-slate-500 focus:border-red-400 disabled:cursor-not-allowed disabled:bg-slate-100" />
+              <input value={confirmationText} onChange={(event) => setConfirmation({ snapshot, text: event.target.value })} disabled={!allDownloadsComplete || blocked} placeholder={allDownloadsComplete ? requiredConfirmation : allFiles.length ? '먼저 ZIP을 모두 받아 주세요.' : '정리할 문서가 없습니다.'} className="w-full rounded-xl border border-red-200 bg-white px-4 py-3 text-sm font-bold text-slate-800 outline-none placeholder:text-sm placeholder:font-medium placeholder:text-slate-500 focus:border-red-400 disabled:cursor-not-allowed disabled:bg-slate-100" />
             </label>
-          </div>
+          </div>}
 
           {error && <p role="alert" className="mt-4 break-words rounded-xl bg-red-50 px-4 py-3 text-sm font-bold text-red-700">{error}</p>}
         </div>
 
         <footer className="flex shrink-0 gap-3 border-t border-slate-100 p-4 md:px-7">
-          <button disabled={isExecuting} onClick={onClose} className="flex-1 rounded-2xl bg-slate-100 py-3.5 text-sm font-black text-slate-600 hover:bg-slate-200 disabled:opacity-50">취소</button>
-          <button disabled={!canExecute} onClick={() => void executeCleanup()} className="flex flex-1 items-center justify-center gap-2 rounded-2xl bg-red-500 py-3.5 text-sm font-black text-white shadow-lg transition-colors hover:bg-red-600 disabled:cursor-not-allowed disabled:bg-slate-200 disabled:text-slate-400 disabled:shadow-none">{isExecuting ? <LoaderCircle size={17} className="animate-spin" /> : <Trash2 size={17} />}{isExecuting ? '정리 중...' : `${currentYear}년 문서 정리 실행`}</button>
+          <button disabled={isExecuting} onClick={onClose} className="basis-1/4 rounded-2xl bg-slate-100 py-3.5 text-sm font-black text-slate-600 hover:bg-slate-200 disabled:opacity-50 sm:flex-1">취소</button>
+          <button disabled={!canExecute} onClick={() => void executeCleanup()} className="flex flex-1 items-center justify-center gap-2 rounded-2xl bg-red-600 px-2 py-3.5 text-sm font-black text-white shadow-lg transition-colors hover:bg-red-700 disabled:cursor-not-allowed disabled:bg-slate-200 disabled:text-slate-600 disabled:shadow-none">{isExecuting ? <LoaderCircle size={17} className="animate-spin" /> : <Trash2 size={17} />}{isExecuting ? '정리 중...' : `${currentYear}년 문서 정리 실행`}</button>
         </footer>
       </section>
     </div>
